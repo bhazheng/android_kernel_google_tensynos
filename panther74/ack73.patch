@@ -8,14 +8,6 @@
  
  source "fs/Kconfig"
  
---- a/Kbuild
-+++ b/Kbuild
-@@ -114,4 +114,5 @@
- obj-$(CONFIG_NET)	+= net/
- obj-y			+= virt/
- obj-y			+= $(ARCH_DRIVERS)
-+obj-$(CONFIG_SOC_GS201)	+= google-modules/
- obj-$(CONFIG_DRM_HEADER_TEST)	+= include/
 --- a/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c
 +++ b/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c
 @@ -295,7 +295,7 @@
@@ -817,6 +809,15 @@
  
  	if (atomic_read(&mld->forced_cp_crash))
  		mif_err("%s<-%s: CP_CRASH_ACK\n", ld->name, mc->name);
+@@ -2546,7 +2546,7 @@
+ 	struct mem_link_device *mld = to_mem_link_device(ld);
+ 
+ 	napi_synchronize(&mld->mld_napi);
+-	mif_info("%s\n", netdev_name(&mld->dummy_net));
++	mif_info("%s\n", netdev_name(mld->dummy_net));
+ }
+ 
+ static int link_start_normal_boot(struct link_device *ld, struct io_device *iod)
 @@ -2625,7 +2625,7 @@
  	spin_unlock_irqrestore(&mld->state_lock, flags);
  
@@ -836,6 +837,24 @@
  		mif_info("CP boot log[%d] : %s\n", size, str);
  		break;
  	}
+@@ -3282,7 +3283,7 @@
+ 	ssize_t count = 0;
+ 
+ 	modem = (struct modem_data *)dev->platform_data;
+-	netdev = &modem->mld->dummy_net;
++	netdev = modem->mld->dummy_net;
+ 
+ 	count += scnprintf(&buf[count], PAGE_SIZE - count, "[%s's napi_list]\n",
+ 		netdev_name(netdev));
+@@ -3342,7 +3343,7 @@
+ 	mld = modem->mld;
+ 
+ 	return sysfs_emit(buf, "%s: %d\n",
+-			netdev_name(&mld->dummy_net), mld->rx_poll_count);
++			netdev_name(mld->dummy_net), mld->rx_poll_count);
+ }
+ 
+ static ssize_t rx_poll_count_store(struct device *dev,
 @@ -3868,13 +3869,9 @@
  	}
  
@@ -853,7 +872,20 @@
  
  		err = create_sbd_link_device(ld,
  				&mld->sbd_link_dev, mld->base, mld->size);
-@@ -4200,8 +4197,7 @@
+@@ -4165,8 +4162,10 @@
+ 	if (err)
+ 		goto error;
+ 
+-	init_dummy_netdev(&mld->dummy_net);
+-	netif_napi_add(&mld->dummy_net, &mld->mld_napi, mld_rx_int_poll);
++	mld->dummy_net = alloc_netdev_dummy(0);
++	if (!mld->dummy_net)
++		goto error;
++	netif_napi_add(mld->dummy_net, &mld->mld_napi, mld_rx_int_poll);
+ 	napi_enable(&mld->mld_napi);
+ 
+ 	INIT_LIST_HEAD(&ld->list);
+@@ -4200,8 +4199,7 @@
  	msb_queue_head_init(&mld->msb_rxq);
  	msb_queue_head_init(&mld->msb_log);
  
@@ -863,7 +895,7 @@
  
  	INIT_WORK(&mld->page_reclaim_work, bootdump_oom_handler_work);
  
-@@ -4327,8 +4323,7 @@
+@@ -4327,8 +4325,7 @@
  		mif_err("pktproc_create_ul() error %d\n", err);
  		goto error;
  	}
@@ -873,6 +905,18 @@
  #endif
  
  #if IS_ENABLED(CONFIG_CPIF_TP_MONITOR)
+@@ -4360,6 +4357,11 @@
+ 	return ld;
+ 
+ error:
++	if (mld && mld->dummy_net) {
++		napi_disable(&mld->mld_napi);
++		netif_napi_del(&mld->mld_napi);
++		free_netdev(mld->dummy_net);
++	}
+ 	kfree(mld);
+ 	mif_err("xxx\n");
+ 	return NULL;
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/direct_dm.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/direct_dm.c
 @@ -1064,8 +1064,7 @@
@@ -957,6 +1001,28 @@
  
  	wake_up_process(gov_data->change_freq_task);
  }
+@@ -436,9 +436,9 @@
+ 	return 0;
+ 
+ err3:
+-	destroy_timer_on_stack(&data->freq_timer);
+-#if IS_ENABLED(CONFIG_EXYNOS_ALT_DVFS)
+-	destroy_timer_on_stack(&data->freq_slack_timer);
++	timer_destroy_on_stack(&data->freq_timer);
++#if IS_ENABLED(CONFIG_EXYNOS_ALT_DVFS)
++	timer_destroy_on_stack(&data->freq_slack_timer);
+ #endif
+ 	exynos_pm_qos_remove_notifier(data->pm_qos_class, &data->nb.nb);
+ 	if (data->pm_qos_class_max)
+@@ -470,7 +470,7 @@
+ 
+ 	ret = exynos_pm_qos_remove_notifier(data->pm_qos_class, &data->nb.nb);
+ 
+-	destroy_timer_on_stack(&data->freq_timer);
++	timer_destroy_on_stack(&data->freq_timer);
+ 	kthread_stop(data->change_freq_task);
+ 
+ err:
 --- a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_drv.c
 +++ b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_drv.c
 @@ -64,7 +64,7 @@
@@ -985,6 +1051,41 @@
  	struct g2d_device *g2d_dev = task->g2d_dev;
  	struct dma_fence *fence;
  	unsigned long flags;
+@@ -126,10 +126,6 @@
+ 	kfree(fence);
+ }
+ 
+-static void g2d_fence_value_str(struct dma_fence *fence, char *str, int size)
+-{
+-	snprintf(str, size, "%llu", fence->seqno);
+-}
+ 
+ static struct dma_fence_ops g2d_fence_ops = {
+ 	.get_driver_name =	g2d_fence_get_driver_name,
+@@ -137,7 +133,6 @@
+ 	.enable_signaling =	g2d_fence_enable_signaling,
+ 	.wait =			dma_fence_default_wait,
+ 	.release =		g2d_fence_release,
+-	.fence_value_str =	g2d_fence_value_str,
+ };
+ 
+ struct sync_file *g2d_create_release_fence(struct g2d_device *g2d_dev,
+@@ -228,14 +223,7 @@
+ static bool g2d_fence_has_error(struct g2d_layer *layer, int layer_idx)
+ {
+ 	struct dma_fence *fence = layer->fence;
+-	unsigned long flags;
+-	bool err = false;
+-
+-	if (fence) {
+-		spin_lock_irqsave(fence->lock, flags);
+-		err = dma_fence_get_status_locked(fence) < 0;
+-		spin_unlock_irqrestore(fence->lock, flags);
+-	}
++	bool err = fence && dma_fence_get_status(fence) < 0;
+ 
+ 	if (err) {
+ 		char name[32];
 --- a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c
 +++ b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c
 @@ -105,7 +105,7 @@
@@ -1106,7 +1207,45 @@
  	struct smfc_ctx *ctx;
  	unsigned long flags;
  	bool suspending;
-@@ -614,7 +614,7 @@
+@@ -436,8 +436,6 @@
+ 	.buf_finish	= smfc_vb2_buf_finish,
+ 	.buf_cleanup	= smfc_vb2_buf_cleanup,
+ 	.buf_queue	= smfc_vb2_buf_queue,
+-	.wait_finish	= vb2_ops_wait_finish,
+-	.wait_prepare	= vb2_ops_wait_prepare,
+ 	.stop_streaming	= smfc_vb2_stop_streaming,
+ };
+ 
+@@ -501,9 +499,7 @@
+ 		goto err_m2m_ctx_init;
+ 	}
+ 
+-	v4l2_fh_add(&ctx->fh);
+-
+-	filp->private_data = &ctx->fh;
++	v4l2_fh_add(&ctx->fh, filp);
+ 
+ 	if (!IS_ERR(smfc->clk_gate)) {
+ 		ret = clk_prepare(smfc->clk_gate);
+@@ -543,7 +539,7 @@
+ err_m2m_ctx_init:
+ 	v4l2_ctrl_handler_free(&ctx->v4l2_ctrlhdlr);
+ err_control:
+-	v4l2_fh_del(&ctx->fh);
++	v4l2_fh_del(&ctx->fh, filp);
+ 	v4l2_fh_exit(&ctx->fh);
+ 	kfree(ctx);
+ 	return ret;
+@@ -555,7 +551,7 @@
+ 
+ 	v4l2_m2m_ctx_release(ctx->fh.m2m_ctx);
+ 	v4l2_ctrl_handler_free(&ctx->v4l2_ctrlhdlr);
+-	v4l2_fh_del(&ctx->fh);
++	v4l2_fh_del(&ctx->fh, filp);
+ 	v4l2_fh_exit(&ctx->fh);
+ 
+ 	if (!IS_ERR(ctx->smfc->clk_gate)) {
+@@ -614,7 +610,7 @@
  	unsigned char thumb_quality_factor = ctx->thumb_quality_factor;
  	unsigned char enable_hwfc = ctx->enable_hwfc;
  
@@ -1115,7 +1254,7 @@
  	if (ret < 0) {
  		pr_err("Failed to enable power\n");
  		goto err_pm;
-@@ -714,8 +714,8 @@
+@@ -714,8 +710,8 @@
  	int ret;
  	size_t str_len;
  
@@ -1126,7 +1265,7 @@
  	smfc->v4l2_dev.name[sizeof(smfc->v4l2_dev.name) - 1] = '\0';
  
  	ret = v4l2_device_register(dev, &smfc->v4l2_dev);
-@@ -733,7 +733,7 @@
+@@ -733,7 +729,7 @@
  
  	str_len = sizeof(smfc->videodev->name);
  	if (smfc->device_id < 0) {
@@ -1135,7 +1274,7 @@
  		smfc->videodev->name[str_len - 1] = '\0';
  	} else {
  		scnprintf(smfc->videodev->name, str_len,
-@@ -1152,5 +1152,5 @@
+@@ -1152,5 +1148,5 @@
  
  MODULE_AUTHOR("Cho KyongHo <pullip.cho@samsung.com>");
  MODULE_DESCRIPTION("Exynos Still MFC(JPEG) V4L2 Driver");
@@ -1848,15 +1987,17 @@
  
  #include "gs-ppc.h"
  #include "thermal_core.h"
-@@ -2429,7 +2429,7 @@
+@@ -2429,8 +2429,8 @@
  		return -ENODEV;
  
  	// Register cooling device
 -	data->cooling_dev = devm_thermal_of_cooling_device_register(data->dev,
+-			dev_of_node(data->dev), (char *)devfreq_domain_name,
 +	data->cooling_dev = devm_thermal_of_cooling_device_register(data->dev, 0,
- 			dev_of_node(data->dev), (char *)devfreq_domain_name,
++			 (char *)devfreq_domain_name,
  			data, &exynos_devfreq_cooling_ops);
  
+ 	if (IS_ERR(data->cooling_dev)) {
 --- a/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
 +++ b/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
 @@ -26,7 +26,7 @@
@@ -1901,7 +2042,67 @@
  MODULE_LICENSE("GPL v2");
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc.c
-@@ -982,7 +982,7 @@
+@@ -221,6 +221,7 @@
+ 	ctx->vq_src.ops = &mfc_dec_qops;
+ 	ctx->vq_src.mem_ops = mfc_mem_ops();
+ 	ctx->vq_src.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
++	ctx->vq_src.lock = &ctx->dev->mfc_mutex;
+ 	ret = vb2_queue_init(&ctx->vq_src);
+ 	if (ret) {
+ 		mfc_ctx_err("Failed to initialize videobuf2 queue(output)\n");
+@@ -234,6 +235,7 @@
+ 	ctx->vq_dst.ops = &mfc_dec_qops;
+ 	ctx->vq_dst.mem_ops = mfc_mem_ops();
+ 	ctx->vq_dst.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
++	ctx->vq_dst.lock = &ctx->dev->mfc_mutex;
+ 	ret = vb2_queue_init(&ctx->vq_dst);
+ 	if (ret) {
+ 		mfc_ctx_err("Failed to initialize videobuf2 queue(capture)\n");
+@@ -329,6 +331,7 @@
+ 	ctx->vq_src.ops = &mfc_enc_qops;
+ 	ctx->vq_src.mem_ops = mfc_mem_ops();
+ 	ctx->vq_src.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
++	ctx->vq_src.lock = &ctx->dev->mfc_mutex;
+ 	ret = vb2_queue_init(&ctx->vq_src);
+ 	if (ret) {
+ 		mfc_ctx_err("Failed to initialize videobuf2 queue(output)\n");
+@@ -343,6 +346,7 @@
+ 	ctx->vq_dst.ops = &mfc_enc_qops;
+ 	ctx->vq_dst.mem_ops = mfc_mem_ops();
+ 	ctx->vq_dst.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
++	ctx->vq_dst.lock = &ctx->dev->mfc_mutex;
+ 	ret = vb2_queue_init(&ctx->vq_dst);
+ 	if (ret) {
+ 		mfc_ctx_err("Failed to initialize videobuf2 queue(capture)\n");
+@@ -420,8 +424,7 @@
+ 		goto err_vdev;
+ 
+ 	v4l2_fh_init(&ctx->fh, vdev);
+-	file->private_data = &ctx->fh;
+-	v4l2_fh_add(&ctx->fh);
++	v4l2_fh_add(&ctx->fh, file);
+ 
+ 	ctx->dev = dev;
+ 
+@@ -539,7 +542,7 @@
+ 	dev->ctx[ctx->num] = 0;
+ 
+ err_ctx_num:
+-	v4l2_fh_del(&ctx->fh);
++	v4l2_fh_del(&ctx->fh, file);
+ 	v4l2_fh_exit(&ctx->fh);
+ 
+ err_vdev:
+@@ -576,7 +579,7 @@
+ 	MFC_TRACE_CTX_LT("[INFO] release is called (ctx:%d, total:%d)\n", ctx->num, dev->num_inst);
+ 
+ 	/* Free resources */
+-	v4l2_fh_del(&ctx->fh);
++	v4l2_fh_del(&ctx->fh, file);
+ 	v4l2_fh_exit(&ctx->fh);
+ 
+ 	/*
+@@ -982,7 +985,7 @@
  		v4l2_err(&dev->v4l2_dev, "Failed to allocate video device\n");
  		return NULL;
  	}
@@ -1910,7 +2111,7 @@
  	vfd->fops = &mfc_fops;
  	vfd->minor = -1;
  	vfd->release = video_device_release;
-@@ -1366,4 +1366,4 @@
+@@ -1366,4 +1369,4 @@
  
  MODULE_LICENSE("GPL");
  MODULE_AUTHOR("Kamil Debski <k.debski@samsung.com>");
@@ -1918,7 +2119,58 @@
 +MODULE_IMPORT_NS("DMA_BUF");
 --- a/google-modules/soc/gs/drivers/soc/google/hardlockup-debug.c
 +++ b/google-modules/soc/gs/drivers/soc/google/hardlockup-debug.c
-@@ -542,4 +542,4 @@
+@@ -23,6 +23,7 @@
+ #include <linux/suspend.h>
+ #include <linux/sched/task.h>
+ #include <trace/hooks/cpuidle.h>
++#include <trace/hooks/traps.h>
+ #include <trace/events/power.h>
+ 
+ #include <asm/debug-monitors.h>
+@@ -233,7 +234,7 @@
+ 	return mask;
+ }
+ 
+-static int hardlockup_debug_bug_handler(struct pt_regs *regs, unsigned long esr)
++static void hardlockup_debug_bug_handler(void *unused, struct pt_regs *regs)
+ {
+ 	static atomic_t print_schedstat_once = ATOMIC_INIT(1);
+ 	int cpu = raw_smp_processor_id();
+@@ -263,7 +264,7 @@
+ 				 * this call back function.
+ 				 */
+ 				mdelay(min(200 * num_online_cpus(), MAX_PRINT_DELAY_MS));
+-				return DBG_HOOK_ERROR;
++				return;
+ 			}
+ 		}
+ 	}
+@@ -347,13 +348,7 @@
+ 	}
+ 
+ 	pr_emerg("%s: Unintended fiq handling\n", __func__);
+-	return DBG_HOOK_ERROR;
+-}
+-
+-static struct break_hook hardlockup_debug_break_hook = {
+-	.fn = hardlockup_debug_bug_handler,
+-	.imm = BUG_BRK_IMM_HARDLOCKUP,
+-};
++}
+ 
+ static int hardlockup_debug_panic_handler(struct notifier_block *nb,
+ 					  unsigned long l, void *buf)
+@@ -505,7 +500,8 @@
+ 	atomic_notifier_chain_register(&panic_notifier_list,
+ 				       &hardlockup_debug_panic_nb);
+ 
+-	register_kernel_break_hook(&hardlockup_debug_break_hook);
++	WARN_ON(register_trace_android_rvh_gs201_hardlockup(
++			hardlockup_debug_bug_handler, NULL));
+ 
+ 	register_pm_notifier(&hardlockup_debugger_pm_nb);
+ 
+@@ -542,4 +538,4 @@
  
  MODULE_DESCRIPTION("Module for Debugging Hardlockups via FIQ");
  MODULE_LICENSE("GPL v2");
@@ -2219,6 +2471,30 @@
  		return ret;
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c
+@@ -534,19 +534,19 @@
+ 		for (i = 0; i < ppa->num_queue; i++) {
+ 			struct pktproc_queue *q = ppa->q[i];
+ 
+-			q->netdev.gro_flush_timeout = timeout;
++			q->netdev->gro_flush_timeout = timeout;
+ 		}
+ 	} else {
+-		mld->dummy_net.gro_flush_timeout = timeout;
++		mld->dummy_net->gro_flush_timeout = timeout;
+ 	}
+ #else
+-	mld->dummy_net.gro_flush_timeout = timeout;
++	mld->dummy_net->gro_flush_timeout = timeout;
+ #endif
+ 
+ #if IS_ENABLED(CONFIG_EXYNOS_DIT)
+ 	if (dit_get_netdev()) {
+ 		dit_get_netdev()->gro_flush_timeout = timeout;
+-		mld->dummy_net.gro_flush_timeout = 0;
++		mld->dummy_net->gro_flush_timeout = 0;
+ 	}
+ #endif
+ 
 @@ -1695,7 +1695,7 @@
  	struct mem_link_device *mld = ld_to_mem_link_device(ld);
  	int ret = 0;
@@ -2412,6 +2688,33 @@
  		pVL53L1_DeviceInfo->Name[5] = '3';
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_v4l2.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_v4l2.c
+@@ -77,7 +77,7 @@
+ 	}
+ }
+ 
+-static struct v4l2_queryctrl *__mfc_enc_get_ctrl(int id)
++static struct v4l2_query_ext_ctrl *__mfc_enc_get_ctrl(int id)
+ {
+ 	unsigned long i;
+ 
+@@ -89,7 +89,7 @@
+ 
+ static int __mfc_enc_check_ctrl_val(struct mfc_ctx *ctx, struct v4l2_control *ctrl)
+ {
+-	struct v4l2_queryctrl *c;
++	struct v4l2_query_ext_ctrl *c;
+ 
+ 	c = __mfc_enc_get_ctrl(ctrl->id);
+ 	if (!c) {
+@@ -99,7 +99,7 @@
+ 
+ 	if (ctrl->id == V4L2_CID_MPEG_VIDEO_GOP_SIZE
+ 	    && ctrl->value > c->maximum) {
+-		mfc_ctx_info("GOP_SIZE is changed to max(%d -> %d)\n",
++		mfc_ctx_info("GOP_SIZE is changed to max(%d -> %lld)\n",
+                                 ctrl->value, c->maximum);
+ 		ctrl->value = c->maximum;
+ 	}
 @@ -156,8 +156,8 @@
  static int mfc_enc_querycap(struct file *file, void *priv,
  			   struct v4l2_capability *cap)
@@ -2423,8 +2726,149 @@
  
  	return 0;
  }
+@@ -1001,11 +1001,11 @@
+ }
+ 
+ /* Query a ctrl */
+-static int mfc_enc_queryctrl(struct file *file, void *priv,
+-			    struct v4l2_queryctrl *qc)
++static int mfc_enc_query_ext_ctrl(struct file *file, void *priv,
++				  struct v4l2_query_ext_ctrl *qc)
+ {
+ 	struct mfc_dev *dev = video_drvdata(file);
+-	struct v4l2_queryctrl *c;
++	struct v4l2_query_ext_ctrl *c;
+ 
+ 	c = __mfc_enc_get_ctrl(qc->id);
+ 	if (!c) {
+@@ -1014,6 +1014,8 @@
+ 	}
+ 
+ 	*qc = *c;
++	qc->elems = 1;
++	qc->elem_size = 4;
+ 	return 0;
+ }
+ 
+@@ -1153,19 +1155,6 @@
+ 	}
+ 
+ 	mfc_debug(5, "[CTRLS] get id: %#x, value: %d\n", ctrl->id, ctrl->value);
+-
+-	return ret;
+-}
+-
+-static int mfc_enc_g_ctrl(struct file *file, void *priv,
+-			 struct v4l2_control *ctrl)
+-{
+-	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
+-	int ret = 0;
+-
+-	mfc_debug_enter();
+-	ret = __mfc_enc_get_ctrl_val(ctx, ctrl);
+-	mfc_debug_leave();
+ 
+ 	return ret;
+ }
+@@ -2186,25 +2175,6 @@
+ 	return ret;
+ }
+ 
+-static int mfc_enc_s_ctrl(struct file *file, void *priv,
+-			 struct v4l2_control *ctrl)
+-{
+-	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
+-	int ret = 0;
+-
+-	mfc_debug_enter();
+-
+-	ret = __mfc_enc_check_ctrl_val(ctx, ctrl);
+-	if (ret != 0)
+-		return ret;
+-
+-	ret = __mfc_enc_set_ctrl_val(ctx, ctrl);
+-
+-	mfc_debug_leave();
+-
+-	return ret;
+-}
+-
+ static int mfc_enc_g_ext_ctrls(struct file *file, void *priv,
+ 			      struct v4l2_ext_controls *f)
+ {
+@@ -2214,7 +2184,9 @@
+ 	int i;
+ 	int ret = 0;
+ 
+-	if (f->which != V4L2_CTRL_CLASS_CODEC)
++	if (f->which != V4L2_CTRL_CLASS_CODEC &&
++	    f->which != V4L2_CTRL_CLASS_USER &&
++	    f->which != V4L2_CTRL_WHICH_CUR_VAL)
+ 		return -EINVAL;
+ 
+ 	for (i = 0; i < f->count; i++) {
+@@ -2246,7 +2218,9 @@
+ 	int i;
+ 	int ret = 0;
+ 
+-	if (f->which != V4L2_CTRL_CLASS_CODEC)
++	if (f->which != V4L2_CTRL_CLASS_CODEC &&
++	    f->which != V4L2_CTRL_CLASS_USER &&
++	    f->which != V4L2_CTRL_WHICH_CUR_VAL)
+ 		return -EINVAL;
+ 
+ 	for (i = 0; i < f->count; i++) {
+@@ -2261,7 +2235,7 @@
+ 			break;
+ 		}
+ 
+-		ret = __mfc_enc_set_param(ctx, &ctrl);
++		ret = __mfc_enc_set_ctrl_val(ctx, &ctrl);
+ 		if (ret != 0) {
+ 			f->error_idx = i;
+ 			break;
+@@ -2283,7 +2257,9 @@
+ 	int i;
+ 	int ret = 0;
+ 
+-	if (f->which != V4L2_CTRL_CLASS_CODEC)
++	if (f->which != V4L2_CTRL_CLASS_CODEC &&
++	    f->which != V4L2_CTRL_CLASS_USER &&
++	    f->which != V4L2_CTRL_WHICH_CUR_VAL)
+ 		return -EINVAL;
+ 
+ 	for (i = 0; i < f->count; i++) {
+@@ -2322,9 +2298,7 @@
+ 	.vidioc_dqbuf			= mfc_enc_dqbuf,
+ 	.vidioc_streamon		= mfc_enc_streamon,
+ 	.vidioc_streamoff		= mfc_enc_streamoff,
+-	.vidioc_queryctrl		= mfc_enc_queryctrl,
+-	.vidioc_g_ctrl			= mfc_enc_g_ctrl,
+-	.vidioc_s_ctrl			= mfc_enc_s_ctrl,
++	.vidioc_query_ext_ctrl		= mfc_enc_query_ext_ctrl,
+ 	.vidioc_g_ext_ctrls		= mfc_enc_g_ext_ctrls,
+ 	.vidioc_s_ext_ctrls		= mfc_enc_s_ext_ctrls,
+ 	.vidioc_try_ext_ctrls		= mfc_enc_try_ext_ctrls,
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_v4l2.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_v4l2.c
+@@ -65,7 +65,7 @@
+ 	return fmt;
+ }
+ 
+-static struct v4l2_queryctrl *__mfc_dec_get_ctrl(int id)
++static struct v4l2_query_ext_ctrl *__mfc_dec_get_ctrl(int id)
+ {
+ 	unsigned long i;
+ 
+@@ -79,7 +79,7 @@
+ /* Check whether a ctrl value if correct */
+ static int __mfc_dec_check_ctrl_val(struct mfc_ctx *ctx, struct v4l2_control *ctrl)
+ {
+-	struct v4l2_queryctrl *c;
++	struct v4l2_query_ext_ctrl *c;
+ 
+ 	c = __mfc_dec_get_ctrl(ctrl->id);
+ 	if (!c) {
 @@ -100,8 +100,8 @@
  static int mfc_dec_querycap(struct file *file, void *priv,
  			   struct v4l2_capability *cap)
@@ -2436,6 +2880,152 @@
  
  	return 0;
  }
+@@ -1154,11 +1154,11 @@
+ }
+ 
+ /* Query a ctrl */
+-static int mfc_dec_queryctrl(struct file *file, void *priv,
+-			    struct v4l2_queryctrl *qc)
++static int mfc_dec_query_ext_ctrl(struct file *file, void *priv,
++				  struct v4l2_query_ext_ctrl *qc)
+ {
+ 	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
+-	struct v4l2_queryctrl *c;
++	struct v4l2_query_ext_ctrl *c;
+ 
+ 	c = __mfc_dec_get_ctrl(qc->id);
+ 	if (!c) {
+@@ -1167,6 +1167,8 @@
+ 	}
+ 
+ 	*qc = *c;
++	qc->elems = 1;
++	qc->elem_size = 4;
+ 	return 0;
+ }
+ 
+@@ -1351,35 +1353,11 @@
+ 	return 0;
+ }
+ 
+-/* Get a ctrl */
+-static int mfc_dec_g_ctrl(struct file *file, void *priv,
+-			struct v4l2_control *ctrl)
+-{
+-	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
+-	int ret = 0;
+-
+-	mfc_debug_enter();
+-	ret = __mfc_dec_get_ctrl_val(ctx, ctrl);
+-	mfc_debug_leave();
+-
+-	return ret;
+-}
+-
+-/* Set a ctrl */
+-static int mfc_dec_s_ctrl(struct file *file, void *priv,
+-			 struct v4l2_control *ctrl)
+-{
+-	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
++static int __mfc_dec_set_param(struct mfc_ctx *ctx, struct v4l2_control *ctrl)
++{
+ 	struct mfc_dec *dec = ctx->dec_priv;
+ 	struct mfc_ctx_ctrl *ctx_ctrl;
+-	int ret = 0;
+ 	int found = 0;
+-
+-	mfc_debug_enter();
+-
+-	ret = __mfc_dec_check_ctrl_val(ctx, ctrl);
+-	if (ret)
+-		return ret;
+ 
+ 	mfc_debug(5, "[CTRLS] set id: %#x, value: %d (%#x)\n",
+ 			ctrl->id, ctrl->value, ctrl->value);
+@@ -1505,8 +1483,6 @@
+ 		}
+ 		break;
+ 	}
+-
+-	mfc_debug_leave();
+ 
+ 	return 0;
+ }
+@@ -1583,7 +1559,9 @@
+ 	int i;
+ 	int ret = 0;
+ 
+-	if (f->which != V4L2_CTRL_CLASS_CODEC)
++	if (f->which != V4L2_CTRL_CLASS_CODEC &&
++	    f->which != V4L2_CTRL_CLASS_USER &&
++	    f->which != V4L2_CTRL_WHICH_CUR_VAL)
+ 		return -EINVAL;
+ 
+ 	for (i = 0; i < f->count; i++) {
+@@ -1602,6 +1580,49 @@
+ 		mfc_debug(5, "[CTRLS][%d] id: %#x, value: %d\n",
+ 				i, ext_ctrl->id, ext_ctrl->value);
+ 	}
++
++	return ret;
++}
++
++static int mfc_dec_s_ext_ctrls(struct file *file, void *priv,
++				struct v4l2_ext_controls *f)
++{
++	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
++	struct v4l2_ext_control *ext_ctrl;
++	struct v4l2_control ctrl;
++	int i;
++	int ret = 0;
++
++	mfc_debug_enter();
++
++	if (f->which != V4L2_CTRL_CLASS_CODEC &&
++	    f->which != V4L2_CTRL_CLASS_USER &&
++	    f->which != V4L2_CTRL_WHICH_CUR_VAL)
++		return -EINVAL;
++
++	for (i = 0; i < f->count; i++) {
++		ext_ctrl = (f->controls + i);
++
++		ctrl.id = ext_ctrl->id;
++		ctrl.value = ext_ctrl->value;
++
++		ret = __mfc_dec_check_ctrl_val(ctx, &ctrl);
++		if (ret != 0) {
++			f->error_idx = i;
++			break;
++		}
++
++		ret = __mfc_dec_set_param(ctx, &ctrl);
++		if (ret != 0) {
++			f->error_idx = i;
++			break;
++		}
++
++		mfc_debug(5, "[CTRLS][%d] id: %#x, value: %d\n",
++				i, ext_ctrl->id, ext_ctrl->value);
++	}
++
++	mfc_debug_leave();
+ 
+ 	return ret;
+ }
+@@ -1623,11 +1644,10 @@
+ 	.vidioc_dqbuf			= mfc_dec_dqbuf,
+ 	.vidioc_streamon		= mfc_dec_streamon,
+ 	.vidioc_streamoff		= mfc_dec_streamoff,
+-	.vidioc_queryctrl		= mfc_dec_queryctrl,
+-	.vidioc_g_ctrl			= mfc_dec_g_ctrl,
+-	.vidioc_s_ctrl			= mfc_dec_s_ctrl,
++	.vidioc_query_ext_ctrl		= mfc_dec_query_ext_ctrl,
+ 	.vidioc_g_selection		= mfc_dec_g_selection,
+ 	.vidioc_g_ext_ctrls		= mfc_dec_g_ext_ctrls,
++	.vidioc_s_ext_ctrls		= mfc_dec_s_ext_ctrls,
+ };
+ 
+ const struct v4l2_ioctl_ops *mfc_get_dec_v4l2_ioctl_ops(void)
 --- a/google-modules/soc/gs/drivers/soc/google/exynos-dm.c
 +++ b/google-modules/soc/gs/drivers/soc/google/exynos-dm.c
 @@ -335,7 +335,7 @@
@@ -2611,3 +3201,627 @@
  
  
  #endif /* _VL53L1_LL_DEF_H_ */
+--- a/google-modules/soc/gs/drivers/cpufreq/exynos-acme.c
++++ b/google-modules/soc/gs/drivers/cpufreq/exynos-acme.c
+@@ -286,7 +286,7 @@
+ 				 domain->min_freq_qos,
+ 				 domain->max_freq_qos);
+ 
+-	ret = cpufreq_frequency_table_verify(new_policy, domain->freq_table);
++	ret = cpufreq_frequency_table_verify(new_policy);
+ 	if (!ret)
+ 		arch_update_hw_pressure(&domain->cpus, new_policy->max);
+ 	return ret;
+@@ -380,8 +380,8 @@
+ 
+ 	freq = domain->resume_freq;
+ 
+-	freq_qos_update_request(policy->min_freq_req, freq);
+-	freq_qos_update_request(policy->max_freq_req, freq);
++	freq_qos_update_request(&policy->min_freq_req, freq);
++	freq_qos_update_request(&policy->max_freq_req, freq);
+ 
+ 	flush_work(update_work);
+ 
+@@ -399,8 +399,8 @@
+ 	if (!domain)
+ 		return -EINVAL;
+ 
+-	freq_qos_update_request(policy->max_freq_req, domain->max_freq);
+-	freq_qos_update_request(policy->min_freq_req, domain->min_freq);
++	freq_qos_update_request(&policy->max_freq_req, domain->max_freq);
++	freq_qos_update_request(&policy->min_freq_req, domain->min_freq);
+ 
+ 	return 0;
+ }
+@@ -456,7 +456,6 @@
+ 	.offline	= exynos_cpufreq_offline,
+ 	.suspend	= exynos_cpufreq_suspend,
+ 	.resume		= exynos_cpufreq_resume,
+-	.attr		= cpufreq_generic_attr,
+ };
+ 
+ /*********************************************************************
+@@ -777,7 +776,13 @@
+ 		return -ENODEV;
+ 	}
+ 
+-	target_index = cpufreq_frequency_table_target(policy, target_freq, relation);
++	target_index = cpufreq_frequency_table_target(policy, target_freq,
++						      policy->min, policy->max,
++						      relation);
++	if (target_index < 0) {
++		cpufreq_cpu_put(policy);
++		return target_index;
++	}
+ 	target_freq = policy->freq_table[target_index].frequency;
+ 	ret = __exynos_cpufreq_target(policy, target_freq);
+ 
+--- a/google-modules/soc/gs/drivers/usb/host/xhci-exynos.c
++++ b/google-modules/soc/gs/drivers/usb/host/xhci-exynos.c
+@@ -671,7 +671,7 @@
+ 	if (ret)
+ 		goto disable_usb_phy;
+ 
+-	if (HCC_MAX_PSA(xhci->hcc_params) >= 4)
++	if (GET_MAX_PSA_SIZE(xhci->hcc_params) >= 4)
+ 		xhci->shared_hcd->can_do_streams = 1;
+ 
+ 	ret = usb_add_hcd(xhci->shared_hcd, irq, IRQF_SHARED);
+@@ -817,7 +817,7 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	return xhci_resume(xhci, PMSG_RESUME);
++	return xhci_resume(xhci, false, false);
+ }
+ 
+ static const struct dev_pm_ops xhci_exynos_pm_ops = {
+--- a/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.c
++++ b/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.c
+@@ -1224,7 +1224,7 @@
+ 	/* set the initial value */
+ 	exynos->usb_data_enabled = true;
+ 
+-	ret = pm_runtime_put(dev);
++	pm_runtime_put(dev);
+ 	pm_runtime_allow(dev);
+ 
+ 	exynos_usbdrd_phy_tune(exynos->dwc->usb2_generic_phy[0], 0);
+--- a/drivers/usb/typec/tcpm/tcpm.c
++++ b/drivers/usb/typec/tcpm/tcpm.c
+@@ -8068,6 +8068,21 @@
+ }
+ EXPORT_SYMBOL_GPL(tcpm_tcpc_reset);
+ 
++int tcpm_get_partner_source_caps(struct tcpm_port *port, u32 *pdo, unsigned int max)
++{
++	unsigned int cnt = 0;
++
++	mutex_lock(&port->lock);
++	if (port->attached) {
++		cnt = min(port->nr_source_caps, max);
++		memcpy(pdo, port->source_caps, cnt * sizeof(*pdo));
++	}
++	mutex_unlock(&port->lock);
++
++	return cnt;
++}
++EXPORT_SYMBOL_GPL(tcpm_get_partner_source_caps);
++
+ static void tcpm_port_unregister_pd(struct tcpm_port *port)
+ {
+ 	int i;
+--- a/include/linux/usb/tcpm.h
++++ b/include/linux/usb/tcpm.h
+@@ -188,6 +188,7 @@
+ 			       enum tcpm_transmit_status status);
+ void tcpm_pd_hard_reset(struct tcpm_port *port);
+ void tcpm_tcpc_reset(struct tcpm_port *port);
++int tcpm_get_partner_source_caps(struct tcpm_port *port, u32 *pdo, unsigned int max);
+ void tcpm_port_clean(struct tcpm_port *port);
+ bool tcpm_port_is_toggling(struct tcpm_port *port);
+ void tcpm_port_error_recovery(struct tcpm_port *port);
+--- a/google-modules/soc/gs/drivers/pci/controller/dwc/pcie-exynos-rc.c
++++ b/google-modules/soc/gs/drivers/pci/controller/dwc/pcie-exynos-rc.c
+@@ -276,9 +276,8 @@
+ 		pcie_iommu_unmap(dma_addr, size, pcie_ch_to_hsi(ch_num));
+ }
+ 
+-static dma_addr_t pcie_dma_map_page(struct device *dev, struct page *page,
+-				    size_t offset, size_t size,
+-				    enum dma_data_direction dir,
++static dma_addr_t pcie_dma_map_phys(struct device *dev, phys_addr_t phys,
++				    size_t size, enum dma_data_direction dir,
+ 				    unsigned long attrs)
+ {
+ 	struct pci_dev *epdev = to_pci_dev_from_dev(dev);
+@@ -287,8 +286,12 @@
+ 	dma_addr_t dma_addr;
+ 	int ret;
+ 
+-	dma_addr = dma_map_page_attrs(&fake_dma_dev, page, offset,
+-				      size, dir, attrs);
++	if (unlikely(attrs & DMA_ATTR_MMIO))
++		return DMA_MAPPING_ERROR;
++
++	dma_addr = dma_map_phys(&fake_dma_dev, phys, size, dir, attrs);
++	if (dma_mapping_error(&fake_dma_dev, dma_addr))
++		return DMA_MAPPING_ERROR;
+ 	if (exynos_pcie->s2mpu) {
+ 		s2mpu_update_refcnt(dev, dma_addr, size, true, dir);
+ 	} else if (exynos_pcie->use_sysmmu) {
+@@ -302,7 +305,7 @@
+ 	return dma_addr;
+ }
+ 
+-static void pcie_dma_unmap_page(struct device *dev, dma_addr_t dma_addr,
++static void pcie_dma_unmap_phys(struct device *dev, dma_addr_t dma_addr,
+ 				size_t size, enum dma_data_direction dir,
+ 				unsigned long attrs)
+ {
+@@ -310,7 +313,10 @@
+ 	int ch_num = get_ch_num(epdev);
+ 	struct exynos_pcie *exynos_pcie = &g_pcie_rc[ch_num];
+ 
+-	dma_unmap_page_attrs(&fake_dma_dev, dma_addr, size, dir, attrs);
++	if (unlikely(attrs & DMA_ATTR_MMIO))
++		return;
++
++	dma_unmap_phys(&fake_dma_dev, dma_addr, size, dir, attrs);
+ 
+ 	if (exynos_pcie->s2mpu)
+ 		s2mpu_update_refcnt(dev, dma_addr, size, false, dir);
+@@ -323,12 +329,10 @@
+ 	.free = pcie_dma_free_attrs,
+ 	.mmap = NULL,
+ 	.get_sgtable = NULL,
+-	.map_page = pcie_dma_map_page,
+-	.unmap_page = pcie_dma_unmap_page,
++	.map_phys = pcie_dma_map_phys,
++	.unmap_phys = pcie_dma_unmap_phys,
+ 	.map_sg = NULL,
+ 	.unmap_sg = NULL,
+-	.map_resource = NULL,
+-	.unmap_resource = NULL,
+ 	.sync_single_for_cpu = NULL,
+ 	.sync_single_for_device = NULL,
+ 	.sync_sg_for_cpu = NULL,
+@@ -1382,7 +1386,7 @@
+ 				   pp->cfg0_base + pp->cfg0_size - 1);
+ 	exynos_pcie_rc_wr_own_conf(pp, PCIE_ATU_LOWER_TARGET_OUTBOUND0, 4, busdev);
+ 	exynos_pcie_rc_wr_own_conf(pp, PCIE_ATU_UPPER_TARGET_OUTBOUND0, 4, 0);
+-	exynos_pcie_rc_wr_own_conf(pp, PCIE_ATU_CR1_OUTBOUND0, 4, PCIE_ATU_TYPE_CFG0);
++	exynos_pcie_rc_wr_own_conf(pp, PCIE_ATU_CR1_OUTBOUND0, 4, EXYNOS_PCIE_ATU_TYPE_CFG0);
+ 	exynos_pcie_rc_wr_own_conf(pp, PCIE_ATU_CR2_OUTBOUND0, 4, EXYNOS_PCIE_ATU_ENABLE);
+ }
+ 
+@@ -1653,19 +1657,16 @@
+ 	exynos_pcie_rc_wr_own_conf(pp, reg, size, val);
+ }
+ 
+-static int exynos_pcie_rc_link_up(struct dw_pcie *pci)
++static bool exynos_pcie_rc_link_up(struct dw_pcie *pci)
+ {
+ 	struct exynos_pcie *exynos_pcie = to_exynos_pcie(pci);
+ 	u32 val;
+ 
+ 	if (exynos_pcie->state != STATE_LINK_UP)
+-		return 0;
++		return false;
+ 
+ 	val = exynos_elbi_read(exynos_pcie, PCIE_ELBI_RDLH_LINKUP) & PCIE_ELBI_LTSSM_STATE_MASK;
+-	if (val >= S_RCVRY_LOCK && val <= S_L1_IDLE)
+-		return 1;
+-
+-	return 0;
++	return val >= S_RCVRY_LOCK && val <= S_L1_IDLE;
+ }
+ 
+ static const struct dw_pcie_ops dw_pcie_ops = {
+@@ -4892,10 +4893,44 @@
+ }
+ EXPORT_SYMBOL_GPL(register_separated_msi_vector);
+ 
++static struct msi_parent_ops exynos_pcie_msi_parent_ops[MAX_RC_NUM];
++static bool (*exynos_pcie_orig_init_dev_msi_info[MAX_RC_NUM])(
++	struct device *dev, struct irq_domain *domain,
++	struct irq_domain *real_parent, struct msi_domain_info *info);
++
++static bool exynos_pcie_init_dev_msi_info(struct device *dev,
++					  struct irq_domain *domain,
++					  struct irq_domain *real_parent,
++					  struct msi_domain_info *info)
++{
++	struct dw_pcie_rp *pp = real_parent->host_data;
++	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
++	struct exynos_pcie *exynos_pcie = to_exynos_pcie(pci);
++	int ch_num = exynos_pcie->ch_num;
++	bool (*orig_init)(struct device *dev, struct irq_domain *domain,
++			  struct irq_domain *real_parent,
++			  struct msi_domain_info *info);
++
++	if (ch_num < 0 || ch_num >= MAX_RC_NUM)
++		return false;
++
++	orig_init = exynos_pcie_orig_init_dev_msi_info[ch_num];
++	if (orig_init && !orig_init(dev, domain, real_parent, info))
++		return false;
++
++	info->chip->irq_set_affinity = exynos_pcie_msi_set_affinity;
++	info->chip->irq_set_wake = exynos_pcie_rc_set_enable_wake;
++	if (exynos_pcie->ep_device_type == EP_QC_WIFI ||
++	    exynos_pcie->ep_device_type == EP_SAMSUNG_MODEM) {
++		info->chip->irq_mask = pci_msi_mask_irq;
++		info->chip->irq_unmask = pci_msi_unmask_irq;
++	}
++
++	return true;
++}
++
+ static int exynos_pcie_rc_add_port(struct platform_device *pdev, struct dw_pcie_rp *pp, int ch_num)
+ {
+-	struct irq_domain *msi_domain;
+-	struct msi_domain_info *msi_domain_info;
+ 	int ret, i, sep_irq;
+ 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+ 	struct exynos_pcie *exynos_pcie = to_exynos_pcie(pci);
+@@ -4961,16 +4996,16 @@
+ 	// Reset this back to 36-bits
+ 	dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(36));
+ 
+-	if (pp->msi_domain) {
+-		msi_domain = pp->msi_domain;
+-		msi_domain_info = (struct msi_domain_info *)msi_domain->host_data;
+-		msi_domain_info->chip->irq_set_affinity = exynos_pcie_msi_set_affinity;
+-		msi_domain_info->chip->irq_set_wake = exynos_pcie_rc_set_enable_wake;
+-		if (exynos_pcie->ep_device_type == EP_QC_WIFI ||
+-				exynos_pcie->ep_device_type == EP_SAMSUNG_MODEM) {
+-			msi_domain_info->chip->irq_mask = pci_msi_mask_irq;
+-			msi_domain_info->chip->irq_unmask = pci_msi_unmask_irq;
+-		}
++	if (ch_num >= 0 && ch_num < MAX_RC_NUM &&
++	    pp->irq_domain && irq_domain_is_msi_parent(pp->irq_domain) &&
++	    pp->irq_domain->msi_parent_ops &&
++	    pp->irq_domain->msi_parent_ops != &exynos_pcie_msi_parent_ops[ch_num]) {
++		exynos_pcie_orig_init_dev_msi_info[ch_num] =
++			pp->irq_domain->msi_parent_ops->init_dev_msi_info;
++		exynos_pcie_msi_parent_ops[ch_num] = *pp->irq_domain->msi_parent_ops;
++		exynos_pcie_msi_parent_ops[ch_num].init_dev_msi_info =
++			exynos_pcie_init_dev_msi_info;
++		pp->irq_domain->msi_parent_ops = &exynos_pcie_msi_parent_ops[ch_num];
+ 	}
+ 
+ 	return 0;
+--- a/google-modules/soc/gs/drivers/iommu/samsung-iommu.c
++++ b/google-modules/soc/gs/drivers/iommu/samsung-iommu.c
+@@ -5,6 +5,7 @@
+ 
+ #define pr_fmt(fmt) "sysmmu: " fmt
+ 
++#include <linux/err.h>
+ #include <linux/kmemleak.h>
+ #include <linux/module.h>
+ #include <linux/of_iommu.h>
+@@ -239,16 +240,9 @@
+ 	return cap == IOMMU_CAP_CACHE_COHERENCY;
+ }
+ 
+-static struct iommu_domain *samsung_sysmmu_domain_alloc(unsigned int type)
++static struct iommu_domain *samsung_sysmmu_domain_alloc_paging(struct device *dev)
+ {
+ 	struct samsung_sysmmu_domain *domain;
+-
+-	if (type != IOMMU_DOMAIN_UNMANAGED &&
+-	    type != IOMMU_DOMAIN_DMA &&
+-	    type != IOMMU_DOMAIN_IDENTITY) {
+-		pr_err("invalid domain type %u\n", type);
+-		return NULL;
+-	}
+ 
+ 	domain = kzalloc(sizeof(*domain), GFP_KERNEL);
+ 	if (!domain)
+@@ -268,6 +262,7 @@
+ 	pgtable_flush(domain->page_table, domain->page_table + NUM_LV1ENTRIES);
+ 
+ 	spin_lock_init(&domain->pgtablelock);
++	domain->domain.pgsize_bitmap = SECT_SIZE | LPAGE_SIZE | SPAGE_SIZE;
+ 
+ 	return &domain->domain;
+ 
+@@ -408,7 +403,8 @@
+ }
+ 
+ static int samsung_sysmmu_attach_dev(struct iommu_domain *dom,
+-				     struct device *dev)
++				     struct device *dev,
++				     struct iommu_domain *old)
+ {
+ 	struct sysmmu_clientdata *client;
+ 	struct samsung_sysmmu_domain *domain;
+@@ -918,12 +914,17 @@
+ 
+ 	if (need_unmanaged_domain) {
+ 		int ret;
+-		struct iommu_domain *domain =
+-				iommu_domain_alloc(&platform_bus_type);
++		struct iommu_domain *domain = iommu_paging_domain_alloc(dev);
++
++		if (IS_ERR(domain)) {
++			dev_err(dev, "can't alloc iommu domain\n");
++			return ERR_CAST(domain);
++		}
+ 
+ 		ret = iommu_attach_group(domain, group);
+ 		if (ret) {
+ 			dev_err(dev, "failed to attach group, ret:%d\n", ret);
++			iommu_domain_free(domain);
+ 			return ERR_PTR(ret);
+ 		}
+ 	}
+@@ -982,7 +983,7 @@
+ }
+ 
+ static int samsung_sysmmu_set_dev_pasid(struct iommu_domain *dom, struct device *dev,
+-					ioasid_t pasid)
++					ioasid_t pasid, struct iommu_domain *old)
+ {
+ 	struct sysmmu_clientdata *client;
+ 	struct samsung_sysmmu_domain *domain;
+@@ -1194,16 +1195,30 @@
+ 	}
+ }
+ 
++static int blocked_domain_set_dev_pasid(struct iommu_domain *domain,
++					struct device *dev, ioasid_t pasid,
++					struct iommu_domain *old)
++{
++	samsung_sysmmu_remove_dev_pasid(dev, pasid, old);
++	return 0;
++}
++
++static struct iommu_domain samsung_sysmmu_blocked_domain = {
++	.type	= IOMMU_DOMAIN_BLOCKED,
++	.ops	= &(const struct iommu_domain_ops) {
++		.set_dev_pasid = blocked_domain_set_dev_pasid,
++	}
++};
++
+ static struct iommu_ops samsung_sysmmu_ops = {
++	.blocked_domain		= &samsung_sysmmu_blocked_domain,
+ 	.capable		= samsung_sysmmu_capable,
+-	.domain_alloc		= samsung_sysmmu_domain_alloc,
++	.domain_alloc_paging	= samsung_sysmmu_domain_alloc_paging,
+ 	.probe_device		= samsung_sysmmu_probe_device,
+ 	.release_device		= samsung_sysmmu_release_device,
+ 	.device_group		= samsung_sysmmu_device_group,
+ 	.of_xlate		= samsung_sysmmu_of_xlate,
+ 	.get_resv_regions	= samsung_sysmmu_get_resv_regions,
+-	.remove_dev_pasid	= samsung_sysmmu_remove_dev_pasid,
+-	.pgsize_bitmap		= SECT_SIZE | LPAGE_SIZE | SPAGE_SIZE,
+ 	.owner						= THIS_MODULE,
+ 	.default_domain_ops	= &(const struct iommu_domain_ops) {
+ 		.attach_dev		= samsung_sysmmu_attach_dev,
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_internal.h
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_internal.h
+@@ -364,7 +364,7 @@
+ 
+ #define NUM_FORMATS ARRAY_SIZE(dec_formats)
+ 
+-static struct v4l2_queryctrl controls[] = {
++static struct v4l2_query_ext_ctrl controls[] = {
+ 	{
+ 		.id = V4L2_CID_MPEG_MFC51_VIDEO_DECODER_H264_DISPLAY_DELAY,
+ 		.type = V4L2_CTRL_TYPE_INTEGER,
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_vb2.c
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_vb2.c
+@@ -95,22 +95,6 @@
+ 	mfc_debug_leave();
+ 
+ 	return 0;
+-}
+-
+-static void mfc_dec_unlock(struct vb2_queue *q)
+-{
+-	struct mfc_ctx *ctx = q->drv_priv;
+-	struct mfc_dev *dev = ctx->dev;
+-
+-	mutex_unlock(&dev->mfc_mutex);
+-}
+-
+-static void mfc_dec_lock(struct vb2_queue *q)
+-{
+-	struct mfc_ctx *ctx = q->drv_priv;
+-	struct mfc_dev *dev = ctx->dev;
+-
+-	mutex_lock(&dev->mfc_mutex);
+ }
+ 
+ static int mfc_dec_buf_init(struct vb2_buffer *vb)
+@@ -371,8 +355,6 @@
+ 
+ struct vb2_ops mfc_dec_qops = {
+ 	.queue_setup		= mfc_dec_queue_setup,
+-	.wait_prepare		= mfc_dec_unlock,
+-	.wait_finish		= mfc_dec_lock,
+ 	.buf_init		= mfc_dec_buf_init,
+ 	.buf_prepare		= mfc_dec_buf_prepare,
+ 	.buf_finish		= mfc_dec_buf_finish,
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_internal.h
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_internal.h
+@@ -349,7 +349,7 @@
+ 
+ #define NUM_FORMATS ARRAY_SIZE(enc_formats)
+ 
+-static struct v4l2_queryctrl controls[] = {
++static struct v4l2_query_ext_ctrl controls[] = {
+ 	{
+ 		.id = V4L2_CID_CACHEABLE,
+ 		.type = V4L2_CTRL_TYPE_INTEGER,
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_vb2.c
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_vb2.c
+@@ -105,22 +105,6 @@
+ 	return 0;
+ }
+ 
+-static void mfc_enc_unlock(struct vb2_queue *q)
+-{
+-	struct mfc_ctx *ctx = q->drv_priv;
+-	struct mfc_dev *dev = ctx->dev;
+-
+-	mutex_unlock(&dev->mfc_mutex);
+-}
+-
+-static void mfc_enc_lock(struct vb2_queue *q)
+-{
+-	struct mfc_ctx *ctx = q->drv_priv;
+-	struct mfc_dev *dev = ctx->dev;
+-
+-	mutex_lock(&dev->mfc_mutex);
+-}
+-
+ static int mfc_enc_buf_init(struct vb2_buffer *vb)
+ {
+ 	struct vb2_queue *vq = vb->vb2_queue;
+@@ -430,8 +414,6 @@
+ 
+ struct vb2_ops mfc_enc_qops = {
+ 	.queue_setup		= mfc_enc_queue_setup,
+-	.wait_prepare		= mfc_enc_unlock,
+-	.wait_finish		= mfc_enc_lock,
+ 	.buf_init		= mfc_enc_buf_init,
+ 	.buf_prepare		= mfc_enc_buf_prepare,
+ 	.buf_finish		= mfc_enc_buf_finish,
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/link_device_memory.h
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_device_memory.h
+@@ -312,7 +312,7 @@
+ 	struct mutex vmap_lock;
+ 	enum link_state state;
+ 
+-	struct net_device dummy_net;
++	struct net_device *dummy_net;
+ 	struct napi_struct mld_napi;
+ 	unsigned int rx_int_enable;
+ 	unsigned int rx_int_count;
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.h
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.h
+@@ -211,7 +211,7 @@
+ #endif
+ 
+ 	/* NAPI */
+-	struct net_device netdev;
++	struct net_device *netdev;
+ 	struct napi_struct napi;
+ 	struct napi_struct *napi_ptr;
+ 
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.c
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.c
+@@ -2072,8 +2072,12 @@
+ 
+ 		/* NAPI */
+ 		if (ppa->use_exclusive_irq) {
+-			init_dummy_netdev(&q->netdev);
+-			netif_napi_add(&q->netdev, &q->napi, pktproc_poll);
++			q->netdev = alloc_netdev_dummy(0);
++			if (!q->netdev) {
++				ret = -ENOMEM;
++				goto create_error;
++			}
++			netif_napi_add(q->netdev, &q->napi, pktproc_poll);
+ 			napi_enable(&q->napi);
+ 			q->napi_ptr = &q->napi;
+ 		} else {
+@@ -2142,6 +2146,11 @@
+ 		if (!ppa->q[i])
+ 			continue;
+ 
++		if (ppa->q[i]->netdev) {
++			napi_disable(&ppa->q[i]->napi);
++			netif_napi_del(&ppa->q[i]->napi);
++			free_netdev(ppa->q[i]->netdev);
++		}
+ 		if (ppa->q[i]->manager)
+ 			cpif_exit_netrx_mng(ppa->q[i]->manager);
+ 
+--- a/google-modules/soc/gs/drivers/input/fingerprint/platform.c
++++ b/google-modules/soc/gs/drivers/input/fingerprint/platform.c
+@@ -33,12 +33,11 @@
+ 		return gf_dev->reset_gpio;
+ 	}
+ 
+-	rc = devm_gpio_request(dev, gf_dev->reset_gpio, "goodix_reset");
++	rc = devm_gpio_request_one(dev, gf_dev->reset_gpio, GPIOF_OUT_INIT_HIGH, "goodix_reset");
+ 	if (rc) {
+ 		pr_err("failed to request reset gpio, rc = %d\n", rc);
+ 		return rc;
+ 	}
+-	gpio_direction_output(gf_dev->reset_gpio, 1);
+ 
+ 	gf_dev->irq_gpio = of_get_named_gpio(np, "fp-gpio-irq", 0);
+ 	if (gf_dev->irq_gpio < 0) {
+@@ -46,12 +45,11 @@
+ 		return gf_dev->irq_gpio;
+ 	}
+ 
+-	rc = devm_gpio_request(dev, gf_dev->irq_gpio, "goodix_irq");
++	rc = devm_gpio_request_one(dev, gf_dev->irq_gpio, GPIOF_IN, "goodix_irq");
+ 	if (rc) {
+ 		pr_err("failed to request irq gpio, rc = %d\n", rc);
+ 		return rc;
+ 	}
+-	gpio_direction_input(gf_dev->irq_gpio);
+ 
+ 	return rc;
+ }
+--- a/arch/arm64/kernel/debug-monitors.c
++++ b/arch/arm64/kernel/debug-monitors.c
+@@ -17,6 +17,7 @@
+ #include <linux/uaccess.h>
+ #include <linux/sched/task_stack.h>
+ 
++#include <trace/hooks/traps.h>
+ #include <asm/cpufeature.h>
+ #include <asm/cputype.h>
+ #include <asm/daifflags.h>
+@@ -262,6 +263,10 @@
+ {
+ 	if (call_el1_break_hook(regs, esr) == DBG_HOOK_HANDLED)
+ 		return;
++
++	/* GS201 firmware enters the lockup dump path with BRK 0x801. */
++	if (IS_ENABLED(CONFIG_HARDLOCKUP_DEBUG) && esr_brk_comment(esr) == 0x801)
++		trace_android_rvh_gs201_hardlockup(regs);
+ 
+ 	die("Oops - BRK", regs, esr);
+ }
+--- a/include/trace/hooks/traps.h
++++ b/include/trace/hooks/traps.h
+@@ -9,6 +9,10 @@
+ #include <trace/hooks/vendor_hooks.h>
+ 
+ struct pt_regs;
++
++DECLARE_RESTRICTED_HOOK(android_rvh_gs201_hardlockup,
++	TP_PROTO(struct pt_regs *regs),
++	TP_ARGS(regs), 1);
+ 
+ DECLARE_RESTRICTED_HOOK(android_rvh_do_el1_undef,
+ 	TP_PROTO(struct pt_regs *regs, unsigned long esr),
+--- a/drivers/android/vendor_hooks.c
++++ b/drivers/android/vendor_hooks.c
+@@ -80,6 +80,7 @@
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_die_kernel_fault);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_do_el1_bti);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_do_el1_fpac);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_gs201_hardlockup);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_do_el1_undef);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_do_sea);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_do_sp_pc_abort);
+--- a/Kbuild
++++ b/Kbuild
+@@ -114,4 +114,5 @@
+ obj-$(CONFIG_NET)	+= net/
+ obj-y			+= virt/
+ obj-y			+= $(ARCH_DRIVERS)
++obj-$(CONFIG_SOC_GS201)	+= google-modules/
+ obj-$(CONFIG_DRM_HEADER_TEST)	+= include/

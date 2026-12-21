@@ -68,7 +68,9 @@ case "$1" in
       make O=out -j"$(nproc)" google/gs201-panther-mp-gs201-b0.dtb
     fi
     if [[ $version == 7.3.2 ]]; then
-      make O=out -k -j"$(nproc)" google-modules/soc/gs/
+      make O=out -k -j"$(nproc)" google-modules/soc/gs/ \
+        arch/arm64/kernel/debug-monitors.o drivers/android/vendor_hooks.o \
+        drivers/usb/typec/tcpm/tcpm.o kernel/trace/power-traces.o
     fi
     make O=out -j"$(nproc)" Image modules
     ;;
