@@ -21,7 +21,7 @@ case "$1" in
       echo "Verified $rev"
     done
     ;;
-  build)
+  build|platform|kernel)
     version=$(make -s kernelversion)
     if [[ $version == 7.3.2 ]]; then
       export KCONFIG_EXT_PREFIX=google-modules/soc/gs/
@@ -30,8 +30,15 @@ case "$1" in
       export dtstree=${KCONFIG_EXT_PREFIX}arch/arm64/boot/dts
       export DTC_INCLUDE="$PWD/${KCONFIG_EXT_PREFIX}include/dtc"
       export KCFLAGS="${KCFLAGS:-} -D__ANDROID_COMMON_KERNEL__"
+      # Normalize changed Kconfig types before parsing the 6.12 seed.
+      mkdir -p out
+      cp arch/arm64/configs/gs201_defconfig out/.config
+      scripts/config --file out/.config -d ANDROID_BINDER_IPC_RUST \
+        --set-val BOOTPARAM_SOFTLOCKUP_PANIC 0 --set-val BOOTPARAM_HUNG_TASK_PANIC 0
+      make O=out olddefconfig
+    else
+      make O=out gs201_defconfig
     fi
-    make O=out gs201_defconfig
     if [[ $version == 7.3.2 ]]; then
       # ACK still supports C Binder. Defer the donor's scheduler ABI changes.
       scripts/config --file out/.config --set-str LOCALVERSION '-panther73-dev' \
@@ -60,7 +67,12 @@ case "$1" in
     else
       make O=out -j"$(nproc)" google/gs201-panther-mp-gs201-b0.dtb
     fi
-    make O=out -j"$(nproc)" Image modules
+    if [[ $1 != kernel && $version == 7.3.2 ]]; then
+      make O=out -j"$(nproc)" google-modules/soc/gs/
+    fi
+    if [[ $1 != platform ]]; then
+      make O=out -j"$(nproc)" Image modules
+    fi
     ;;
   *) exit 2 ;;
 esac
