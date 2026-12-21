@@ -646,6 +646,16 @@
  
  		/* register panic handler for watchdog reset */
  		wdt_block.nb_panic_block.notifier_call = s3c2410wdt_panic_handler;
+@@ -1840,6 +1844,9 @@
+ {
+ 	struct s3c2410_wdt *wdt = platform_get_drvdata(dev);
+ 
++	if (wdt->cluster == LITTLE_CLUSTER)
++		unregister_syscore(&s3c2410wdt_syscore);
++
+ 	if (wdt->drv_data->pmu_reset_func &&
+ 	    wdt->drv_data->pmu_reset_func(wdt, true) < 0)
+ 		return;
 --- a/google-modules/soc/gs/drivers/soc/google/exynos-pm.c
 +++ b/google-modules/soc/gs/drivers/soc/google/exynos-pm.c
 @@ -273,7 +273,7 @@
@@ -690,6 +700,21 @@
  	register_pm_notifier(&exynos_pm_notifier_block);
  #ifdef CONFIG_DEBUG_FS
  	exynos_pm_debugfs_init();
+@@ -699,7 +703,14 @@
+ 	{ }
+ };
+ 
++static void exynos_pm_remove(struct platform_device *pdev)
++{
++	unregister_pm_notifier(&exynos_pm_notifier_block);
++	unregister_syscore(&exynos_pm_syscore);
++}
++
+ static struct platform_driver exynos_pm_driver = {
++	.remove = exynos_pm_remove,
+ 	.driver = {
+ 		.name = "exynos-pm",
+ 		.of_match_table = of_exynos_pm_match,
 --- a/google-modules/soc/gs/drivers/bts/exynos-bts.c
 +++ b/google-modules/soc/gs/drivers/bts/exynos-bts.c
 @@ -1335,12 +1335,12 @@
@@ -731,6 +756,14 @@
  
  	pr_info("%s successfully done.\n", __func__);
  
+@@ -1745,6 +1749,7 @@
+ 
+ static void bts_remove(struct platform_device *pdev)
+ {
++	unregister_syscore(&exynos_bts_syscore);
+ 	devm_kfree(&pdev->dev, btsdev);
+ 	platform_set_drvdata(pdev, NULL);
+ }
 --- a/google-modules/soc/gs/drivers/soc/google/hardlockup-watchdog.c
 +++ b/google-modules/soc/gs/drivers/soc/google/hardlockup-watchdog.c
 @@ -228,8 +228,7 @@
@@ -755,9 +788,55 @@
  		if (ehld_main.suspending && cpu == 0)
  			smp_call_function_single(0, exynos_ehld_start_cpu_hrtimer, hrtimer, 0);
  		else
+@@ -389,7 +388,7 @@
+ 	unsigned long long total = 0;
+ 	unsigned long long enabled, running;
+ 
+-	if (!in_irq() && event) {
++	if (!in_hardirq() && event) {
+ 		total = perf_event_read_value(event, &enabled, &running);
+ 		ehld_info(0, "%s: cpu%u - enabled: %llu, running: %llu, total: %llu\n",
+ 				__func__, cpu, enabled, running, total);
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c
-@@ -3868,13 +3868,9 @@
+@@ -153,7 +153,7 @@
+ 
+ static void handle_no_cp_crash_ack(struct timer_list *t)
+ {
+-	struct mem_link_device *mld = from_timer(mld, t, crash_ack_timer);
++	struct mem_link_device *mld = timer_container_of(mld, t, crash_ack_timer);
+ 	struct link_device *ld = &mld->link_dev;
+ 	struct modem_ctl *mc = ld->mc;
+ 
+@@ -678,7 +678,7 @@
+ 	spin_unlock_irqrestore(&mld->state_lock, flags);
+ 
+ 	if (timer_pending(&mld->crash_ack_timer))
+-		del_timer(&mld->crash_ack_timer);
++		timer_delete(&mld->crash_ack_timer);
+ 
+ 	if (atomic_read(&mld->forced_cp_crash))
+ 		mif_err("%s<-%s: CP_CRASH_ACK\n", ld->name, mc->name);
+@@ -2625,7 +2625,7 @@
+ 	spin_unlock_irqrestore(&mld->state_lock, flags);
+ 
+ 	if (timer_pending(&mld->crash_ack_timer))
+-		del_timer(&mld->crash_ack_timer);
++		timer_delete(&mld->crash_ack_timer);
+ 
+ 	stop_net_ifaces(ld, 0);
+ 	purge_txq(mld);
+@@ -2787,7 +2787,8 @@
+ 			return -EINVAL;
+ 		}
+ 
+-		strncpy(str, base + SHMEM_BOOTLOG_OFFSET, size);
++		memcpy(str, base + SHMEM_BOOTLOG_OFFSET, size);
++		str[size] = '\0';
+ 		mif_info("CP boot log[%d] : %s\n", size, str);
+ 		break;
+ 	}
+@@ -3868,13 +3869,9 @@
  	}
  
  	if (ld->sbd_ipc) {
@@ -774,7 +853,7 @@
  
  		err = create_sbd_link_device(ld,
  				&mld->sbd_link_dev, mld->base, mld->size);
-@@ -4200,8 +4196,7 @@
+@@ -4200,8 +4197,7 @@
  	msb_queue_head_init(&mld->msb_rxq);
  	msb_queue_head_init(&mld->msb_log);
  
@@ -784,7 +863,7 @@
  
  	INIT_WORK(&mld->page_reclaim_work, bootdump_oom_handler_work);
  
-@@ -4327,8 +4322,7 @@
+@@ -4327,8 +4323,7 @@
  		mif_err("pktproc_create_ul() error %d\n", err);
  		goto error;
  	}
@@ -819,3 +898,1716 @@
  
  	allocate_data_in_advance(zdptr);
  
+--- a/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c
++++ b/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c
+@@ -19,7 +19,7 @@
+ #include <linux/timer.h>
+ #include <linux/kthread.h>
+ #include <linux/pm_opp.h>
+-#include "governor.h"
++#include <linux/devfreq-governor.h>
+ 
+ #include <linux/devfreq.h>
+ #include <soc/google/exynos-devfreq.h>
+@@ -295,7 +295,7 @@
+ 
+ 		goto out;
+ 	} else if (timer_pending(&data->freq_timer)) {
+-		del_timer_sync(&data->freq_timer);
++		timer_delete_sync(&data->freq_timer);
+ 	}
+ 
+ 	data->changed_time = jiffies;
+@@ -311,24 +311,24 @@
+ 	if (df->profile->get_dev_status && !exynos_df->suspend_flag) {
+ 		unsigned long expires = jiffies;
+ 
+-		del_timer(&data->freq_timer);
++		timer_delete(&data->freq_timer);
+ 		data->freq_timer.expires = expires +
+ 			msecs_to_jiffies(data->alt_data.min_sample_time * 2);
+ 		add_timer_on(&data->freq_timer, BOUND_CPU_NUM);
+ 
+ 		if (*freq > exynos_df->min_freq) {
+ 			/* timer is bound to cpu0 */
+-			del_timer(&data->freq_slack_timer);
++			timer_delete(&data->freq_slack_timer);
+ 			data->freq_slack_timer.expires = expires +
+ 				  msecs_to_jiffies(data->alt_data.hold_sample_time);
+ 			add_timer_on(&data->freq_slack_timer, BOUND_CPU_NUM);
+ 		} else if (timer_pending(&data->freq_slack_timer)) {
+-			del_timer(&data->freq_slack_timer);
++			timer_delete(&data->freq_slack_timer);
+ 		}
+ 
+ 	} else if (exynos_df->suspend_flag) {
+-		del_timer_sync(&data->freq_timer);
+-		del_timer(&data->freq_slack_timer);
++		timer_delete_sync(&data->freq_timer);
++		timer_delete(&data->freq_slack_timer);
+ 	}
+ #endif
+ 
+@@ -363,7 +363,7 @@
+ /*timer callback function send a signal */
+ static void simple_interactive_timer(struct timer_list *timer)
+ {
+-	struct devfreq_simple_interactive_data *gov_data = from_timer(gov_data, timer, freq_timer);
++	struct devfreq_simple_interactive_data *gov_data = timer_container_of(gov_data, timer, freq_timer);
+ 
+ 	wake_up_process(gov_data->change_freq_task);
+ }
+--- a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_drv.c
++++ b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_drv.c
+@@ -64,7 +64,7 @@
+ 
+ void g2d_hw_timeout_handler(struct timer_list *arg)
+ {
+-	struct g2d_task *task = from_timer(task, arg, hw_timer);
++	struct g2d_task *task = timer_container_of(task, arg, hw_timer);
+ 	struct g2d_device *g2d_dev = task->g2d_dev;
+ 	unsigned long flags;
+ 	u32 state;
+@@ -1005,4 +1005,4 @@
+ MODULE_AUTHOR("Cho KyongHo <pullip.cho@samsung.com>");
+ MODULE_AUTHOR("Hyesoo Yu <hyesoo.yu@samsung.com>");
+ MODULE_DESCRIPTION("Exynos FIMG2D device driver");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+--- a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_fence.c
++++ b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_fence.c
+@@ -17,7 +17,7 @@
+ 
+ void g2d_fence_timeout_handler(struct timer_list *arg)
+ {
+-	struct g2d_task *task = from_timer(task, arg, fence_timer);
++	struct g2d_task *task = timer_container_of(task, arg, fence_timer);
+ 	struct g2d_device *g2d_dev = task->g2d_dev;
+ 	struct dma_fence *fence;
+ 	unsigned long flags;
+--- a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c
++++ b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c
+@@ -105,7 +105,7 @@
+ 
+ 	task->ktime_end = ktime_get();
+ 
+-	del_timer(&task->hw_timer);
++	timer_delete(&task->hw_timer);
+ 
+ 	g2d_stamp_task(task, G2D_STAMP_STATE_DONE,
+ 		       (int)ktime_us_delta(task->ktime_end, task->ktime_begin));
+@@ -192,7 +192,7 @@
+ 	unsigned long flags;
+ 	int ret;
+ 
+-	del_timer(&task->fence_timer);
++	timer_delete(&task->fence_timer);
+ 
+ 	if (g2d_task_has_error_fence(task))
+ 		goto err_fence;
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core.c
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core.c
+@@ -69,7 +69,6 @@
+ 
+ static struct platform_device mfc_core_sscd_dev = {
+ 	.name            = MFC_CORE_NAME,
+-	.driver_override = SSCD_NAME,
+ 	.id              = -1,
+ 	.dev             = {
+ 		.platform_data = &mfc_core_sscd_platdata,
+@@ -738,7 +737,8 @@
+ #endif
+ 
+ #ifdef CONFIG_MFC_USE_COREDUMP
+-	if (platform_device_register(&mfc_core_sscd_dev)) {
++	if (device_set_driver_override(&mfc_core_sscd_dev.dev, SSCD_NAME) ||
++	    platform_device_register(&mfc_core_sscd_dev)) {
+ 		dev_err(&pdev->dev, "failed to register sscd_dev\n");
+ 	} else {
+ 		core->sscd_dev = &mfc_core_sscd_dev;
+@@ -761,11 +761,11 @@
+ 	destroy_workqueue(core->butler_wq);
+ err_butler_wq:
+ 	if (timer_pending(&core->mfc_idle_timer))
+-		del_timer(&core->mfc_idle_timer);
++		timer_delete(&core->mfc_idle_timer);
+ 	destroy_workqueue(core->mfc_idle_wq);
+ err_wq_idle:
+ 	if (timer_pending(&core->meerkat_timer))
+-		del_timer(&core->meerkat_timer);
++		timer_delete(&core->meerkat_timer);
+ 	destroy_workqueue(core->meerkat_wq);
+ err_wq_meerkat:
+ 	mfc_core_deinit_memlog(core);
+@@ -807,11 +807,11 @@
+ 	platform_device_unregister(&mfc_core_sscd_dev);
+ #endif
+ 	if (timer_pending(&core->meerkat_timer))
+-		del_timer(&core->meerkat_timer);
++		timer_delete(&core->meerkat_timer);
+ 	flush_workqueue(core->meerkat_wq);
+ 	destroy_workqueue(core->meerkat_wq);
+ 	if (timer_pending(&core->mfc_idle_timer))
+-		del_timer(&core->mfc_idle_timer);
++		timer_delete(&core->mfc_idle_timer);
+ 	flush_workqueue(core->mfc_idle_wq);
+ 	destroy_workqueue(core->mfc_idle_wq);
+ 	flush_workqueue(core->butler_wq);
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core_ops.c
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core_ops.c
+@@ -281,8 +281,8 @@
+ 		if (perf_boost_mode)
+ 			mfc_core_perf_boost_disable(core);
+ 
+-		del_timer(&core->meerkat_timer);
+-		del_timer(&core->mfc_idle_timer);
++		timer_delete(&core->meerkat_timer);
++		timer_delete(&core->mfc_idle_timer);
+ 
+ 		flush_workqueue(core->butler_wq);
+ 
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_utils.c
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_utils.c
+@@ -685,7 +685,7 @@
+ 
+ void mfc_core_meerkat_tick(struct timer_list *t)
+ {
+-	struct mfc_core *core = from_timer(core, t, meerkat_timer);
++	struct mfc_core *core = timer_container_of(core, t, meerkat_timer);
+ 
+ 	mfc_core_debug(5, "meerkat is ticking!\n");
+ 
+@@ -751,7 +751,7 @@
+ 
+ void mfc_core_idle_checker(struct timer_list *t)
+ {
+-	struct mfc_core *core = from_timer(core, t, mfc_idle_timer);
++	struct mfc_core *core = timer_container_of(core, t, mfc_idle_timer);
+ 	struct mfc_dev *dev = core->dev;
+ 
+ 	mfc_core_debug(5, "[MFCIDLE] MFC HW idle checker is ticking!\n");
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-dev.c
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-dev.c
+@@ -86,7 +86,7 @@
+ 
+ 	suspending = !!(smfc->flags & SMFC_DEV_SUSPENDING);
+ 	if (!!(smfc->flags & SMFC_DEV_OTF_EMUMODE))
+-		del_timer(&smfc->timer);
++		timer_delete(&smfc->timer);
+ 	smfc->flags &= ~(SMFC_DEV_RUNNING | SMFC_DEV_OTF_EMUMODE);
+ 
+ 	spin_unlock(&smfc->flag_lock);
+@@ -149,7 +149,7 @@
+ 
+ static void smfc_timedout_handler(struct timer_list *arg)
+ {
+-	struct smfc_dev *smfc = from_timer(smfc, arg, timer);
++	struct smfc_dev *smfc = timer_container_of(smfc, arg, timer);
+ 	struct smfc_ctx *ctx;
+ 	unsigned long flags;
+ 	bool suspending;
+@@ -614,7 +614,7 @@
+ 	unsigned char thumb_quality_factor = ctx->thumb_quality_factor;
+ 	unsigned char enable_hwfc = ctx->enable_hwfc;
+ 
+-	ret = in_irq() ? pm_runtime_get(ctx->smfc->dev) : pm_runtime_get_sync(ctx->smfc->dev);
++	ret = in_hardirq() ? pm_runtime_get(ctx->smfc->dev) : pm_runtime_get_sync(ctx->smfc->dev);
+ 	if (ret < 0) {
+ 		pr_err("Failed to enable power\n");
+ 		goto err_pm;
+@@ -714,8 +714,8 @@
+ 	int ret;
+ 	size_t str_len;
+ 
+-	strncpy(smfc->v4l2_dev.name, "exynos-hwjpeg",
+-		sizeof(smfc->v4l2_dev.name) - 1);
++	strscpy_pad(smfc->v4l2_dev.name, "exynos-hwjpeg",
++		sizeof(smfc->v4l2_dev.name));
+ 	smfc->v4l2_dev.name[sizeof(smfc->v4l2_dev.name) - 1] = '\0';
+ 
+ 	ret = v4l2_device_register(dev, &smfc->v4l2_dev);
+@@ -733,7 +733,7 @@
+ 
+ 	str_len = sizeof(smfc->videodev->name);
+ 	if (smfc->device_id < 0) {
+-		strncpy(smfc->videodev->name, MODULE_NAME, str_len);
++		strscpy_pad(smfc->videodev->name, MODULE_NAME, str_len);
+ 		smfc->videodev->name[str_len - 1] = '\0';
+ 	} else {
+ 		scnprintf(smfc->videodev->name, str_len,
+@@ -1152,5 +1152,5 @@
+ 
+ MODULE_AUTHOR("Cho KyongHo <pullip.cho@samsung.com>");
+ MODULE_DESCRIPTION("Exynos Still MFC(JPEG) V4L2 Driver");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+ MODULE_LICENSE("GPL");
+--- a/google-modules/soc/gs/drivers/mfd/slg51000-core.c
++++ b/google-modules/soc/gs/drivers/mfd/slg51000-core.c
+@@ -423,7 +423,7 @@
+ 
+ static void slg51000_timer_trigger(struct timer_list *t)
+ {
+-	struct slg51000_dev *slg51000 = from_timer(slg51000, t, timer);
++	struct slg51000_dev *slg51000 = timer_container_of(slg51000, t, timer);
+ 	schedule_work(&slg51000->timeout_work);
+ }
+ 
+@@ -723,7 +723,7 @@
+ 
+ out:
+ 	mutex_destroy(&slg51000->pwr_lock);
+-	del_timer_sync(&slg51000->timer);
++	timer_delete_sync(&slg51000->timer);
+ 	return ret;
+ }
+ 
+@@ -737,7 +737,7 @@
+ 
+ 	mfd_remove_devices(slg51000->dev);
+ 	mutex_destroy(&slg51000->pwr_lock);
+-	del_timer_sync(&slg51000->timer);
++	timer_delete_sync(&slg51000->timer);
+ 
+ 	if (gpio_is_valid(slg51000->chip_pu_pin)) {
+ 		desc = gpio_to_desc(slg51000->chip_pu_pin);
+--- a/google-modules/soc/gs/drivers/mfd/slg51002-core.c
++++ b/google-modules/soc/gs/drivers/mfd/slg51002-core.c
+@@ -455,7 +455,7 @@
+ 
+ static void slg51002_timer_trigger(struct timer_list *t)
+ {
+-	struct slg51002_dev *slg51002 = from_timer(slg51002, t, timer);
++	struct slg51002_dev *slg51002 = timer_container_of(slg51002, t, timer);
+ 	schedule_work(&slg51002->timeout_work);
+ }
+ 
+@@ -757,7 +757,7 @@
+ 
+ out:
+ 	mutex_destroy(&slg51002->pwr_lock);
+-	del_timer_sync(&slg51002->timer);
++	timer_delete_sync(&slg51002->timer);
+ 	return ret;
+ }
+ 
+@@ -769,7 +769,7 @@
+ 
+ 	mfd_remove_devices(slg51002->dev);
+ 	mutex_destroy(&slg51002->pwr_lock);
+-	del_timer_sync(&slg51002->timer);
++	timer_delete_sync(&slg51002->timer);
+ 
+ 	if (gpio_is_valid(slg51002->chip_pu_pin)) {
+ 		desc = gpio_to_desc(slg51002->chip_pu_pin);
+--- a/google-modules/soc/gs/drivers/misc/bbdpl/bbd.c
++++ b/google-modules/soc/gs/drivers/misc/bbdpl/bbd.c
+@@ -180,7 +180,7 @@
+ 		pr_debug("1HZ stat already disabled. skipping.\n");
+ 		return;
+ 	}
+-	del_timer_sync(&stat1hz->timer);
++	timer_delete_sync(&stat1hz->timer);
+ 	cancel_work_sync(&stat1hz->work);
+ 	stat1hz->enabled = false;
+ }
+--- a/google-modules/soc/gs/drivers/power/reset/debug-reboot.c
++++ b/google-modules/soc/gs/drivers/power/reset/debug-reboot.c
+@@ -165,7 +165,7 @@
+ {
+ 	unregister_reboot_notifier(&debug_reboot_nb);
+ 
+-	del_timer_sync(&reboot_timer);
++	timer_delete_sync(&reboot_timer);
+ }
+ 
+ module_init(debug_reboot_init);
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5000ap.c
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5000ap.c
+@@ -398,7 +398,7 @@
+ 
+ 	/* 2cp dump WA */
+ 	if (timer_pending(&mld->crash_ack_timer))
+-		del_timer(&mld->crash_ack_timer);
++		timer_delete(&mld->crash_ack_timer);
+ 	atomic_set(&mld->forced_cp_crash, 0);
+ 
+ 	if (ld->sbd_ipc && hrtimer_active(&mld->sbd_print_timer))
+@@ -442,7 +442,7 @@
+ 
+ 	/* 2cp dump WA */
+ 	if (timer_pending(&mld->crash_ack_timer))
+-		del_timer(&mld->crash_ack_timer);
++		timer_delete(&mld->crash_ack_timer);
+ 	atomic_set(&mld->forced_cp_crash, 0);
+ 
+ 	if (ld->sbd_ipc && hrtimer_active(&mld->sbd_print_timer))
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5100.c
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5100.c
+@@ -391,7 +391,7 @@
+ 				cp_state_str(mc->phone_state), cp_active);
+ 
+ 	if (timer_pending(&mld->crash_ack_timer))
+-		del_timer(&mld->crash_ack_timer);
++		timer_delete(&mld->crash_ack_timer);
+ 
+ 	mif_stop_logging();
+ 
+@@ -1199,7 +1199,7 @@
+ 
+ 	/* 2cp dump WA */
+ 	if (timer_pending(&mld->crash_ack_timer))
+-		del_timer(&mld->crash_ack_timer);
++		timer_delete(&mld->crash_ack_timer);
+ 	atomic_set(&mld->forced_cp_crash, 0);
+ 
+ 	mif_info("Set link mode to LINK_MODE_BOOT.\n");
+@@ -1342,7 +1342,7 @@
+ 
+ 	/* 2cp dump WA */
+ 	if (timer_pending(&mld->crash_ack_timer))
+-		del_timer(&mld->crash_ack_timer);
++		timer_delete(&mld->crash_ack_timer);
+ 	atomic_set(&mld->forced_cp_crash, 0);
+ 
+ 	mif_info("Set link mode to LINK_MODE_BOOT.\n");
+@@ -1560,7 +1560,7 @@
+ 	struct link_device *ld = get_current_link(g_mc->bootd);
+ 
+ 	if (strlen(buf) > 0)
+-		strncpy(ld->crash_reason.string, buf, CP_CRASH_INFO_SIZE);
++		strscpy_pad(ld->crash_reason.string, buf, CP_CRASH_INFO_SIZE);
+ 
+ 	return s5100_force_crash_exit_ext(CRASH_REASON_MIF_FORCED);
+ }
+--- a/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos-otg.c
++++ b/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos-otg.c
+@@ -490,7 +490,7 @@
+ 
+ static void dwc3_otg_retry_configuration(struct timer_list *t)
+ {
+-	struct dwc3_exynos *exynos = from_timer(exynos, t, usb_connect_timer);
++	struct dwc3_exynos *exynos = timer_container_of(exynos, t, usb_connect_timer);
+ 	struct dwc3_otg *dotg = exynos->dotg;
+ 	struct usb_gadget *gadget = exynos->dwc->gadget;
+ 	struct usb_composite_dev *cdev = get_gadget_data(gadget);
+@@ -580,7 +580,7 @@
+ 		exynos->vbus_state = true;
+ 	} else {
+ 		exynos->vbus_state = false;
+-		del_timer_sync(&exynos->usb_connect_timer);
++		timer_delete_sync(&exynos->usb_connect_timer);
+ 
+ 		/* disconnect gadget */
+ 		usb_udc_vbus_handler(dwc->gadget, false);
+@@ -954,7 +954,7 @@
+ 		exynos->dwc->current_dr_role = DWC3_EXYNOS_IGNORE_CORE_OPS;
+ 		dotg->in_shutdown = true;
+ 		if (exynos->vbus_state)
+-			del_timer_sync(&exynos->usb_connect_timer);
++			timer_delete_sync(&exynos->usb_connect_timer);
+ 		break;
+ 	}
+ 
+@@ -1107,7 +1107,7 @@
+ 
+ 	if (dotg->dwc->gadget->state == USB_STATE_CONFIGURED && !dotg->skip_retry) {
+ 		dotg->skip_retry = true;
+-		del_timer_sync(&dotg->exynos->usb_connect_timer);
++		timer_delete_sync(&dotg->exynos->usb_connect_timer);
+ 	}
+ 
+ 	return NOTIFY_OK;
+--- a/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51000.c
++++ b/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51000.c
+@@ -151,7 +151,7 @@
+ 	return val;
+ }
+ 
+-static void slg51000_gpio_set(struct gpio_chip *chip, unsigned int offset,
++static int slg51000_gpio_set(struct gpio_chip *chip, unsigned int offset,
+ 			     int value)
+ {
+ 	int ret;
+@@ -178,7 +178,8 @@
+ 	default:
+ 		pr_err("Error: %s Unsupported GPIO offset %d\n",
+ 			__func__, offset);
+-		return;
++		ret = -EINVAL;
++		goto out;
+ 	}
+ 
+ 	ret = regmap_write(data->regmap, addr, val);
+@@ -187,8 +188,10 @@
+ 			__func__, offset);
+ 	}
+ 
++out:
+ 	if (data->chip->exit_sw_test_mode)
+ 		data->chip->exit_sw_test_mode(data->regmap);
++	return ret;
+ }
+ 
+ static int slg51000_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
+@@ -207,7 +210,7 @@
+ 	return val & slg51000_ctrl_bit_tbl[offset];
+ }
+ 
+-static void slg51000_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
++static int slg51000_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
+ 			     int value)
+ {
+ 	int ret;
+@@ -221,7 +224,7 @@
+ 			__func__, offset);
+ 	}
+ 
+-	return;
++	return ret;
+ }
+ 
+ static int slg51000_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
+@@ -240,7 +243,7 @@
+ 	return val & BIT(offset);
+ }
+ 
+-static void slg51000_generic_seq_set(struct gpio_chip *chip,
++static int slg51000_generic_seq_set(struct gpio_chip *chip,
+ 				unsigned int offset, int value)
+ {
+ 	int ret;
+@@ -254,7 +257,7 @@
+ 			__func__, offset);
+ 	}
+ 
+-	return;
++	return ret;
+ }
+ 
+ static int slg51000_gpio_direction_input(struct gpio_chip *chip,
+@@ -508,7 +511,7 @@
+ 		dev_err(&pdev->dev, "Failed to find %s DT node\n", pdev->name);
+ 		return -EINVAL;
+ 	}
+-	slg51000_pctl->gc.fwnode = of_node_to_fwnode(dp);
++	slg51000_pctl->gc.fwnode = of_fwnode_handle(dp);
+ 	if (of_property_read_u32(dp, "ngpios", &ngpios)) {
+ 		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
+ 			pdev->name);
+--- a/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51002.c
++++ b/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51002.c
+@@ -149,7 +149,7 @@
+ 	return val;
+ }
+ 
+-static void slg51002_gpio_set(struct gpio_chip *chip, unsigned int offset,
++static int slg51002_gpio_set(struct gpio_chip *chip, unsigned int offset,
+ 			     int value)
+ {
+ 	int ret;
+@@ -175,7 +175,8 @@
+ 		break;
+ 	default:
+ 		dev_err(data->chip->dev, "Unsupported GPIO offset %d\n", offset);
+-		return;
++		ret = -EINVAL;
++		goto out;
+ 	}
+ 
+ 	ret = regmap_write(data->regmap, addr, val);
+@@ -183,8 +184,10 @@
+ 		dev_err(data->chip->dev, "Failed on GPIO offset %d\n", offset);
+ 	}
+ 
++out:
+ 	if (data->chip->exit_sw_test_mode)
+ 		data->chip->exit_sw_test_mode(data->regmap);
++	return ret;
+ }
+ 
+ static int slg51002_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
+@@ -202,7 +205,7 @@
+ 	return val & slg51002_ctrl_bit_tbl[offset];
+ }
+ 
+-static void slg51002_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
++static int slg51002_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
+ 			     int value)
+ {
+ 	int ret;
+@@ -215,7 +218,7 @@
+ 		dev_err(data->chip->dev, "Failed on GPIO offset %d\n", offset);
+ 	}
+ 
+-	return;
++	return ret;
+ }
+ 
+ static int slg51002_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
+@@ -233,7 +236,7 @@
+ 	return val & BIT(offset);
+ }
+ 
+-static void slg51002_generic_seq_set(struct gpio_chip *chip,
++static int slg51002_generic_seq_set(struct gpio_chip *chip,
+ 				unsigned int offset, int value)
+ {
+ 	int ret;
+@@ -246,7 +249,7 @@
+ 		dev_err(data->chip->dev, "Failed on GPIO offset %d\n", offset);
+ 	}
+ 
+-	return;
++	return ret;
+ }
+ 
+ static int slg51002_gpio_direction_input(struct gpio_chip *chip,
+@@ -497,7 +500,7 @@
+ 		dev_err(&pdev->dev, "Failed to find %s DT node\n", pdev->name);
+ 		return -EINVAL;
+ 	}
+-	slg51002_pctl->gc.fwnode = of_node_to_fwnode(dp);
++	slg51002_pctl->gc.fwnode = of_fwnode_handle(dp);
+ 	if (of_property_read_u32(dp, "ngpios", &ngpios)) {
+ 		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
+ 			pdev->name);
+--- a/google-modules/soc/gs/drivers/mfd/s2mpg1x-gpio-gs201.c
++++ b/google-modules/soc/gs/drivers/mfd/s2mpg1x-gpio-gs201.c
+@@ -154,14 +154,19 @@
+ 						GPIO_OUT_MASK);
+ }
+ 
+-static void s2mpg1x_gpio_set(struct gpio_chip *chip, unsigned int offset,
++static int s2mpg1x_gpio_set(struct gpio_chip *chip, unsigned int offset,
+ 			     int value)
+ {
+ 	struct s2mpg1x_gpio *data = gpiochip_get_data(chip);
+ 
+-	if (s2mpg1x_gpio_get_direction(chip, offset) == GPIO_LINE_DIRECTION_OUT)
+-		s2mpg1x_write_gpio_ctrl_bit(data, offset, GPIO_OUT_MASK,
+-					    (value & 0x1) << GPIO_OUT_SHIFT);
++	int dir = s2mpg1x_gpio_get_direction(chip, offset);
++
++	if (dir < 0)
++		return dir;
++	if (dir != GPIO_LINE_DIRECTION_OUT)
++		return -EINVAL;
++	return s2mpg1x_write_gpio_ctrl_bit(data, offset, GPIO_OUT_MASK,
++					   (value & 0x1) << GPIO_OUT_SHIFT);
+ }
+ 
+ static int s2mpg1x_gpio_direction_input(struct gpio_chip *chip,
+@@ -246,7 +251,7 @@
+ 	case PIN_CONFIG_INPUT_ENABLE:
+ 		// do nothing
+ 		break;
+-	case PIN_CONFIG_OUTPUT:
++	case PIN_CONFIG_LEVEL:
+ 		ret = s2mpg1x_read_reg(gc->id, gc->i2c,
+ 				       GPIO_CTRL_BASE[gc->id] + pin,
+ 				       &data);
+@@ -339,7 +344,7 @@
+ 			if (!argument)
+ 				return -EINVAL;
+ 			break;
+-		case PIN_CONFIG_OUTPUT:
++		case PIN_CONFIG_LEVEL:
+ 			data = argument ? GPIO_OUT_MASK : 0;
+ 			ret = s2mpg1x_update_reg(gc->id, gc->i2c,
+ 						 GPIO_CTRL_BASE[gc->id] + pin,
+@@ -480,7 +485,7 @@
+ 		dev_err(&pdev->dev, "Failed to find %s DT node\n", pdev->name);
+ 		return -EINVAL;
+ 	}
+-	s2mpg1x_gpio->gc.fwnode = of_node_to_fwnode(dp);
++	s2mpg1x_gpio->gc.fwnode = of_fwnode_handle(dp);
+ 	if (of_property_read_u32(dp, "ngpios", &ngpios)) {
+ 		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
+ 			pdev->name);
+--- a/google-modules/soc/gs/drivers/usb/typec/tcpm/google/tcpci_max77759.c
++++ b/google-modules/soc/gs/drivers/usb/typec/tcpm/google/tcpci_max77759.c
+@@ -550,7 +550,7 @@
+ 	return val & EXT_BST_EN;
+ }
+ 
+-static void ext_bst_en_gpio_set(struct gpio_chip *gpio, unsigned int offset, int value)
++static int ext_bst_en_gpio_set(struct gpio_chip *gpio, unsigned int offset, int value)
+ {
+ 	int ret;
+ 	struct max77759_plat *chip = gpiochip_get_data(gpio);
+@@ -559,6 +559,7 @@
+ 	ret = max77759_write8(regmap, TCPC_VENDOR_EXTBST_CTRL, value ? EXT_BST_EN : 0);
+ 	LOG(LOG_LVL_DEBUG, chip->log,
+ 	    "%s: TCPC_VENDOR_EXTBST_CTRL value%d ret:%d", __func__, value, ret);
++	return ret;
+ }
+ 
+ static int ext_bst_en_gpio_init(struct max77759_plat *chip)
+@@ -581,7 +582,7 @@
+ 	dp = of_find_node_by_name(chip->dev->of_node, chip->gpio.label);
+ 	if (!dp)
+ 		dev_err(chip->dev, "Failed to find %s DT node\n", chip->gpio.label);
+-	chip->gpio.fwnode = of_node_to_fwnode(dp);
++	chip->gpio.fwnode = of_fwnode_handle(dp);
+ 	ret = devm_gpiochip_add_data(chip->dev, &chip->gpio, chip);
+ 	if (ret)
+ 		dev_err(chip->dev, "Failed to initialize gpio chip\n");
+@@ -1353,8 +1354,8 @@
+ 	    "floating_cable_or_sink_detected count: %d", chip->floating_cable_or_sink_detected);
+ 	if (chip->floating_cable_or_sink_detected >= FLOATING_CABLE_OR_SINK_INSTANCE_THRESHOLD) {
+ 		disable_auto_ultra_low_power_mode(chip, true);
+-		alarm_start_relative(&chip->reenable_auto_ultra_low_power_mode_alarm,
+-				     ms_to_ktime(AUTO_ULTRA_LOW_POWER_MODE_REENABLE_MS));
++		alarm_start_timer(&chip->reenable_auto_ultra_low_power_mode_alarm,
++				     ms_to_ktime(AUTO_ULTRA_LOW_POWER_MODE_REENABLE_MS), true);
+ 	}
+ }
+ 
+@@ -2539,7 +2540,7 @@
+ 	disable_auto_ultra_low_power_mode(chip, false);
+ }
+ 
+-static enum alarmtimer_restart reenable_auto_ultra_low_power_mode_alarm_handler(struct alarm *alarm,
++static void reenable_auto_ultra_low_power_mode_alarm_handler(struct alarm *alarm,
+ 										ktime_t time)
+ {
+ 	struct max77759_plat *chip = container_of(alarm, struct max77759_plat,
+@@ -2555,7 +2556,6 @@
+ 	pm_wakeup_event(chip->dev, PD_ACTIVITY_TIMEOUT_MS);
+ 
+ exit:
+-	return ALARMTIMER_NORESTART;
+ }
+ 
+ static void max_tcpci_check_contaminant(struct tcpci *tcpci, struct tcpci_data *tdata)
+@@ -2638,7 +2638,7 @@
+ 		update_compliance_warnings(chip, COMPLIANCE_WARNING_INPUT_POWER_LIMITED, true);
+ }
+ 
+-static enum alarmtimer_restart aicl_check_alarm_handler(struct alarm *alarm, ktime_t time)
++static void aicl_check_alarm_handler(struct alarm *alarm, ktime_t time)
+ {
+ 	struct max77759_plat *chip = container_of(alarm, struct max77759_plat, aicl_check_alarm);
+ 
+@@ -2646,7 +2646,6 @@
+ 	kthread_queue_work(chip->wq, &chip->aicl_check_alarm_work);
+ 	pm_wakeup_event(chip->dev, AICL_CHECK_MS);
+ 
+-	return ALARMTIMER_NORESTART;
+ }
+ 
+ static int max77759_aicl_active_cb(struct gvotable_election *el, const char *reason, void *value)
+@@ -2658,7 +2657,7 @@
+ 
+ 	if (is_aicl_limited(chip)) {
+ 		/* Recheck after AICL_CHECK_MS */
+-		alarm_start_relative(&chip->aicl_check_alarm, ms_to_ktime(AICL_CHECK_MS));
++		alarm_start_timer(&chip->aicl_check_alarm, ms_to_ktime(AICL_CHECK_MS), true);
+ 	} else {
+ 		alarm_cancel(&chip->aicl_check_alarm);
+ 		kthread_cancel_work_sync(&chip->aicl_check_alarm_work);
+--- a/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usb_psy.c
++++ b/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usb_psy.c
+@@ -134,7 +134,7 @@
+ void init_vote(struct usb_vote *vote, const char *reason,
+ 	       unsigned int priority, unsigned int val)
+ {
+-	strncpy(vote->reason, reason, sizeof(vote->reason));
++	strscpy_pad(vote->reason, reason, sizeof(vote->reason));
+ 	vote->priority = priority;
+ 	vote->val = val;
+ }
+@@ -473,10 +473,10 @@
+ 		return;
+ 
+ 	if (usb->usb_type == POWER_SUPPLY_USB_TYPE_SDP) {
+-		alarm_start_relative(&usb->sdp_timeout_alarm,
++		alarm_start_timer(&usb->sdp_timeout_alarm,
+ 				     ms_to_ktime(usb->first_sdp_timeout ?
+ 				     SDP_ENUMERATION_TIMEOUT_FIRST_CONNECT_MS :
+-				     SDP_ENUMERATION_TIMEOUT_MS));
++				     SDP_ENUMERATION_TIMEOUT_MS), true);
+ 		usb->first_sdp_timeout = false;
+ 	}
+ }
+@@ -741,14 +741,13 @@
+ 		usb->non_compliant_bc12_callback(usb->chip, true);
+ }
+ 
+-static enum alarmtimer_restart sdp_timeout_alarm_cb(struct alarm *alarm, ktime_t now)
++static void sdp_timeout_alarm_cb(struct alarm *alarm, ktime_t now)
+ {
+ 	struct usb_psy_data *usb = container_of(alarm, struct usb_psy_data, sdp_timeout_alarm);
+ 
+ 	pm_wakeup_event(&usb->tcpc_client->dev, DCP_UPDATE_MS);
+ 	kthread_queue_work(usb->usb_type_wq, &usb->sdp_timeout_work);
+ 
+-	return ALARMTIMER_NORESTART;
+ }
+ 
+ void *usb_psy_setup(struct i2c_client *client, struct logbuffer *log,
+@@ -809,7 +808,7 @@
+ 	usb->main_chg_psy_name = of_get_property(dn, "main-chg-psy-name", NULL);
+ 
+ 	usb_cfg.drv_data = usb;
+-	usb_cfg.of_node =  dev->of_node;
++	usb_cfg.fwnode = dev_fwnode(dev);
+ 	usb->usb_psy = power_supply_register(dev, &usb_psy_desc, &usb_cfg);
+ 	if (IS_ERR(usb->usb_psy)) {
+ 		dev_err(dev, "usb: Power supply register failed");
+--- a/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usbc_cooling_dev.c
++++ b/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usbc_cooling_dev.c
+@@ -338,8 +338,8 @@
+ 	}
+ 
+ resched:
+-	alarm_start_relative(&usb_cdev_info->unplug_alarm,
+-			     ms_to_ktime(usb_cdev_info->cooling_device_polling_interval_ms));
++	alarm_start_timer(&usb_cdev_info->unplug_alarm,
++			     ms_to_ktime(usb_cdev_info->cooling_device_polling_interval_ms), true);
+ free_event:
+ 	pm_relax(usb_cdev_info->dev);
+ 	devm_kfree(usb_cdev_info->dev, event);
+@@ -449,14 +449,13 @@
+ 	return 0;
+ }
+ 
+-static enum alarmtimer_restart unplug_alarm_handler(struct alarm *alarm, ktime_t time)
++static void unplug_alarm_handler(struct alarm *alarm, ktime_t time)
+ {
+ 	struct usb_port_cooling_dev_info *usb_cdev_info =
+ 		container_of(alarm, struct usb_port_cooling_dev_info, unplug_alarm);
+ 
+ 	usb_cdev_changed(usb_cdev_info);
+ 
+-	return ALARMTIMER_NORESTART;
+ }
+ 
+ static const struct thermal_cooling_device_ops usb_cdev_ops = {
+@@ -523,7 +522,7 @@
+ 
+ 	/* Register cooling device */
+ 	usb_cdev_info->cooling_dev =
+-		thermal_of_cooling_device_register(dev_of_node(usb_cdev_info->dev), "usbc-port",
++		thermal_of_cooling_device_register(dev_of_node(usb_cdev_info->dev), 0, "usbc-port",
+ 						   usb_cdev_info, &usb_cdev_ops);
+ 
+ 	if (IS_ERR(usb_cdev_info->cooling_dev)) {
+--- a/google-modules/soc/gs/drivers/iio/power/odpm.c
++++ b/google-modules/soc/gs/drivers/iio/power/odpm.c
+@@ -370,7 +370,7 @@
+ 	return ret;
+ }
+ 
+-static enum alarmtimer_restart odpm_alarm_handler(struct alarm *alarm, ktime_t time)
++static void odpm_alarm_handler(struct alarm *alarm, ktime_t time)
+ {
+ 	struct odpm_info *info =
+ 		container_of(alarm, struct odpm_info, alarmtimer_refresh);
+@@ -379,10 +379,9 @@
+ 
+ 	/* schedule the periodic reading from the chip */
+ 	queue_work(info->work_queue, &info->work_refresh);
+-	alarm_start_relative(&info->alarmtimer_refresh,
+-			     ms_to_ktime(info->chip.max_refresh_time_ms));
+-
+-	return ALARMTIMER_NORESTART;
++	alarm_start_timer(&info->alarmtimer_refresh,
++			     ms_to_ktime(info->chip.max_refresh_time_ms), true);
++
+ }
+ 
+ static void odpm_periodic_refresh_work(struct work_struct *work)
+@@ -407,8 +406,8 @@
+ 	/* setup the latest moment for reading the regs before saturation */
+ 	/* register the timer */
+ 	alarm_init(&info->alarmtimer_refresh, ALARM_BOOTTIME, odpm_alarm_handler);
+-	alarm_start_relative(&info->alarmtimer_refresh,
+-			     ms_to_ktime(info->chip.max_refresh_time_ms));
++	alarm_start_timer(&info->alarmtimer_refresh,
++			     ms_to_ktime(info->chip.max_refresh_time_ms), true);
+ }
+ 
+ static bool odpm_match_int_sampling_rate(struct odpm_info *info,
+@@ -970,8 +969,8 @@
+ 		return ret;
+ 	} else {
+ 		alarm_init(&info->alarmtimer_refresh, ALARM_BOOTTIME, odpm_alarm_handler);
+-		alarm_start_relative(&info->alarmtimer_refresh,
+-				     ms_to_ktime(info->chip.max_refresh_time_ms));
++		alarm_start_timer(&info->alarmtimer_refresh,
++				     ms_to_ktime(info->chip.max_refresh_time_ms), true);
+ 	}
+ 	return ret;
+ }
+--- a/google-modules/soc/gs/drivers/misc/sscoredump/sscoredump.c
++++ b/google-modules/soc/gs/drivers/misc/sscoredump/sscoredump.c
+@@ -275,7 +275,7 @@
+ 	shdr->sh_offset = sh_offset;					\
+ 	shdr->sh_size = CRASHINFO_REASON_SIZE;				\
+ 	shdr->sh_name = 11;						\
+-	strncpy((char *)(elf_addr + shdr->sh_offset),			\
++	strscpy_pad((char *)(elf_addr + shdr->sh_offset),			\
+ 		crash_info ? crash_info : "N/A", shdr->sh_size);	\
+ 	sh_offset += shdr->sh_size;					\
+ 	shdr++;								\
+@@ -491,7 +491,7 @@
+ 	}
+ 
+ 	/* preserve crash info */
+-	strncpy(sdev->crash_hdr.crashinfo, crash_info,
++	strscpy_pad(sdev->crash_hdr.crashinfo, crash_info,
+ 		sizeof(sdev->crash_hdr.crashinfo));
+ 
+ 	/* check if active reader exists */
+@@ -767,7 +767,7 @@
+ 	sdev->crash_hdr.header_size = sizeof(struct crashinfo_img_hdr);
+ 
+ 	/* initialize a new device of our class */
+-	minor = ida_simple_get(&sscd_ida, 0, SSCD_MAX_DEVS, GFP_KERNEL);
++	minor = ida_alloc_max(&sscd_ida, SSCD_MAX_DEVS - 1, GFP_KERNEL);
+ 	if (minor < 0) {
+ 		pr_err("unable to reserve dev_minor\n");
+ 		goto fail1;
+@@ -806,7 +806,7 @@
+ 	return 0;
+ 
+ fail2:
+-	ida_simple_remove(&sscd_ida, minor);
++	ida_free(&sscd_ida, minor);
+ fail1:
+ 	kfree(sdev);
+ 
+@@ -830,7 +830,7 @@
+ 	mutex_unlock(&sscd_mutex);
+ 
+ 	cdev_device_del(&sdev->chrdev, &sdev->dev);
+-	ida_simple_remove(&sscd_ida, minor);
++	ida_free(&sscd_ida, minor);
+ 
+ 	put_device(&sdev->dev);
+ }
+--- a/google-modules/soc/gs/drivers/thermal/samsung/exynos_cpu_cooling.c
++++ b/google-modules/soc/gs/drivers/thermal/samsung/exynos_cpu_cooling.c
+@@ -1023,7 +1023,7 @@
+ 		goto free_idle_time;
+ 	}
+ 
+-	ret = ida_simple_get(&cpufreq_ida, 0, 0, GFP_KERNEL);
++	ret = ida_alloc(&cpufreq_ida, GFP_KERNEL);
+ 	if (ret < 0) {
+ 		cdev = ERR_PTR(ret);
+ 		goto free_table;
+@@ -1061,7 +1061,7 @@
+ 		goto remove_ida;
+ 	}
+ 
+-	cdev = thermal_of_cooling_device_register(np, dev_name, cpufreq_cdev,
++	cdev = thermal_of_cooling_device_register(np, 0, dev_name, cpufreq_cdev,
+ 						  cooling_ops);
+ 	if (IS_ERR(cdev))
+ 		goto remove_qos_req;
+@@ -1109,7 +1109,7 @@
+ remove_qos_req:
+ 	freq_qos_remove_request(&cpufreq_cdev->qos_req);
+ remove_ida:
+-	ida_simple_remove(&cpufreq_ida, cpufreq_cdev->id);
++	ida_free(&cpufreq_ida, cpufreq_cdev->id);
+ free_table:
+ 	kfree(cpufreq_cdev->freq_table);
+ free_idle_time:
+@@ -1157,7 +1157,7 @@
+ 		pr_err("%s: could not find tz-cooling-name\n", __func__);
+ 		return ERR_PTR(-EINVAL);
+ 	}
+-	strncpy(cooling_name, name, sizeof(cooling_name));
++	strscpy_pad(cooling_name, name, sizeof(cooling_name));
+ 
+ 	if (of_property_read_bool(np, "use-em-coeff"))
+ 		goto regist;
+--- a/google-modules/soc/gs/drivers/thermal/samsung/gpu_cooling.c
++++ b/google-modules/soc/gs/drivers/thermal/samsung/gpu_cooling.c
+@@ -1019,7 +1019,7 @@
+ 	snprintf(dev_name, sizeof(dev_name), "thermal-gpufreq-%d",
+ 		 gpufreq_cdev->id);
+ 
+-	cool_dev = thermal_of_cooling_device_register(np, dev_name,
++	cool_dev = thermal_of_cooling_device_register(np, 0, dev_name,
+ 						      gpufreq_cdev, cooling_ops);
+ 	if (IS_ERR(cool_dev)) {
+ 		pr_warn("%s: register cooling device %s failed\n", __func__,
+--- a/google-modules/soc/gs/drivers/devfreq/google/gs-devfreq.c
++++ b/google-modules/soc/gs/drivers/devfreq/google/gs-devfreq.c
+@@ -48,7 +48,7 @@
+ #endif
+ #include <soc/google/debug-snapshot.h>
+ 
+-#include "governor.h"
++#include <linux/devfreq-governor.h>
+ 
+ #include "gs-ppc.h"
+ #include "thermal_core.h"
+@@ -2429,7 +2429,7 @@
+ 		return -ENODEV;
+ 
+ 	// Register cooling device
+-	data->cooling_dev = devm_thermal_of_cooling_device_register(data->dev,
++	data->cooling_dev = devm_thermal_of_cooling_device_register(data->dev, 0,
+ 			dev_of_node(data->dev), (char *)devfreq_domain_name,
+ 			data, &exynos_devfreq_cooling_ops);
+ 
+--- a/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
++++ b/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
+@@ -26,7 +26,7 @@
+ #include <trace/events/power.h>
+ 
+ // Note: this header comes from $KERNEL_SRC/drivers/devfreq
+-#include <governor.h>
++#include <linux/devfreq-governor.h>
+ #include "governor_memlat.h"
+ 
+ #define CREATE_TRACE_POINTS
+--- a/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c
++++ b/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c
+@@ -30,7 +30,7 @@
+ #include <linux/spinlock.h>
+ 
+ // Note: This header comes from $KERNEL_SRC/drivers/devfreq
+-#include <governor.h>
++#include <linux/devfreq-governor.h>
+ #include "governor_memlat.h"
+ 
+ static DEFINE_PER_CPU(bool, is_idle);
+--- a/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
++++ b/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
+@@ -20,7 +20,7 @@
+ #include <soc/google/ect_parser.h>
+ #include <dt-bindings/soc/google/gs101-devfreq.h>
+ #include <trace/events/power.h>
+-#include "governor.h"
++#include <linux/devfreq-governor.h>
+ #include "governor_memlat.h"
+ 
+ #define MEMLAT_DEVFREQ_MODULE_NAME	"gs101-memlat-devfreq"
+--- a/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c
++++ b/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c
+@@ -417,5 +417,5 @@
+ module_init(samsung_dma_heap_init);
+ module_exit(samsung_dma_heap_exit);
+ MODULE_DESCRIPTION("DMA-BUF Samsung Heap");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+ MODULE_LICENSE("GPL v2");
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc.c
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc.c
+@@ -982,7 +982,7 @@
+ 		v4l2_err(&dev->v4l2_dev, "Failed to allocate video device\n");
+ 		return NULL;
+ 	}
+-	strncpy(vfd->name, name, sizeof(vfd->name) - 1);
++	strscpy_pad(vfd->name, name, sizeof(vfd->name));
+ 	vfd->fops = &mfc_fops;
+ 	vfd->minor = -1;
+ 	vfd->release = video_device_release;
+@@ -1366,4 +1366,4 @@
+ 
+ MODULE_LICENSE("GPL");
+ MODULE_AUTHOR("Kamil Debski <k.debski@samsung.com>");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+--- a/google-modules/soc/gs/drivers/soc/google/hardlockup-debug.c
++++ b/google-modules/soc/gs/drivers/soc/google/hardlockup-debug.c
+@@ -542,4 +542,4 @@
+ 
+ MODULE_DESCRIPTION("Module for Debugging Hardlockups via FIQ");
+ MODULE_LICENSE("GPL v2");
+-MODULE_IMPORT_NS(MINIDUMP);
++MODULE_IMPORT_NS("MINIDUMP");
+--- a/google-modules/soc/gs/drivers/tty/serial/exynos_tty.c
++++ b/google-modules/soc/gs/drivers/tty/serial/exynos_tty.c
+@@ -3242,7 +3242,7 @@
+ 
+ static struct platform_driver exynos_serial_driver = {
+ 	.probe		= exynos_serial_probe,
+-	.remove_new	= exynos_serial_remove,
++	.remove	= exynos_serial_remove,
+ 	.id_table	= exynos_serial_driver_ids,
+ 	.driver		= {
+ 		.name	= "exynos-uart",
+--- a/google-modules/soc/gs/drivers/soc/google/debug/sjtag-driver.c
++++ b/google-modules/soc/gs/drivers/soc/google/debug/sjtag-driver.c
+@@ -4,6 +4,7 @@
+  *    Author: Peter Csaszar <pcsaszar@google.com>
+  */
+ 
++#include <linux/hex.h>
+ #include <linux/fs.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+--- a/google-modules/soc/gs/drivers/input/misc/vl53l1/stmvl53l1_module.c
++++ b/google-modules/soc/gs/drivers/input/misc/vl53l1/stmvl53l1_module.c
+@@ -106,7 +106,7 @@
+  */
+ #define STMVL53L1_CFG_ROI_DEBUG 0
+ 
+-/** @} */ /* ingroup vl53l1_mod_dbg*/
++/** @}Ãƒâ€šÃ‚Â */ /* ingroup vl53l1_mod_dbg*/
+ 
+ static inline void st_gettimeofday(struct timespec64 *tv)
+ {
+@@ -2197,7 +2197,7 @@
+ };
+ 
+ static ssize_t calibration_data_read(struct file *filp,
+-	struct kobject *kobj, struct bin_attribute *attr,
++	struct kobject *kobj, const struct bin_attribute *attr,
+ 	char *buf, loff_t off, size_t count)
+ {
+ 	struct device *dev = container_of(kobj, struct device, kobj);
+@@ -2243,7 +2243,7 @@
+ }
+ 
+ static ssize_t calibration_data_write(struct file *filp,
+-	struct kobject *kobj, struct bin_attribute *attr,
++	struct kobject *kobj, const struct bin_attribute *attr,
+ 	char *buf, loff_t off, size_t count)
+ {
+ 	struct device *dev = container_of(kobj, struct device, kobj);
+@@ -2290,7 +2290,7 @@
+ static BIN_ATTR_RW(calibration_data, sizeof(struct VL53L1_CalibrationData_t));
+ 
+ static ssize_t zone_calibration_data_read(struct file *filp,
+-	struct kobject *kobj, struct bin_attribute *attr,
++	struct kobject *kobj, const struct bin_attribute *attr,
+ 	char *buf, loff_t off, size_t count)
+ {
+ 	struct device *dev = container_of(kobj, struct device, kobj);
+@@ -2336,7 +2336,7 @@
+ }
+ 
+ static ssize_t zone_calibration_data_write(struct file *filp,
+-	struct kobject *kobj, struct bin_attribute *attr,
++	struct kobject *kobj, const struct bin_attribute *attr,
+ 	char *buf, loff_t off, size_t count)
+ {
+ 	struct device *dev = container_of(kobj, struct device, kobj);
+@@ -2387,7 +2387,7 @@
+ 
+ static BIN_ATTR_RW(zone_calibration_data, sizeof(stmvl531_zone_calibration_data_t));
+ 
+-static struct bin_attribute *stmvl53l1_bin_attributes[] = {
++static const struct bin_attribute *const stmvl53l1_bin_attributes[] = {
+ 	&bin_attr_calibration_data,
+ 	&bin_attr_zone_calibration_data,
+ 	NULL
+--- a/google-modules/soc/gs/drivers/clk/gs/composite.c
++++ b/google-modules/soc/gs/drivers/clk/gs/composite.c
+@@ -220,6 +220,16 @@
+ 
+ 	/* return minimum supported value */
+ 	return rate_table[i - 1].rate;
++}
++
++static int samsung_pll_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
++{
++	long rate = samsung_pll_round_rate(hw, req->rate, &req->best_parent_rate);
++
++	if (rate < 0)
++		return rate;
++	req->rate = rate;
++	return 0;
+ }
+ 
+ static int samsung_composite_pll_is_enabled(struct clk_hw *hw)
+@@ -462,7 +472,7 @@
+ static const struct clk_ops samsung_pll145xx_clk_ops = {
+ 	.recalc_rate = samsung_pll145xx_recalc_rate,
+ 	.set_rate = samsung_pll145xx_set_rate,
+-	.round_rate = samsung_pll_round_rate,
++	.determine_rate = samsung_pll_determine_rate,
+ 	.enable = samsung_composite_pll_enable,
+ 	.disable = samsung_composite_pll_disable,
+ 	.is_enabled = samsung_composite_pll_is_enabled,
+@@ -471,7 +481,7 @@
+ static const struct clk_ops samsung_pll1460x_clk_ops = {
+ 	.recalc_rate = samsung_pll1460x_recalc_rate,
+ 	.set_rate = samsung_pll1460x_set_rate,
+-	.round_rate = samsung_pll_round_rate,
++	.determine_rate = samsung_pll_determine_rate,
+ 	.enable = samsung_composite_pll_enable,
+ 	.disable = samsung_composite_pll_disable,
+ 	.is_enabled = samsung_composite_pll_is_enabled,
+@@ -615,7 +625,7 @@
+ static const struct clk_ops samsung_pll255xx_clk_ops = {
+ 	.recalc_rate = samsung_pll255xx_recalc_rate,
+ 	.set_rate = samsung_pll255xx_set_rate,
+-	.round_rate = samsung_pll_round_rate,
++	.determine_rate = samsung_pll_determine_rate,
+ 	.enable = samsung_composite_pll_enable_onchange,
+ 	.disable = samsung_composite_pll_disable_onchange,
+ 	.is_enabled = samsung_composite_pll_is_enabled,
+@@ -717,7 +727,7 @@
+ static const struct clk_ops samsung_pll2650x_clk_ops = {
+ 	.recalc_rate = samsung_pll2650x_recalc_rate,
+ 	.set_rate = samsung_pll2650x_set_rate,
+-	.round_rate = samsung_pll_round_rate,
++	.determine_rate = samsung_pll_determine_rate,
+ 	.enable = samsung_composite_pll_enable_onchange,
+ 	.disable = samsung_composite_pll_disable_onchange,
+ 	.is_enabled = samsung_composite_pll_is_enabled,
+@@ -905,6 +915,16 @@
+ 	return *prate / div;
+ }
+ 
++static int samsung_divider_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
++{
++	long rate = samsung_divider_round_rate(hw, req->rate, &req->best_parent_rate);
++
++	if (rate < 0)
++		return rate;
++	req->rate = rate;
++	return 0;
++}
++
+ static int samsung_divider_set_rate(struct clk_hw *hw, unsigned long rate,
+ 				unsigned long parent_rate)
+ {
+@@ -954,7 +974,7 @@
+ 
+ static const struct clk_ops samsung_composite_divider_ops = {
+ 	.recalc_rate = samsung_divider_recalc_rate,
+-	.round_rate = samsung_divider_round_rate,
++	.determine_rate = samsung_divider_determine_rate,
+ 	.set_rate = samsung_divider_set_rate,
+ };
+ 
+@@ -1369,6 +1389,16 @@
+ 	return (long)rate;
+ }
+ 
++static int cal_vclk_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
++{
++	long rate = cal_vclk_round_rate(hw, req->rate, &req->best_parent_rate);
++
++	if (rate < 0)
++		return rate;
++	req->rate = rate;
++	return 0;
++}
++
+ int cal_vclk_set_rate(struct clk_hw *hw, unsigned long rate,
+ 		unsigned long prate)
+ {
+@@ -1570,19 +1600,19 @@
+ 	.disable = cal_vclk_disable,
+ 	.is_enabled = cal_vclk_is_enabled,
+ 	.recalc_rate = cal_vclk_recalc_rate,
+-	.round_rate = cal_vclk_round_rate,
++	.determine_rate = cal_vclk_determine_rate,
+ 	.set_rate = cal_vclk_set_rate,
+ };
+ 
+ static const struct clk_ops samsung_vclk_dfs_ops = {
+ 	.recalc_rate = cal_vclk_dfs_recalc_rate,
+-	.round_rate = cal_vclk_round_rate,
++	.determine_rate = cal_vclk_determine_rate,
+ 	.set_rate = cal_vclk_dfs_set_rate,
+ };
+ 
+ static const struct clk_ops samsung_vclk_dfs_sw_ops = {
+ 	.recalc_rate = cal_vclk_dfs_sw_recalc_rate,
+-	.round_rate = cal_vclk_round_rate,
++	.determine_rate = cal_vclk_determine_rate,
+ 	.set_rate = cal_vclk_dfs_set_rate_switch,
+ };
+ 
+--- a/include/trace/events/power.h
++++ b/include/trace/events/power.h
+@@ -320,6 +320,28 @@
+ 	TP_ARGS(name, state)
+ );
+ 
++TRACE_EVENT(clock_set_rate,
++
++	TP_PROTO(const char *name, unsigned int state, unsigned int cpu_id),
++
++	TP_ARGS(name, state, cpu_id),
++
++	TP_STRUCT__entry(
++		__string(       name,           name            )
++		__field(        u64,            state           )
++		__field(        u64,            cpu_id          )
++	),
++
++	TP_fast_assign(
++		__assign_str(name);
++		__entry->state = state;
++		__entry->cpu_id = cpu_id;
++	),
++
++	TP_printk("%s state=%lu cpu_id=%lu", __get_str(name),
++		(unsigned long)__entry->state, (unsigned long)__entry->cpu_id)
++);
++
+ #ifdef CONFIG_ARCH_OMAP2PLUS
+ /*
+  * The power domain events are used for power domains transitions
+--- a/kernel/trace/power-traces.c
++++ b/kernel/trace/power-traces.c
+@@ -20,3 +20,4 @@
+ EXPORT_TRACEPOINT_SYMBOL_GPL(device_pm_callback_start);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(device_pm_callback_end);
+ 
++EXPORT_TRACEPOINT_SYMBOL_GPL(clock_set_rate);
+--- a/google-modules/soc/gs/drivers/misc/gsc-spi.c
++++ b/google-modules/soc/gs/drivers/misc/gsc-spi.c
+@@ -376,7 +376,8 @@
+ }
+ 
+ static int gsc_request_named_gpio(struct gsc_data *gsc,
+-				  const char *label, int *gpio)
++				  const char *label, int *gpio,
++				  unsigned long flags)
+ {
+ 	struct device *dev = &gsc->spi->dev;
+ 	struct device_node *np = dev->of_node;
+@@ -388,7 +389,7 @@
+ 	}
+ 	*gpio = rc;
+ 
+-	rc = devm_gpio_request(dev, *gpio, label);
++	rc = devm_gpio_request_one(dev, *gpio, flags, label);
+ 	if (rc) {
+ 		dev_err(dev, "failed to request gpio %d\n", *gpio);
+ 		return rc;
+@@ -435,7 +436,7 @@
+ 
+ 	/* setup ctdl_ap_irq  */
+ 	ret = gsc_request_named_gpio(gsc, "gsc,ctdl_ap_irq",
+-				     &gsc->ctdl_ap_irq);
++				     &gsc->ctdl_ap_irq, GPIOF_IN);
+ 	if (ret) {
+ 		dev_err(&spi->dev,
+ 			"gsc_request_named_gpio gsc,ctdl_ap_irq failed.\n");
+@@ -458,14 +459,12 @@
+ 
+ 	/* setup ctdl_rst */
+ 	ret = gsc_request_named_gpio(gsc, "gsc,ctdl_rst",
+-				     &gsc->ctdl_rst);
++				     &gsc->ctdl_rst, GPIOF_OUT_INIT_LOW);
+ 	if (ret) {
+ 		dev_err(&spi->dev,
+ 			"gsc_request_named_gpio gsc,ctdl_rst failed.\n");
+ 		goto free_gsc;
+ 	}
+-
+-	gpio_direction_output(gsc->ctdl_rst, 0);
+ 
+ 	/* create the device */
+ 	dev = device_create(gsc_class, &spi->dev, devt, NULL,
+--- a/google-modules/soc/gs/drivers/soc/google/gsa/gsa_gsc.c
++++ b/google-modules/soc/gs/drivers/soc/google/gsa/gsa_gsc.c
+@@ -373,7 +373,7 @@
+ 	}
+ 	s->ctdl_ap_irq = ret;
+ 
+-	ret = devm_gpio_request(dev, s->ctdl_ap_irq, gpio_name);
++	ret = devm_gpio_request_one(dev, s->ctdl_ap_irq, GPIOF_IN, gpio_name);
+ 	if (ret) {
+ 		dev_err(dev, "devm_gpio_request failed (%d)\n", ret);
+ 		return ret;
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c
+@@ -1695,7 +1695,7 @@
+ 	struct mem_link_device *mld = ld_to_mem_link_device(ld);
+ 	int ret = 0;
+ #if IS_ENABLED(CONFIG_CPU_FREQ)
+-	struct cpufreq_policy pol;
++	struct cpufreq_policy *pol;
+ #endif
+ 
+ 	if (!np) {
+@@ -1723,7 +1723,10 @@
+ 	INIT_LIST_HEAD(&tpmon->net_node_list);
+ 
+ #if IS_ENABLED(CONFIG_CPU_FREQ)
+-	if (cpufreq_get_policy(&pol, 0) != 0) {
++	pol = cpufreq_cpu_get(0);
++	if (pol)
++		cpufreq_cpu_put(pol);
++	else {
+ 		mif_info("register cpufreq notifier\n");
+ 		tpmon->cpufreq_nb.notifier_call = tpmon_cpufreq_nb;
+ 		cpufreq_register_notifier(&tpmon->cpufreq_nb, CPUFREQ_POLICY_NOTIFIER);
+--- a/google-modules/soc/gs/drivers/input/keycombo.c
++++ b/google-modules/soc/gs/drivers/input/keycombo.c
+@@ -213,10 +213,12 @@
+ 		state->key_up_fn = pdata->key_up_fn;
+ 	INIT_WORK(&state->key_up_work, do_key_up);
+ 
+-	state->combo_held_wake_source = wakeup_source_create("key combo");
+-	state->combo_up_wake_source = wakeup_source_create("key combo up");
+-	wakeup_source_add(state->combo_held_wake_source);
+-	wakeup_source_add(state->combo_up_wake_source);
++	state->combo_held_wake_source = wakeup_source_register(&pdev->dev, "key combo");
++	state->combo_up_wake_source = wakeup_source_register(&pdev->dev, "key combo up");
++	if (!state->combo_held_wake_source || !state->combo_up_wake_source) {
++		ret = -ENOMEM;
++		goto err_sources;
++	}
+ 	state->delay = msecs_to_jiffies(pdata->key_down_delay);
+ 
+ 	state->input_handler.event = keycombo_event;
+@@ -225,21 +227,26 @@
+ 	state->input_handler.name = KEYCOMBO_NAME;
+ 	state->input_handler.id_table = keycombo_ids;
+ 	ret = input_register_handler(&state->input_handler);
+-	if (ret) {
+-		kfree(state);
+-		return ret;
+-	}
++	if (ret)
++		goto err_sources;
+ 	platform_set_drvdata(pdev, state);
+ 	return 0;
++
++err_sources:
++	wakeup_source_unregister(state->combo_up_wake_source);
++	wakeup_source_unregister(state->combo_held_wake_source);
++	destroy_workqueue(state->wq);
++	kfree(state);
++	return ret;
+ }
+ 
+ static void keycombo_remove(struct platform_device *pdev)
+ {
+ 	struct keycombo_state *state = platform_get_drvdata(pdev);
+ 	input_unregister_handler(&state->input_handler);
+-	wakeup_source_destroy(state->combo_held_wake_source);
+-	wakeup_source_destroy(state->combo_up_wake_source);
+ 	destroy_workqueue(state->wq);
++	wakeup_source_unregister(state->combo_held_wake_source);
++	wakeup_source_unregister(state->combo_up_wake_source);
+ 	kfree(state);
+ }
+ 
+--- a/google-modules/soc/gs/drivers/soc/google/debug/exynos-coresight-etm.c
++++ b/google-modules/soc/gs/drivers/soc/google/debug/exynos-coresight-etm.c
+@@ -869,7 +869,7 @@
+ #ifdef CONFIG_EXYNOS_CORESIGHT_ETR
+ static ssize_t etr_dump_read(struct file *filp,
+ 			     struct kobject *kobj,
+-			     struct bin_attribute *attr,
++			     const struct bin_attribute *attr,
+ 			     char *buffer,
+ 			     loff_t pos,
+ 			     size_t size)
+@@ -887,7 +887,7 @@
+ 
+ static BIN_ATTR_RO(etr_dump, 0);
+ 
+-static struct bin_attribute *exynos_etr_sysfs_attrs[] = {
++static const struct bin_attribute *const exynos_etr_sysfs_attrs[] = {
+ 	&bin_attr_etr_dump,
+ 	NULL,
+ };
+--- a/google-modules/soc/gs/drivers/soc/google/debug/exynos-adv-tracer.c
++++ b/google-modules/soc/gs/drivers/soc/google/debug/exynos-adv-tracer.c
+@@ -42,7 +42,6 @@
+ static struct sscd_platform_data sscd_pdata;
+ static struct platform_device sscd_dev = {
+ 	.name            = DEVICE_NAME,
+-	.driver_override = SSCD_NAME,
+ 	.id              = -1,
+ 	.dev             = {
+ 		.platform_data = &sscd_pdata,
+@@ -300,7 +299,7 @@
+ 	channel->id = id;
+ 	channel->offset = offset;
+ 	channel->len = len;
+-	strncpy(channel->id_name, name, sizeof(unsigned int) - 1);
++	strscpy_pad(channel->id_name, name, sizeof(unsigned int));
+ 
+ 	/* channel->buff_regs -> shared buffer by owns */
+ 	channel->buff_regs = (void __iomem *)(eat_ipc->mailbox_base + offset);
+@@ -561,6 +560,9 @@
+ 		eat_ipc->intr_bitoffset = INTR_FLAG_OFFSET;
+ 
+ #ifdef ADV_TRACER_SSCOREDUMP
++	ret = device_set_driver_override(&sscd_dev.dev, SSCD_NAME);
++	if (ret)
++		return ret;
+ 	platform_device_register(&sscd_dev);
+ #endif
+ 
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-v4l2-ioctls.c
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-v4l2-ioctls.c
+@@ -473,8 +473,8 @@
+ {
+ 	struct smfc_dev *smfc = v4l2_fh_to_smfc_ctx(fh)->smfc;
+ 
+-	strncpy(cap->driver, MODULE_NAME, sizeof(cap->driver));
+-	strncpy(cap->bus_info, dev_name(smfc->dev), sizeof(cap->bus_info));
++	strscpy_pad(cap->driver, MODULE_NAME, sizeof(cap->driver));
++	strscpy_pad(cap->bus_info, dev_name(smfc->dev), sizeof(cap->bus_info));
+ 	scnprintf(cap->card, sizeof(cap->card), "Still MFC %02x.%02x.%04x",
+ 		  (smfc->hwver >> 24) & 0xFF, (smfc->hwver >> 16) & 0xFF, smfc->hwver & 0xFFFF);
+ 
+@@ -496,7 +496,7 @@
+ 		return -EINVAL;
+ 
+ 	fmt = &smfc_image_formats[f->index];
+-	strncpy(f->description, fmt->description, sizeof(f->description));
++	strscpy_pad(f->description, fmt->description, sizeof(f->description));
+ 	f->description[sizeof(f->description) - 1] = '\0';
+ 	f->pixelformat = fmt->v4l2_pixfmt;
+ 	if (fmt->bpp_buf[0] == 0)
+--- a/google-modules/soc/gs/drivers/thermal/samsung/gs_tmu_v2.c
++++ b/google-modules/soc/gs/drivers/thermal/samsung/gs_tmu_v2.c
+@@ -1458,7 +1458,7 @@
+ 	if (of_property_read_string(pdev->dev.of_node, "tmu_name", &tmu_name))
+ 		dev_err(&pdev->dev, "failed to get tmu_name\n");
+ 	else
+-		strncpy(data->tmu_name, tmu_name, THERMAL_NAME_LENGTH);
++		strscpy_pad(data->tmu_name, tmu_name, THERMAL_NAME_LENGTH);
+ 
+ 	data->tmu_type = TMU_TYPE_CPU;
+ 	if (of_property_read_u32(pdev->dev.of_node, "tmu_type", &data->tmu_type))
+--- a/google-modules/soc/gs/drivers/input/misc/vl53l1/src/vl53l1_api.c
++++ b/google-modules/soc/gs/drivers/input/misc/vl53l1/src/vl53l1_api.c
+@@ -332,8 +332,8 @@
+ 
+ 	pLLData = VL53L1DevStructGetLLDriverHandle(Dev);
+ 
+-	strncpy(pVL53L1_DeviceInfo->ProductId, "",
+-			VL53L1_DEVINFO_STRLEN-1);
++	strscpy_pad(pVL53L1_DeviceInfo->ProductId, "",
++			VL53L1_DEVINFO_STRLEN);
+ 	pVL53L1_DeviceInfo->ProductType =
+ 			pLLData->nvm_copy_data.identification__module_type;
+ 
+@@ -343,16 +343,16 @@
+ 
+ #ifndef VL53L1_USE_EMPTY_STRING
+ 	if (pVL53L1_DeviceInfo->ProductRevisionMinor == 0)
+-		strncpy(pVL53L1_DeviceInfo->Name,
++		strscpy_pad(pVL53L1_DeviceInfo->Name,
+ 				VL53L1_STRING_DEVICE_INFO_NAME0,
+-				VL53L1_DEVINFO_STRLEN-1);
++				VL53L1_DEVINFO_STRLEN);
+ 	else
+-		strncpy(pVL53L1_DeviceInfo->Name,
++		strscpy_pad(pVL53L1_DeviceInfo->Name,
+ 				VL53L1_STRING_DEVICE_INFO_NAME1,
+-				VL53L1_DEVINFO_STRLEN-1);
+-	strncpy(pVL53L1_DeviceInfo->Type,
++				VL53L1_DEVINFO_STRLEN);
++	strscpy_pad(pVL53L1_DeviceInfo->Type,
+ 			VL53L1_STRING_DEVICE_INFO_TYPE,
+-			VL53L1_DEVINFO_STRLEN-1);
++			VL53L1_DEVINFO_STRLEN);
+ 
+ 	if (pVL53L1_DeviceInfo->ProductType == 0xAA) {
+ 		pVL53L1_DeviceInfo->Name[5] = '3';
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_v4l2.c
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_v4l2.c
+@@ -156,8 +156,8 @@
+ static int mfc_enc_querycap(struct file *file, void *priv,
+ 			   struct v4l2_capability *cap)
+ {
+-	strncpy(cap->driver, "MFC", sizeof(cap->driver) - 1);
+-	strncpy(cap->card, "encoder", sizeof(cap->card) - 1);
++	strscpy_pad(cap->driver, "MFC", sizeof(cap->driver));
++	strscpy_pad(cap->card, "encoder", sizeof(cap->card));
+ 
+ 	return 0;
+ }
+--- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_v4l2.c
++++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_v4l2.c
+@@ -100,8 +100,8 @@
+ static int mfc_dec_querycap(struct file *file, void *priv,
+ 			   struct v4l2_capability *cap)
+ {
+-	strncpy(cap->driver, "MFC", sizeof(cap->driver) - 1);
+-	strncpy(cap->card, "decoder", sizeof(cap->card) - 1);
++	strscpy_pad(cap->driver, "MFC", sizeof(cap->driver));
++	strscpy_pad(cap->card, "decoder", sizeof(cap->card));
+ 
+ 	return 0;
+ }
+--- a/google-modules/soc/gs/drivers/soc/google/exynos-dm.c
++++ b/google-modules/soc/gs/drivers/soc/google/exynos-dm.c
+@@ -335,7 +335,7 @@
+ 			dm->dm_data[index].available = true;
+ 
+ 			if (!of_property_read_string(child_np, "dm_type_name", &name)) {
+-				strncpy(dm->dm_data[index].dm_type_name,
++				strscpy_pad(dm->dm_data[index].dm_type_name,
+ 					name, EXYNOS_DM_TYPE_NAME_LEN);
+ 			}
+ 
+@@ -509,7 +509,7 @@
+ 
+ 	mutex_lock(&exynos_dm->lock);
+ 
+-	strncpy(constraint_list->dm_type_name,
++	strscpy_pad(constraint_list->dm_type_name,
+ 		exynos_dm->dm_data[constraint_list->dm_constraint].dm_type_name,
+ 		EXYNOS_DM_TYPE_NAME_LEN);
+ 	constraint_list->const_freq = 0;
+@@ -548,7 +548,7 @@
+ 		sub_constraint_list->const_freq = UINT_MAX;
+ 		sub_constraint_list->gov_freq = UINT_MAX;
+ 
+-		strncpy(sub_constraint_list->dm_type_name,
++		strscpy_pad(sub_constraint_list->dm_type_name,
+ 			exynos_dm->dm_data[sub_constraint_list->dm_constraint].dm_type_name,
+ 			EXYNOS_DM_TYPE_NAME_LEN);
+ 
+--- a/google-modules/soc/gs/drivers/soc/google/exynos-cpupm.c
++++ b/google-modules/soc/gs/drivers/soc/google/exynos-cpupm.c
+@@ -1242,7 +1242,7 @@
+ 		if (!mode)
+ 			return -ENOMEM;
+ 
+-		strncpy(mode->name, dn->name, NAME_LEN - 1);
++		strscpy_pad(mode->name, dn->name, NAME_LEN);
+ 
+ 		ret = of_property_read_u32(dn, "target-residency",
+ 					   &mode->target_residency);
+--- a/google-modules/soc/gs/drivers/soc/google/debug/debug-snapshot-log.c
++++ b/google-modules/soc/gs/drivers/soc/google/debug/debug-snapshot-log.c
+@@ -317,7 +317,7 @@
+ 	dss_log->task[cpu][i].task = v_task;
+ 	dss_log->task[cpu][i].pid = v_task->pid;
+ 	dss_log->task[cpu][i].se_exec_start = v_task->se.exec_start;
+-	strncpy(dss_log->task[cpu][i].task_comm, v_task->comm, TASK_COMM_LEN - 1);
++	strscpy_pad(dss_log->task[cpu][i].task_comm, v_task->comm, TASK_COMM_LEN);
+ }
+ 
+ static void dbg_snapshot_sched_switch(void *ignore, bool preempt,
+@@ -579,7 +579,7 @@
+ 	dss_log->acpm[i].time = local_clock();
+ 	dss_log->acpm[i].acpm_time = timestamp;
+ 	len = sizeof(dss_log->acpm[i].log) - 1;
+-	strncpy(dss_log->acpm[i].log, log, len);
++	strscpy_pad(dss_log->acpm[i].log, log, len + 1);
+ 	dss_log->acpm[i].log[len] = '\0';
+ 	dss_log->acpm[i].data = data;
+ }
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/modem_utils.c
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/modem_utils.c
+@@ -513,7 +513,7 @@
+ {
+ 	spin_lock_init(&irq->lock);
+ 	irq->num = num;
+-	strncpy(irq->name, name, (MAX_NAME_LEN - 1));
++	strscpy_pad(irq->name, name, (MAX_NAME_LEN));
+ 	irq->flags = flags;
+ 	mif_info("name:%s num:%d flags:%#08lX\n", name, num, flags);
+ }
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/bootdump_io_device.c
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/bootdump_io_device.c
+@@ -391,7 +391,7 @@
+ 	case IOCTL_GET_CPIF_VERSION:
+ 		mif_info("%s: IOCTL_GET_CPIF_VERSION\n", iod->name);
+ 
+-		strncpy(version.string, get_cpif_driver_version(), sizeof(version.string) - 1);
++		strscpy_pad(version.string, get_cpif_driver_version(), sizeof(version.string));
+ 		ret = copy_to_user((void __user *)arg, &version, sizeof(version));
+ 		if (ret) {
+ 			mif_err("copy_to_user() error:%d\n", ret);
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/link_device_pcie_iommu.c
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_device_pcie_iommu.c
+@@ -104,10 +104,7 @@
+ 
+ 	/* Initialize */
+ 	pcie_iommu_tlb_invalidate_all(PCIE_CH2HSI(mc->pcie_ch_num));
+-	if (ioc->pf_cache.va) {
+-		__page_frag_cache_drain(virt_to_page(ioc->pf_cache.va),
+-					ioc->pf_cache.pagecnt_bias);
+-	}
++	page_frag_cache_drain(&ioc->pf_cache);
+ 	memset(&q->ioc, 0, offsetof(struct cpif_pcie_iommu_ctrl, pf_buf));
+ }
+ 
+@@ -117,21 +114,20 @@
+ 	struct modem_ctl *mc = dev_get_drvdata(q->ppa->dev);
+ 	struct cpif_pcie_iommu_ctrl *ioc = &q->ioc;
+ 	const size_t pf_size = q->ppa->true_packet_size;
+-	void *addr_des, *addr_asc;
+-
+-	/*
+-	 * Every page orders are compatible with IOMMU granularity.
+-	 * But the poped addrs are in descending order.
+-	 */
+-	addr_des = page_frag_alloc(&ioc->pf_cache, pf_size, GFP_ATOMIC);
+-	if (!addr_des) {
++	void *frag, *page_va;
++
++	/* ACK allocates fragments in ascending order. */
++	frag = page_frag_alloc(&ioc->pf_cache, pf_size, GFP_ATOMIC);
++	if (!frag) {
+ 		mif_err_limited("failed to alloc page frag\n");
+ 		return NULL;
+ 	}
+ 
++	page_va = page_address(virt_to_head_page(frag));
++
+ 	/* Map the last page */
+ 	*map_cnt = 0;
+-	if (ioc->map_page_va != ioc->pf_cache.va) {
++	if (ioc->map_page_va != page_va) {
+ 		unsigned long map_size, tailroom;
+ 		int ret;
+ 
+@@ -166,29 +162,21 @@
+ 
+ set_map:
+ 		ioc->map_src_pa = src_pa;
+-		ioc->map_page_va = ioc->pf_cache.va;
++		ioc->map_page_va = page_va;
+ 		ioc->map_idx = idx;
+-		ioc->pf_offset = 0;
+-	}
+-
+-	/* Convert an address in accending order */
+-	addr_asc = ioc->pf_cache.va + ioc->pf_offset;
+-
+-	ioc->pf_buf[idx] = addr_asc;
+-	ioc->pf_offset += pf_size;
++	}
++
++	ioc->pf_buf[idx] = frag;
+ 	ioc->curr_fore = idx;
+ 
+ 	/*
+ 	 * The first buffer should be mapped with a new page.
+ 	 * Drain the page frag cache at the last buffer.
+ 	 */
+-	if (idx == (q->num_desc - 1)) {
+-		__page_frag_cache_drain(virt_to_page(ioc->pf_cache.va),
+-					ioc->pf_cache.pagecnt_bias);
+-		ioc->pf_cache.va = NULL;
+-	}
+-
+-	return addr_asc;
++	if (idx == (q->num_desc - 1))
++		page_frag_cache_drain(&ioc->pf_cache);
++
++	return frag;
+ }
+ 
+ void cpif_pcie_iommu_try_ummap_va(struct pktproc_queue *q, unsigned long src_pa,
+--- a/google-modules/soc/gs/drivers/input/misc/vl53l1/inc/vl53l1_ll_def.h
++++ b/google-modules/soc/gs/drivers/input/misc/vl53l1/inc/vl53l1_ll_def.h
+@@ -1096,7 +1096,7 @@
+ 	while (0)
+ 
+ #define VL53L1_COPYSTRING(str, ...) \
+-	(strncpy(str, ##__VA_ARGS__, VL53L1_MAX_STRING_LENGTH-1))
++	(strscpy_pad(str, ##__VA_ARGS__, VL53L1_MAX_STRING_LENGTH))
+ 
+ 
+ #endif /* _VL53L1_LL_DEF_H_ */

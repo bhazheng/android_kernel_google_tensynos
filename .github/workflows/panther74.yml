@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 120
     env:
       ACK: 9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 600M
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,7 +64,7 @@ jobs:
       - name: Prepare GS201 sources
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang llvm lld flex bison bc libelf-dev libdw-dev libzstd-dev libssl-dev dwarves device-tree-compiler
+          sudo apt-get install -y clang llvm lld flex bison bc libelf-dev libdw-dev libzstd-dev libssl-dev dwarves device-tree-compiler ccache
           mkdir logs
           cp -a donor/google-modules linux/
           ln -s . linux/private
@@ -83,9 +85,25 @@ jobs:
         continue-on-error: true
         run: bash panther74/probe.sh dt 2>&1 | tee logs/device-tree.log
         shell: bash
+      - uses: actions/cache/restore@v4
+        id: compiler-cache
+        with:
+          path: .ccache
+          key: clang-${{ env.ACK }}-${{ github.sha }}
+          restore-keys: clang-${{ env.ACK }}-
       - name: Configure and compile
+        id: compile
         shell: bash
-        run: bash panther74/probe.sh build 2>&1 | tee logs/build.log
+        run: |
+          export PATH="/usr/lib/ccache:$PATH"
+          bash panther74/probe.sh build 2>&1 | tee logs/build.log
+      - if: always() && steps.compile.outcome != 'skipped'
+        run: ccache --show-stats
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.compile.outcome != 'skipped' && steps.compiler-cache.outputs.cache-hit != 'true' }}
+        with:
+          path: .ccache
+          key: clang-${{ env.ACK }}-${{ github.sha }}
       - name: Require overlay checks
         if: always() && steps.dt.outcome == 'failure'
         run: exit 1
