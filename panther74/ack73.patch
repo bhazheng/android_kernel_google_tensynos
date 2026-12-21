@@ -520,3 +520,302 @@
  
  	INIT_WORK(&mgc->hibern8_work, pixel_mgc_hibern8_work);
  	snprintf(wq_name, ARRAY_SIZE(wq_name), "ufs_mgc_hibern8_work_%d",
+--- a/google-modules/soc/gs/drivers/pinctrl/gs/pinctrl-samsung.c
++++ b/google-modules/soc/gs/drivers/pinctrl/gs/pinctrl-samsung.c
+@@ -656,7 +656,7 @@
+ }
+ 
+ /* gpiolib gpio_set callback function */
+-static void samsung_gpio_set(struct gpio_chip *gc, unsigned offset, int value)
++static int samsung_gpio_set(struct gpio_chip *gc, unsigned offset, int value)
+ {
+ 	struct samsung_pin_bank *bank = gpiochip_get_data(gc);
+ 	unsigned long flags;
+@@ -664,6 +664,7 @@
+ 	raw_spin_lock_irqsave(&bank->slock, flags);
+ 	samsung_gpio_set_value(gc, offset, value);
+ 	raw_spin_unlock_irqrestore(&bank->slock, flags);
++	return 0;
+ }
+ 
+ /* gpiolib gpio_get callback function */
+@@ -1414,7 +1415,7 @@
+  *
+  * Save data for all banks across all devices.
+  */
+-static int samsung_pinctrl_suspend(void)
++static int samsung_pinctrl_suspend(void *data)
+ {
+ 	struct samsung_pinctrl_drv_data *drvdata;
+ 
+@@ -1430,7 +1431,7 @@
+  *
+  * Restore data for all banks across all devices.
+  */
+-static void samsung_pinctrl_resume(void)
++static void samsung_pinctrl_resume(void *data)
+ {
+ 	struct samsung_pinctrl_drv_data *drvdata;
+ 
+@@ -1465,9 +1466,13 @@
+ #define samsung_pinctrl_resume		NULL
+ #endif
+ 
+-static struct syscore_ops samsung_pinctrl_syscore_ops = {
++static const struct syscore_ops samsung_pinctrl_syscore_ops = {
+ 	.suspend	= samsung_pinctrl_suspend,
+ 	.resume		= samsung_pinctrl_resume,
++};
++
++static struct syscore samsung_pinctrl_syscore = {
++	.ops = &samsung_pinctrl_syscore_ops,
+ };
+ 
+ static const struct of_device_id samsung_pinctrl_dt_match[] = {
+@@ -1529,20 +1534,26 @@
+ 
+ static int __init samsung_pinctrl_drv_register(void)
+ {
++	int ret;
++
+ 	/*
+ 	 * Register syscore ops for save/restore of registers across suspend.
+ 	 * It's important to ensure that this driver is running at an earlier
+ 	 * initcall level than any arch-specific init calls that install syscore
+ 	 * ops that turn off pad retention (like exynos_pm_resume).
+ 	 */
+-	register_syscore_ops(&samsung_pinctrl_syscore_ops);
+-
+-	return platform_driver_register(&samsung_pinctrl_driver);
++	register_syscore(&samsung_pinctrl_syscore);
++
++	ret = platform_driver_register(&samsung_pinctrl_driver);
++	if (ret)
++		unregister_syscore(&samsung_pinctrl_syscore);
++	return ret;
+ }
+ postcore_initcall(samsung_pinctrl_drv_register);
+ 
+ static void __exit samsung_pinctrl_drv_unregister(void)
+ {
++	unregister_syscore(&samsung_pinctrl_syscore);
+ 	platform_driver_unregister(&samsung_pinctrl_driver);
+ }
+ module_exit(samsung_pinctrl_drv_unregister);
+--- a/google-modules/soc/gs/drivers/watchdog/s3c2410_wdt.c
++++ b/google-modules/soc/gs/drivers/watchdog/s3c2410_wdt.c
+@@ -1445,7 +1445,7 @@
+ static SIMPLE_DEV_PM_OPS(s3c_wdt_pm_ops, s3c2410wdt_dev_suspend, s3c2410wdt_dev_resume);
+ 
+ #ifdef CONFIG_PM
+-static int s3c2410wdt_syscore_suspend(void)
++static int s3c2410wdt_syscore_suspend(void *data)
+ {
+ 	struct s3c2410_wdt *wdt = s3c_wdt[LITTLE_CLUSTER];
+ 
+@@ -1461,7 +1461,7 @@
+ 	return 0;
+ }
+ 
+-static void s3c2410wdt_syscore_resume(void)
++static void s3c2410wdt_syscore_resume(void *data)
+ {
+ 	int ret;
+ 	unsigned int val;
+@@ -1515,9 +1515,13 @@
+ #define s3c2410_wdt_syscore_resume		NULL
+ #endif
+ 
+-static struct syscore_ops s3c2410wdt_syscore_ops = {
++static const struct syscore_ops s3c2410wdt_syscore_ops = {
+ 	.suspend	= s3c2410wdt_syscore_suspend,
+ 	.resume		= s3c2410wdt_syscore_resume,
++};
++
++static struct syscore s3c2410wdt_syscore = {
++	.ops = &s3c2410wdt_syscore_ops,
+ };
+ 
+ static int s3c2410wdt_pm_notifier(struct notifier_block *notifier,
+@@ -1789,7 +1793,7 @@
+ 
+ 	wtcon = readl(wdt->reg_base + S3C2410_WTCON);
+ 	if (cluster_index == LITTLE_CLUSTER) {
+-		register_syscore_ops(&s3c2410wdt_syscore_ops);
++		register_syscore(&s3c2410wdt_syscore);
+ 
+ 		/* register panic handler for watchdog reset */
+ 		wdt_block.nb_panic_block.notifier_call = s3c2410wdt_panic_handler;
+--- a/google-modules/soc/gs/drivers/soc/google/exynos-pm.c
++++ b/google-modules/soc/gs/drivers/soc/google/exynos-pm.c
+@@ -273,7 +273,7 @@
+ 		cal_pm_exit(mode);
+ }
+ 
+-static int exynos_pm_syscore_suspend(void)
++static int exynos_pm_syscore_suspend(void *data)
+ {
+ #ifdef CONFIG_CP_PMUCAL
+ 	if (!exynos_check_cp_status()) {
+@@ -316,7 +316,7 @@
+ 	return 0;
+ }
+ 
+-static void exynos_pm_syscore_resume(void)
++static void exynos_pm_syscore_resume(void *data)
+ {
+ 	pm_dbg->mifdn_cnt = acpm_get_mifdn_count();
+ 	pm_info->apdn_cnt = acpm_get_apsocdn_count();
+@@ -381,9 +381,13 @@
+ }
+ EXPORT_SYMBOL_GPL(is_test_pcieon_suspend_set);
+ 
+-static struct syscore_ops exynos_pm_syscore_ops = {
++static const struct syscore_ops exynos_pm_syscore_ops = {
+ 	.suspend	= exynos_pm_syscore_suspend,
+ 	.resume		= exynos_pm_syscore_resume,
++};
++
++static struct syscore exynos_pm_syscore = {
++	.ops = &exynos_pm_syscore_ops,
+ };
+ 
+ #ifdef CONFIG_DEBUG_FS
+@@ -678,7 +682,7 @@
+ 
+ 	parse_dt_wakeup_stat_names(dev, np);
+ 
+-	register_syscore_ops(&exynos_pm_syscore_ops);
++	register_syscore(&exynos_pm_syscore);
+ 	register_pm_notifier(&exynos_pm_notifier_block);
+ #ifdef CONFIG_DEBUG_FS
+ 	exynos_pm_debugfs_init();
+--- a/google-modules/soc/gs/drivers/bts/exynos-bts.c
++++ b/google-modules/soc/gs/drivers/bts/exynos-bts.c
+@@ -1335,12 +1335,12 @@
+ 	return 0;
+ }
+ 
+-static int exynos_bts_syscore_suspend(void)
++static int exynos_bts_syscore_suspend(void *data)
+ {
+ 	return 0;
+ }
+ 
+-static void exynos_bts_syscore_resume(void)
++static void exynos_bts_syscore_resume(void *data)
+ {
+ 	struct bts_info *info = btsdev->bts_list;
+ 	unsigned int i;
+@@ -1355,9 +1355,13 @@
+ }
+ 
+ /* Syscore operation */
+-static struct syscore_ops exynos_bts_syscore_ops = {
++static const struct syscore_ops exynos_bts_syscore_ops = {
+ 	.suspend = exynos_bts_syscore_suspend,
+ 	.resume = exynos_bts_syscore_resume,
++};
++
++static struct syscore exynos_bts_syscore = {
++	.ops = &exynos_bts_syscore_ops,
+ };
+ 
+ /* BTS Initialize */
+@@ -1736,7 +1740,7 @@
+ 	if (exynos_bts_debugfs_init())
+ 		dev_err(btsdev->dev, "exynos_bts_debugfs_init failed\n");
+ 
+-	register_syscore_ops(&exynos_bts_syscore_ops);
++	register_syscore(&exynos_bts_syscore);
+ 
+ 	pr_info("%s successfully done.\n", __func__);
+ 
+--- a/google-modules/soc/gs/drivers/soc/google/hardlockup-watchdog.c
++++ b/google-modules/soc/gs/drivers/soc/google/hardlockup-watchdog.c
+@@ -228,8 +228,7 @@
+ 	cpumask_set_cpu(cpu, &hardlockup_watchdog.allowed_mask);
+ 	hrtimer = &pcpu_val->hrtimer;
+ 
+-	hrtimer_init(hrtimer, CLOCK_MONOTONIC, HRTIMER_MODE_ABS);
+-	hrtimer->function = hardlockup_watchdog_fn;
++	hrtimer_setup(hrtimer, hardlockup_watchdog_fn, CLOCK_MONOTONIC, HRTIMER_MODE_ABS);
+ 	hardlockup_watchdog_hrtimer_start(hrtimer);
+ 
+ 	/* Initialize timestamp */
+--- a/google-modules/soc/gs/drivers/soc/google/debug/exynos-ehld.c
++++ b/google-modules/soc/gs/drivers/soc/google/debug/exynos-ehld.c
+@@ -336,8 +336,7 @@
+ 		u64 interval = ehld_main.dbgc.interval * 1000 * 1000;
+ 
+ 		ehld_info(1, "@%s: cpu%u ehld running with hrtimer\n", __func__, cpu);
+-		hrtimer_init(hrtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-		hrtimer->function = ehld_value_raw_hrtimer_fn;
++		hrtimer_setup(hrtimer, ehld_value_raw_hrtimer_fn, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 		if (ehld_main.suspending && cpu == 0)
+ 			smp_call_function_single(0, exynos_ehld_start_cpu_hrtimer, hrtimer, 0);
+ 		else
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c
+@@ -3868,13 +3868,9 @@
+ 	}
+ 
+ 	if (ld->sbd_ipc) {
+-		hrtimer_init(&mld->sbd_tx_timer,
+-				CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-		mld->sbd_tx_timer.function = sbd_tx_timer_func;
+-
+-		hrtimer_init(&mld->sbd_print_timer,
+-				CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-		mld->sbd_print_timer.function = sbd_print;
++		hrtimer_setup(&mld->sbd_tx_timer, sbd_tx_timer_func, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++
++		hrtimer_setup(&mld->sbd_print_timer, sbd_print, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 
+ 		err = create_sbd_link_device(ld,
+ 				&mld->sbd_link_dev, mld->base, mld->size);
+@@ -4200,8 +4196,7 @@
+ 	msb_queue_head_init(&mld->msb_rxq);
+ 	msb_queue_head_init(&mld->msb_log);
+ 
+-	hrtimer_init(&mld->tx_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	mld->tx_timer.function = tx_timer_func;
++	hrtimer_setup(&mld->tx_timer, tx_timer_func, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 
+ 	INIT_WORK(&mld->page_reclaim_work, bootdump_oom_handler_work);
+ 
+@@ -4327,8 +4322,7 @@
+ 		mif_err("pktproc_create_ul() error %d\n", err);
+ 		goto error;
+ 	}
+-	hrtimer_init(&mld->pktproc_tx_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	mld->pktproc_tx_timer.function = pktproc_tx_timer_func;
++	hrtimer_setup(&mld->pktproc_tx_timer, pktproc_tx_timer_func, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ #endif
+ 
+ #if IS_ENABLED(CONFIG_CPIF_TP_MONITOR)
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/direct_dm.c
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/direct_dm.c
+@@ -1064,8 +1064,7 @@
+ 	tasklet_init(&dc->rx_task, direct_dm_rx_func, (unsigned long)dc);
+ 
+ 	spin_lock_init(&dc->rx_timer_lock);
+-	hrtimer_init(&dc->rx_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	dc->rx_timer.function = direct_dm_rx_timer;
++	hrtimer_setup(&dc->rx_timer, direct_dm_rx_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 
+ 	dev_set_drvdata(dev, dc);
+ 
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_zerocopy.c
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_zerocopy.c
+@@ -315,9 +315,7 @@
+ 		return -ENOMEM;
+ 	}
+ 
+-	hrtimer_init(&zdptr->datalloc_timer,
+-			CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	zdptr->datalloc_timer.function = datalloc_timer_func;
++	hrtimer_setup(&zdptr->datalloc_timer, datalloc_timer_func, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 
+ 	allocate_data_in_advance(zdptr);
+ 

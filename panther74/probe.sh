@@ -21,7 +21,7 @@ case "$1" in
       echo "Verified $rev"
     done
     ;;
-  build|platform|kernel)
+  build)
     version=$(make -s kernelversion)
     if [[ $version == 7.3.2 ]]; then
       export KCONFIG_EXT_PREFIX=google-modules/soc/gs/
@@ -67,12 +67,10 @@ case "$1" in
     else
       make O=out -j"$(nproc)" google/gs201-panther-mp-gs201-b0.dtb
     fi
-    if [[ $1 != kernel && $version == 7.3.2 ]]; then
-      make O=out -j"$(nproc)" google-modules/soc/gs/
+    if [[ $version == 7.3.2 ]]; then
+      make O=out -k -j"$(nproc)" google-modules/soc/gs/
     fi
-    if [[ $1 != platform ]]; then
-      make O=out -j"$(nproc)" Image modules
-    fi
+    make O=out -j"$(nproc)" Image modules
     ;;
   *) exit 2 ;;
 esac
