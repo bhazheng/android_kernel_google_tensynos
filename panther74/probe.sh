@@ -21,7 +21,7 @@ case "$1" in
       echo "Verified $rev"
     done
     ;;
-  build)
+  build|soc|modules|image)
     version=$(make -s kernelversion)
     if [[ $version == 7.3.2 ]]; then
       export KCONFIG_EXT_PREFIX=google-modules/soc/gs/
@@ -30,6 +30,13 @@ case "$1" in
       export dtstree=${KCONFIG_EXT_PREFIX}arch/arm64/boot/dts
       export DTC_INCLUDE="$PWD/${KCONFIG_EXT_PREFIX}include/dtc"
       export KCFLAGS="${KCFLAGS:-} -D__ANDROID_COMMON_KERNEL__"
+    fi
+    if [[ $1 == modules ]]; then
+      exec make O=out -k -j"$(nproc)" google-modules/
+    elif [[ $1 == image ]]; then
+      exec make O=out -j"$(nproc)" Image modules
+    fi
+    if [[ $version == 7.3.2 ]]; then
       # Normalize changed Kconfig types before parsing the 6.12 seed.
       mkdir -p out
       cp arch/arm64/configs/gs201_defconfig out/.config
@@ -72,7 +79,10 @@ case "$1" in
         arch/arm64/kernel/debug-monitors.o drivers/android/vendor_hooks.o \
         drivers/usb/typec/tcpm/tcpm.o kernel/trace/power-traces.o
     fi
-    make O=out -j"$(nproc)" Image modules
+    if [[ $1 == build ]]; then
+      make O=out -k -j"$(nproc)" google-modules/
+      make O=out -j"$(nproc)" Image modules
+    fi
     ;;
   *) exit 2 ;;
 esac

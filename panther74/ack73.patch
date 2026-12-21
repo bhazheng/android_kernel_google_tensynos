@@ -2111,6 +2111,15 @@
  	vfd->fops = &mfc_fops;
  	vfd->minor = -1;
  	vfd->release = video_device_release;
+@@ -1142,7 +1145,7 @@
+ 	g_mfc_dev = dev;
+ 
+ 	mfc_init_debugfs(dev);
+-	__platform_driver_register(&mfc_core_driver, THIS_MODULE);
++	platform_driver_register(&mfc_core_driver);
+ 	of_platform_populate(np, NULL, NULL, device);
+ 
+ 	dev_info(&pdev->dev, "%s is completed\n", __func__);
 @@ -1366,4 +1369,4 @@
  
  MODULE_LICENSE("GPL");
@@ -3817,6 +3826,1289 @@
  EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_do_el1_undef);
  EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_do_sea);
  EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_do_sp_pc_abort);
+--- a/google-modules/amplifiers/cs40l26/cs40l26.c
++++ b/google-modules/amplifiers/cs40l26/cs40l26.c
+@@ -5056,7 +5056,7 @@
+ 
+ static void cs40l26_hibernate_timer_callback(struct timer_list *t)
+ {
+-	struct cs40l26_private *cs40l26 = from_timer(cs40l26, t, hibernate_timer);
++	struct cs40l26_private *cs40l26 = timer_container_of(cs40l26, t, hibernate_timer);
+ 
+ 	dev_dbg(cs40l26->dev, "Time since ALLOW_HIBERNATE exceeded HE_TIME max");
+ }
+@@ -5682,7 +5682,7 @@
+ 		destroy_workqueue(cs40l26->vibe_workqueue);
+ 	}
+ 
+-	del_timer_sync(&cs40l26->hibernate_timer);
++	timer_delete_sync(&cs40l26->hibernate_timer);
+ 
+ 	if (vp_consumer)
+ 		regulator_disable(vp_consumer);
+--- a/google-modules/aoc/alsa/aoc_alsa_compr.c
++++ b/google-modules/aoc/alsa/aoc_alsa_compr.c
+@@ -365,9 +365,7 @@
+ 	alsa_stream->draining = 0; // set to 1 when partial drain
+ 
+ 	alsa_stream->timer_interval_ns = COMPR_OFFLOAD_TIMER_INTERVAL_NANOSECS;
+-	hrtimer_init(&(alsa_stream->hr_timer), CLOCK_MONOTONIC,
+-		     HRTIMER_MODE_REL);
+-	alsa_stream->hr_timer.function = &aoc_compr_hrtimer_irq_handler;
++	hrtimer_setup(&(alsa_stream->hr_timer), aoc_compr_hrtimer_irq_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 
+ 	dev->prvdata = alsa_stream; /* For interrupt-driven playback */
+ 
+--- a/google-modules/aoc/alsa/aoc_alsa_incall.c
++++ b/google-modules/aoc/alsa/aoc_alsa_incall.c
+@@ -235,8 +235,7 @@
+ 		alsa_stream->isr_type = INTR;
+ 	} else {
+ 		alsa_stream->timer_interval_ns = PCM_TIMER_INTERVAL_NANOSECS;
+-		hrtimer_init(&(alsa_stream->hr_timer), CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-		alsa_stream->hr_timer.function = &aoc_incall_hifi_hrtimer_irq_handler;
++		hrtimer_setup(&(alsa_stream->hr_timer), aoc_incall_hifi_hrtimer_irq_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 		alsa_stream->isr_type = TIMER;
+ 	}
+ 
+--- a/google-modules/aoc/alsa/aoc_alsa_pcm.c
++++ b/google-modules/aoc/alsa/aoc_alsa_pcm.c
+@@ -395,8 +395,7 @@
+ 		alsa_stream->isr_type = INTR;
+ 	} else {
+ 		alsa_stream->timer_interval_ns = PCM_TIMER_INTERVAL_NANOSECS;
+-		hrtimer_init(&(alsa_stream->hr_timer), CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-		alsa_stream->hr_timer.function = &aoc_pcm_hrtimer_irq_handler;
++		hrtimer_setup(&(alsa_stream->hr_timer), aoc_pcm_hrtimer_irq_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 		alsa_stream->isr_type = TIMER;
+ 	}
+ 
+--- a/google-modules/aoc/alsa/aoc_alsa_voice.c
++++ b/google-modules/aoc/alsa/aoc_alsa_voice.c
+@@ -122,8 +122,7 @@
+ 
+ 	alsa_stream->timer_interval_ns = PCM_TIMER_INTERVAL_NANOSECS;
+ 	timer_setup(&(alsa_stream->timer), aoc_pcm_timer_irq_handler, 0);
+-	hrtimer_init( &(alsa_stream->hr_timer), CLOCK_MONOTONIC, HRTIMER_MODE_REL );
+-	alsa_stream->hr_timer.function = &aoc_pcm_hrtimer_irq_handler;
++	hrtimer_setup(&(alsa_stream->hr_timer), aoc_pcm_hrtimer_irq_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 
+ 	chip->default_mic_hw_gain =
+ 		aoc_mic_hw_gain_get(chip, MIC_HIGH_POWER_GAIN);
+--- a/google-modules/aoc/alsa/aoc_alsa_voip.c
++++ b/google-modules/aoc/alsa/aoc_alsa_voip.c
+@@ -231,8 +231,7 @@
+ 		alsa_stream->isr_type = INTR;
+ 	} else {
+ 		alsa_stream->timer_interval_ns = PCM_TIMER_INTERVAL_NANOSECS;
+-		hrtimer_init(&(alsa_stream->hr_timer), CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-		alsa_stream->hr_timer.function = &aoc_voip_hrtimer_irq_handler;
++		hrtimer_setup(&(alsa_stream->hr_timer), aoc_voip_hrtimer_irq_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 		alsa_stream->isr_type = TIMER;
+ 	}
+ 
+--- a/google-modules/aoc/aoc.c
++++ b/google-modules/aoc/aoc.c
+@@ -2789,4 +2789,4 @@
+ module_exit(aoc_exit);
+ 
+ MODULE_LICENSE("GPL v2");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+--- a/google-modules/aoc/aoc_uwb_platform_drv.c
++++ b/google-modules/aoc/aoc_uwb_platform_drv.c
+@@ -105,7 +105,7 @@
+ 
+ 	chip.label = node->name;
+ 	chip.parent = dev;
+-	chip.fwnode = of_node_to_fwnode(node);
++	chip.fwnode = of_fwnode_handle(node);
+ 	chip.ngpio = ngpio;
+ 	return devm_gpiochip_add_data(dev, &chip, NULL);
+ }
+--- a/google-modules/bms/google_charger.c
++++ b/google-modules/bms/google_charger.c
+@@ -375,7 +375,7 @@
+ 	pr_debug("%s: rescheduling\n", __func__);
+ }
+ 
+-static enum alarmtimer_restart
++static void
+ google_chg_alarm_handler(struct alarm *alarm, ktime_t time)
+ {
+ 	struct chg_drv *chg_drv =
+@@ -385,7 +385,7 @@
+ 
+ 	reschedule_chg_work(chg_drv);
+ 
+-	return ALARMTIMER_NORESTART;
++	return;
+ }
+ 
+ static void chg_psy_work(struct work_struct *work)
+@@ -1062,8 +1062,8 @@
+ 			pr_info("Get CHARGE_COUNTER fail, try_cnt=%d, rc=%d\n",
+ 				chg_term->retry_cnt, rc);
+ 			/* try again and keep the pm_stay_awake */
+-			alarm_start_relative(&chg_term->alarm,
+-					     ms_to_ktime(CHG_TERM_RETRY_MS));
++			alarm_start_timer(&chg_term->alarm,
++					     ms_to_ktime(CHG_TERM_RETRY_MS), true);
+ 			return;
+ 		} else {
+ 			goto error;
+@@ -1095,7 +1095,7 @@
+ 	pr_info("Prevent overcharge data: cc: %d, cc_full_ref: %d, delay: %d\n",
+ 		cc, chg_term->cc_full_ref, delay);
+ 
+-	alarm_start_relative(&chg_term->alarm, ms_to_ktime(delay));
++	alarm_start_timer(&chg_term->alarm, ms_to_ktime(delay), true);
+ 
+ 	pm_relax(chg_drv->device);
+ 	return;
+@@ -1105,7 +1105,7 @@
+ 	chg_reset_termination_data(chg_drv);
+ }
+ 
+-static enum alarmtimer_restart chg_termination_alarm_cb(struct alarm *alarm,
++static void chg_termination_alarm_cb(struct alarm *alarm,
+ 							ktime_t now)
+ {
+ 	struct chg_termination *chg_term =
+@@ -1119,7 +1119,7 @@
+ 	pm_stay_awake(chg_drv->device);
+ 	schedule_work(&chg_term->work);
+ 
+-	return ALARMTIMER_NORESTART;
++	return;
+ }
+ 
+ static void chg_reset_termination_data(struct chg_drv *chg_drv)
+@@ -1148,8 +1148,8 @@
+ 	 * battery. Trigger the function once charging is completed
+ 	 * to prevent overcharing.
+ 	 */
+-	alarm_start_relative(&chg_term->alarm,
+-			     ms_to_ktime(CHG_TERM_LONG_DELAY_MS));
++	alarm_start_timer(&chg_term->alarm,
++			     ms_to_ktime(CHG_TERM_LONG_DELAY_MS), true);
+ 	chg_term->alarm_start = true;
+ 	chg_term->cc_full_ref = 0;
+ 	chg_term->retry_cnt = 0;
+@@ -4425,8 +4425,8 @@
+ 
+ msc_reschedule:
+ 	alarm_try_to_cancel(&chg_drv->chg_wakeup_alarm);
+-	alarm_start_relative(&chg_drv->chg_wakeup_alarm,
+-			     ms_to_ktime(update_interval));
++	alarm_start_timer(&chg_drv->chg_wakeup_alarm,
++			     ms_to_ktime(update_interval), true);
+ 
+ 	pr_debug("MSC_CHG fv_uv=%d, cc_max=%d, rerun in %d ms (%d)\n",
+ 		 fv_uv, cc_max, update_interval, rc);
+--- a/google-modules/bms/google_dock.c
++++ b/google-modules/bms/google_dock.c
+@@ -224,7 +224,7 @@
+ 	gvotable_cast_int_vote(dock->dc_icl_votable, DOCK_AICL_VOTER, 0, false);
+ }
+ 
+-static enum alarmtimer_restart google_dock_icl_ramp_alarm_cb(struct alarm
++static void google_dock_icl_ramp_alarm_cb(struct alarm
+ 							     *alarm,
+ 							     ktime_t now)
+ {
+@@ -234,7 +234,7 @@
+ 	/* Alarm is in atomic context, schedule work to complete the task */
+ 	schedule_delayed_work(&dock->icl_ramp_work, msecs_to_jiffies(100));
+ 
+-	return ALARMTIMER_NORESTART;
++	return;
+ }
+ 
+ static void google_dock_icl_ramp_work(struct work_struct *work)
+@@ -277,8 +277,8 @@
+ static void google_dock_icl_ramp_start(struct dock_drv *dock)
+ {
+ 	dev_info(dock->device, "ICL ramp set alarm %dms\n", dock->icl_ramp_delay_ms);
+-	alarm_start_relative(&dock->icl_ramp_alarm,
+-			     ms_to_ktime(dock->icl_ramp_delay_ms));
++	alarm_start_timer(&dock->icl_ramp_alarm,
++			     ms_to_ktime(dock->icl_ramp_delay_ms), true);
+ }
+ 
+ static void google_dock_notifier_check_dc(struct dock_drv *dock)
+--- a/google-modules/bms/ln8411_driver.c
++++ b/google-modules/bms/ln8411_driver.c
+@@ -5597,7 +5597,7 @@
+ 				  ln8411_charger->gpio.label);
+ 	if (!dn)
+ 		dev_err(&client->dev, "Failed to find %s DT node\n", ln8411_charger->gpio.label);
+-	ln8411_charger->gpio.fwnode = of_node_to_fwnode(dn);
++	ln8411_charger->gpio.fwnode = of_fwnode_handle(dn);
+ 
+ 	ret = devm_gpiochip_add_data(&client->dev, &ln8411_charger->gpio, ln8411_charger);
+ 	dev_info(&client->dev, "%d GPIOs registered ret: %d\n", ln8411_charger->gpio.ngpio, ret);
+--- a/google-modules/bms/max77759_charger.c
++++ b/google-modules/bms/max77759_charger.c
+@@ -3365,7 +3365,7 @@
+ 	dn = of_find_node_by_name(client->dev.of_node, data->gpio.label);
+ 	if (!dn)
+ 		dev_err(&client->dev, "Failed to find %s DT node\n", data->gpio.label);
+-	data->gpio.fwnode = of_node_to_fwnode(dn);
++	data->gpio.fwnode = of_fwnode_handle(dn);
+ 
+ 	ret = devm_gpiochip_add_data(&client->dev, &data->gpio, data);
+ 	dev_info(&client->dev, "%d GPIOs registered ret: %d\n", data->gpio.ngpio, ret);
+--- a/google-modules/bms/max77779_charger.c
++++ b/google-modules/bms/max77779_charger.c
+@@ -3737,7 +3737,7 @@
+ 	dn = of_find_node_by_name(dev->of_node, data->gpio.label);
+ 	if (!dn)
+ 		dev_warn(dev, "Failed to find %s DT node\n", data->gpio.label);
+-	data->gpio.fwnode = of_node_to_fwnode(dn);
++	data->gpio.fwnode = of_fwnode_handle(dn);
+ 
+ 	ret = devm_gpiochip_add_data(dev, &data->gpio, data);
+ 	dev_dbg(dev, "%d GPIOs registered ret: %d\n", data->gpio.ngpio, ret);
+--- a/google-modules/bms/misc/logbuffer.c
++++ b/google-modules/bms/misc/logbuffer.c
+@@ -275,19 +275,21 @@
+ }
+ EXPORT_SYMBOL_GPL(logbuffer_unregister);
+ 
+-static int logbuffer_suspend(void)
++static int logbuffer_suspend(void *data)
+ {
+ 	driver_suspended_count += 1;
+ 	return 0;
+ }
+ 
+-static struct syscore_ops logbuffer_ops = {
++static const struct syscore_ops logbuffer_ops = {
+ 	.suspend        = logbuffer_suspend,
+ };
+ 
++static struct syscore logbuffer_syscore = { .ops = &logbuffer_ops };
++
+ static int __init logbuffer_dev_init(void)
+ {
+-	register_syscore_ops(&logbuffer_ops);
++	register_syscore(&logbuffer_syscore);
+ 
+ 	/* Limit the entry count of each logbuffer instance to maximum 2^20  */
+ 	if (buffer_entry_shift > LOGBUFFER_ENTRY_SHIFT_MAX)
+@@ -306,7 +308,7 @@
+ 
+ static void logbuffer_dev_exit(void)
+ {
+-	unregister_syscore_ops(&logbuffer_ops);
++	unregister_syscore(&logbuffer_syscore);
+ }
+ early_initcall(logbuffer_dev_init);
+ module_exit(logbuffer_dev_exit);
+--- a/google-modules/bms/p9221_charger.c
++++ b/google-modules/bms/p9221_charger.c
+@@ -976,7 +976,7 @@
+ 	dev_info(&charger->client->dev, "ICL ramp set alarm %dms, %dua, ramp=%d\n",
+ 		 delay, charger->icl_ramp_alt_ua, charger->icl_ramp);
+ 
+-	alarm_start_relative(&charger->icl_ramp_alarm, ms_to_ktime(delay));
++	alarm_start_timer(&charger->icl_ramp_alarm, ms_to_ktime(delay), true);
+ 	return 0;
+ }
+ 
+@@ -1264,7 +1264,7 @@
+ 	schedule_work(&charger->uevent_work);
+ 
+ 	p9221_icl_ramp_reset(charger);
+-	del_timer(&charger->vrect_timer);
++	timer_delete(&charger->vrect_timer);
+ 
+ 	/* clear all session features */
+ 	if (!charger->wait_for_online) {
+@@ -1298,7 +1298,7 @@
+ 
+ static void p9221_vrect_timer_handler(struct timer_list *t)
+ {
+-	struct p9221_charger_data *charger = from_timer(charger,
++	struct p9221_charger_data *charger = timer_container_of(charger,
+ 							t, vrect_timer);
+ 
+ 	if (charger->align == WLC_ALIGN_CHECKING) {
+@@ -1320,7 +1320,7 @@
+ 
+ static void p9221_align_timer_handler(struct timer_list *t)
+ {
+-	struct p9221_charger_data *charger = from_timer(charger,
++	struct p9221_charger_data *charger = timer_container_of(charger,
+ 							t, align_timer);
+ 
+ 	charger->align = WLC_ALIGN_ERROR;
+@@ -3396,7 +3396,7 @@
+ 	return ret;
+ }
+ 
+-static enum alarmtimer_restart p9221_auth_dc_icl_alarm_cb(struct alarm *alarm,
++static void p9221_auth_dc_icl_alarm_cb(struct alarm *alarm,
+ 							  ktime_t now)
+ {
+ 	struct p9221_charger_data *charger =
+@@ -3406,7 +3406,7 @@
+ 	/* Alarm is in atomic context, schedule work to complete the task */
+ 	dev_info(&charger->client->dev, "Auth timeout, reset DC_ICL\n");
+ 	schedule_delayed_work(&charger->auth_dc_icl_work, msecs_to_jiffies(100));
+-	return ALARMTIMER_NORESTART;
++	return;
+ }
+ 
+ /*
+@@ -3497,7 +3497,7 @@
+ 	return true;
+ }
+ 
+-static enum alarmtimer_restart p9221_icl_ramp_alarm_cb(struct alarm *alarm,
++static void p9221_icl_ramp_alarm_cb(struct alarm *alarm,
+ 						       ktime_t now)
+ {
+ 	struct p9221_charger_data *charger =
+@@ -3506,7 +3506,7 @@
+ 
+ 	/* should not schedule icl_ramp_work if charge on rtx phone */
+ 	if (charger->chg_on_rtx)
+-		return ALARMTIMER_NORESTART;
++		return;
+ 
+ 	dev_info(&charger->client->dev, "ICL ramp alarm, ramp=%d\n",
+ 		 charger->icl_ramp);
+@@ -3515,7 +3515,7 @@
+ 	pm_stay_awake(charger->dev);
+ 	schedule_delayed_work(&charger->icl_ramp_work, msecs_to_jiffies(100));
+ 
+-	return ALARMTIMER_NORESTART;
++	return;
+ }
+ 
+ static void p9221_icl_ramp_work(struct work_struct *work)
+@@ -3575,8 +3575,8 @@
+ 		 charger->pdata->icl_ramp_delay_ms, charger->icl_ramp_ua,
+ 		 charger->icl_ramp);
+ 
+-	alarm_start_relative(&charger->icl_ramp_alarm,
+-			     ms_to_ktime(charger->pdata->icl_ramp_delay_ms));
++	alarm_start_timer(&charger->icl_ramp_alarm,
++			     ms_to_ktime(charger->pdata->icl_ramp_delay_ms), true);
+ }
+ 
+ static void p9221_set_online(struct p9221_charger_data *charger)
+@@ -3793,7 +3793,7 @@
+ 	 * will be set by this function.
+ 	 */
+ 	cancel_delayed_work(&charger->dcin_work);
+-	del_timer(&charger->vrect_timer);
++	timer_delete(&charger->vrect_timer);
+ 
+ 	mutex_lock(&charger->irq_det_lock);
+ 	if (charger->online_spoof && dc_in == 1) {
+@@ -3885,7 +3885,7 @@
+ {
+ 	bool relax = true;
+ 
+-	del_timer(&charger->vrect_timer);
++	timer_delete(&charger->vrect_timer);
+ 
+ 	if (charger->online && !charger->ben_state)
+ 		goto done;
+@@ -5965,7 +5965,7 @@
+ 	if (ret == 0) {
+ 		charger->set_auth_icl = true;
+ 		pm_stay_awake(charger->dev);
+-		alarm_start_relative(&charger->auth_dc_icl_alarm, timeout);
++		alarm_start_timer(&charger->auth_dc_icl_alarm, timeout, true);
+ 		schedule_delayed_work(&charger->auth_dc_icl_work,
+ 				      msecs_to_jiffies(WLCDC_AUTH_CHECK_INIT_DELAY_MS));
+ 	} else if (ret < 0) {
+@@ -6970,7 +6970,7 @@
+ 			      align_status_str[charger->align]);
+ 	}
+ 
+-	del_timer(&charger->align_timer);
++	timer_delete(&charger->align_timer);
+ 
+ 	/*
+ 	 * This interrupt will wake the device if it's suspended,
+@@ -8477,8 +8477,8 @@
+ 	cancel_delayed_work_sync(&charger->power_mitigation_work);
+ 	alarm_try_to_cancel(&charger->icl_ramp_alarm);
+ 	alarm_try_to_cancel(&charger->auth_dc_icl_alarm);
+-	del_timer_sync(&charger->vrect_timer);
+-	del_timer_sync(&charger->align_timer);
++	timer_delete_sync(&charger->vrect_timer);
++	timer_delete_sync(&charger->align_timer);
+ 	disable_irq_wake(charger->pdata->irq_int);
+ 	device_init_wakeup(charger->dev, false);
+ 	cancel_delayed_work_sync(&charger->notifier_work);
+--- a/google-modules/bms/rt9471_charger.c
++++ b/google-modules/bms/rt9471_charger.c
+@@ -2102,7 +2102,7 @@
+ 		if (!dn)
+ 			dev_warn(chip->dev, "Failed to find %s DT node\n",
+ 				 chip->gpio.label);
+-		chip->gpio.fwnode = of_node_to_fwnode(dn);
++		chip->gpio.fwnode = of_fwnode_handle(dn);
+ 
+ 		ret = devm_gpiochip_add_data(chip->dev, &chip->gpio, chip);
+ 		dev_info(chip->dev, "%d GPIOs registered ret:%d\n",
+--- a/google-modules/display/samsung/exynos_drm_drv.c
++++ b/google-modules/display/samsung/exynos_drm_drv.c
+@@ -1399,5 +1399,5 @@
+ MODULE_AUTHOR("Joonyoung Shim <jy0922.shim@samsung.com>");
+ MODULE_AUTHOR("Seung-Woo Kim <sw0312.kim@samsung.com>");
+ MODULE_DESCRIPTION("Samsung SoC DRM Driver");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+ MODULE_LICENSE("GPL");
+--- a/google-modules/edgetpu/janeiro/drivers/edgetpu/edgetpu-dmabuf.c
++++ b/google-modules/edgetpu/janeiro/drivers/edgetpu/edgetpu-dmabuf.c
+@@ -1088,5 +1088,5 @@
+ }
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5,16,0)
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+ #endif
+--- a/google-modules/edgetpu/janeiro/drivers/edgetpu/edgetpu-domain-pool.c
++++ b/google-modules/edgetpu/janeiro/drivers/edgetpu/edgetpu-domain-pool.c
+@@ -35,12 +35,12 @@
+ 		return -ENOMEM;
+ 	}
+ 	for (i = 0; i < size; i++) {
+-		domain = iommu_domain_alloc(pool->etdev->dev->bus);
+-		if (!domain) {
++		domain = iommu_paging_domain_alloc(pool->etdev->dev);
++		if (IS_ERR(domain)) {
+ 			etdev_err(pool->etdev, "Failed to allocate iommu domain %d of %u\n", i + 1,
+ 				  size);
+ 			edgetpu_domain_pool_destroy(pool);
+-			return -ENOMEM;
++			return PTR_ERR(domain);
+ 		}
+ 		pool->array[i] = domain;
+ 	}
+@@ -65,8 +65,11 @@
+ {
+ 	int id;
+ 
+-	if (!pool->size)
+-		return iommu_domain_alloc(pool->etdev->dev->bus);
++	if (!pool->size) {
++		struct iommu_domain *domain = iommu_paging_domain_alloc(pool->etdev->dev);
++
++		return IS_ERR(domain) ? NULL : domain;
++	}
+ 
+ 	id = ida_alloc_max(&pool->idp, pool->size - 1, GFP_KERNEL);
+ 
+--- a/google-modules/gps/broadcom/bcm47765/bbd.c
++++ b/google-modules/gps/broadcom/bcm47765/bbd.c
+@@ -180,7 +180,7 @@
+ 		dev_dbg(bbd->dev, "1HZ stat already disabled. skipping.\n");
+ 		return;
+ 	}
+-	del_timer_sync(&stat1hz->timer);
++	timer_delete_sync(&stat1hz->timer);
+ 	cancel_work_sync(&stat1hz->work);
+ 	stat1hz->enabled = false;
+ }
+--- a/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_irq_linux.c
++++ b/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_irq_linux.c
+@@ -424,9 +424,7 @@
+ 			err = -EINVAL;
+ 		} else {
+ 			kbasep_irq_test_data.timeout = 0;
+-			hrtimer_init(&kbasep_irq_test_data.timer, CLOCK_MONOTONIC,
+-				     HRTIMER_MODE_REL);
+-			kbasep_irq_test_data.timer.function = kbasep_test_interrupt_timeout;
++			hrtimer_setup(&kbasep_irq_test_data.timer, kbasep_test_interrupt_timeout, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 
+ 			/* trigger interrupt */
+ 			kbase_reg_write32(kbdev, mask_offset, 0x1);
+--- a/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_driver.c
++++ b/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_driver.c
+@@ -2679,8 +2679,7 @@
+ 
+ 	INIT_WORK(&stt->work, shader_poweroff_timer_stop_callback);
+ 
+-	hrtimer_init(&stt->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	stt->timer.function = shader_tick_timer_callback;
++	hrtimer_setup(&stt->timer, shader_tick_timer_callback, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	stt->configured_interval = HR_TIMER_DELAY_NSEC(DEFAULT_PM_GPU_POWEROFF_TICK_NS);
+ 	stt->default_ticks = DEFAULT_PM_POWEROFF_TICK_SHADER;
+ 	stt->configured_ticks = stt->default_ticks;
+--- a/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_metrics.c
++++ b/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_metrics.c
+@@ -145,8 +145,7 @@
+ 	spin_lock_init(&kbdev->pm.backend.metrics.lock);
+ 
+ #ifdef CONFIG_MALI_MIDGARD_DVFS
+-	hrtimer_init(&kbdev->pm.backend.metrics.timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	kbdev->pm.backend.metrics.timer.function = dvfs_callback;
++	hrtimer_setup(&kbdev->pm.backend.metrics.timer, dvfs_callback, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	kbdev->pm.backend.metrics.initialized = true;
+ 	atomic_set(&kbdev->pm.backend.metrics.timer_state, TIMER_OFF);
+ 	kbase_pm_metrics_start(kbdev);
+--- a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_kcpu.c
++++ b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_kcpu.c
+@@ -1390,7 +1390,7 @@
+ 
+ #ifdef CONFIG_MALI_FENCE_DEBUG
+ 	/* Fence gets signaled. Deactivate the timer for fence-wait timeout */
+-	del_timer(&kcpu_queue->fence_timeout);
++	timer_delete(&kcpu_queue->fence_timeout);
+ #endif
+ 
+ 	KBASE_KTRACE_ADD_CSF_KCPU(kctx->kbdev, KCPU_FENCE_WAIT_END, kcpu_queue, fence->context,
+@@ -1418,7 +1418,7 @@
+ 		 * the timer would already have been deactivated inside
+ 		 * kbase_csf_fence_wait_callback().
+ 		 */
+-		del_timer_sync(&kcpu_queue->fence_timeout);
++		timer_delete_sync(&kcpu_queue->fence_timeout);
+ #endif
+ 		if (removed)
+ 			KBASE_KTRACE_ADD_CSF_KCPU(kctx->kbdev, KCPU_FENCE_WAIT_END, kcpu_queue,
+@@ -1720,11 +1720,11 @@
+ 	 */
+ 	atomic_set(&kcpu_queue->fence_signal_pending_cnt, 0);
+ #ifdef CONFIG_MALI_FENCE_DEBUG
+-	del = del_timer_sync(&kcpu_queue->fence_signal_timeout);
++	del = timer_delete_sync(&kcpu_queue->fence_signal_timeout);
+ 	dev_info(kctx->kbdev->dev, "kbase KCPU [%pK] delete fence signal timeout timer ret: %d",
+ 		 kcpu_queue, del);
+ #else
+-	del_timer_sync(&kcpu_queue->fence_signal_timeout);
++	timer_delete_sync(&kcpu_queue->fence_signal_timeout);
+ #endif
+ }
+ 
+@@ -1799,13 +1799,13 @@
+ #endif
+ 	} else {
+ #ifdef CONFIG_MALI_FENCE_DEBUG
+-		int del = del_timer_sync(&kcpu_queue->fence_signal_timeout);
++		int del = timer_delete_sync(&kcpu_queue->fence_signal_timeout);
+ 
+ 		dev_dbg(kctx->kbdev->dev, "kbase KCPU delete fence signal timeout timer ret: %d",
+ 			del);
+ 		CSTD_UNUSED(del);
+ #else
+-		del_timer_sync(&kcpu_queue->fence_signal_timeout);
++		timer_delete_sync(&kcpu_queue->fence_signal_timeout);
+ #endif
+ 	}
+ 
+@@ -2901,7 +2901,7 @@
+ 			mutex_lock(&kcpu_queue->lock);
+ 
+ 			if (atomic_read(&kcpu_queue->fence_signal_pending_cnt)) {
+-				int ret = del_timer_sync(&kcpu_queue->fence_signal_timeout);
++				int ret = timer_delete_sync(&kcpu_queue->fence_signal_timeout);
+ 
+ 				dev_dbg(kbdev->dev,
+ 					"Fence signal timeout on KCPU queue(%lu), kctx (%d_%d) was %s on suspend",
+@@ -2911,7 +2911,7 @@
+ 
+ #ifdef CONFIG_MALI_FENCE_DEBUG
+ 			if (kcpu_queue->fence_wait_processed) {
+-				int ret = del_timer_sync(&kcpu_queue->fence_timeout);
++				int ret = timer_delete_sync(&kcpu_queue->fence_timeout);
+ 
+ 				dev_dbg(kbdev->dev,
+ 					"Fence wait timeout on KCPU queue(%lu), kctx (%d_%d) was %s on suspend",
+--- a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_scheduler.c
++++ b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_scheduler.c
+@@ -8011,8 +8011,7 @@
+ #endif /* !CONFIG_MALI_NO_MALI */
+ 
+ 	spin_lock_init(&scheduler->gpu_metrics_lock);
+-	hrtimer_init(&scheduler->gpu_metrics_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL_SOFT);
+-	scheduler->gpu_metrics_timer.function = gpu_metrics_timer_callback;
++	hrtimer_setup(&scheduler->gpu_metrics_timer, gpu_metrics_timer_callback, CLOCK_MONOTONIC, HRTIMER_MODE_REL_SOFT);
+ #endif /* CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD */
+ 
+ 	atomic_set(&scheduler->gpu_idle_timer_enabled, false);
+@@ -8051,8 +8050,7 @@
+ 	KBASE_KTRACE_ADD(kbdev, SCHED_SUSPENDED, NULL, scheduler->state);
+ 	scheduler->csg_scheduling_period_ms = CSF_SCHEDULER_TIME_TICK_MS;
+ 	scheduler_doorbell_init(kbdev);
+-	hrtimer_init(&scheduler->tick_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	scheduler->tick_timer.function = tick_timer_callback;
++	hrtimer_setup(&scheduler->tick_timer, tick_timer_callback, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 
+ 	atomic_set(&scheduler->pending_sync_update_works, false);
+ 	spin_lock_init(&scheduler->sync_update_work_ctxs_lock);
+--- a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_tl_reader.c
++++ b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_tl_reader.c
+@@ -348,7 +348,7 @@
+ 
+ void kbase_csf_tl_reader_term(struct kbase_csf_tl_reader *self)
+ {
+-	del_timer_sync(&self->read_timer);
++	timer_delete_sync(&self->read_timer);
+ }
+ 
+ int kbase_csf_tl_reader_start(struct kbase_csf_tl_reader *self, struct kbase_device *kbdev)
+@@ -406,7 +406,7 @@
+ 	/* Disable the tracebuffer on the CSFFW side. */
+ 	tl_reader_update_enable_bit(self, false);
+ 
+-	del_timer_sync(&self->read_timer);
++	timer_delete_sync(&self->read_timer);
+ 
+ 	spin_lock_irqsave(&self->read_lock, flags);
+ 
+--- a/google-modules/gpu/mali_kbase/mali_kbase_core_linux.c
++++ b/google-modules/gpu/mali_kbase/mali_kbase_core_linux.c
+@@ -4964,7 +4964,7 @@
+ module_exit(kbase_driver_exit);
+ #endif
+ MODULE_LICENSE("GPL");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+ MODULE_VERSION(MALI_RELEASE_NAME " (UK version " \
+ 		__stringify(BASE_UK_VERSION_MAJOR) "." \
+ 		__stringify(BASE_UK_VERSION_MINOR) ")");
+--- a/google-modules/gpu/mali_kbase/mali_kbase_kinstr_prfcnt.c
++++ b/google-modules/gpu/mali_kbase/mali_kbase_kinstr_prfcnt.c
+@@ -1323,8 +1323,7 @@
+ 
+ 	mutex_init(&kinstr_ctx->lock);
+ 	INIT_LIST_HEAD(&kinstr_ctx->clients);
+-	hrtimer_init(&kinstr_ctx->dump_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	kinstr_ctx->dump_timer.function = kbasep_kinstr_prfcnt_dump_timer;
++	hrtimer_setup(&kinstr_ctx->dump_timer, kbasep_kinstr_prfcnt_dump_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	INIT_WORK(&kinstr_ctx->dump_work, kbasep_kinstr_prfcnt_dump_worker);
+ 
+ 	*out_kinstr_ctx = kinstr_ctx;
+--- a/google-modules/gpu/mali_kbase/mali_kbase_vinstr.c
++++ b/google-modules/gpu/mali_kbase/mali_kbase_vinstr.c
+@@ -503,8 +503,7 @@
+ 
+ 	mutex_init(&vctx->lock);
+ 	INIT_LIST_HEAD(&vctx->clients);
+-	hrtimer_init(&vctx->dump_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	vctx->dump_timer.function = kbasep_vinstr_dump_timer;
++	hrtimer_setup(&vctx->dump_timer, kbasep_vinstr_dump_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	INIT_WORK(&vctx->dump_work, kbasep_vinstr_dump_worker);
+ 
+ 	*out_vctx = vctx;
+--- a/google-modules/gpu/mali_kbase/tl/mali_kbase_timeline.c
++++ b/google-modules/gpu/mali_kbase/tl/mali_kbase_timeline.c
+@@ -273,7 +273,7 @@
+ 
+ 	/* Stop autoflush timer before releasing access to streams. */
+ 	atomic_set(&timeline->autoflush_timer_active, 0);
+-	del_timer_sync(&timeline->autoflush_timer);
++	timer_delete_sync(&timeline->autoflush_timer);
+ 
+ 	atomic_set(timeline->timeline_flags, 0);
+ }
+--- a/google-modules/gpu/mali_pixel/mali_pixel_mod.c
++++ b/google-modules/gpu/mali_pixel/mali_pixel_mod.c
+@@ -5,7 +5,7 @@
+ 
+ MODULE_LICENSE("GPL");
+ MODULE_DESCRIPTION("Pixel platform integration for GPU");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+ MODULE_AUTHOR("<sidaths@google.com>");
+ MODULE_VERSION("1.0");
+ MODULE_SOFTDEP("pre: slc_pmon");
+--- a/google-modules/gpu/mali_pixel/protected_memory_allocator.c
++++ b/google-modules/gpu/mali_pixel/protected_memory_allocator.c
+@@ -15,7 +15,7 @@
+ #include <linux/slab.h>
+ #include <linux/version.h>
+ 
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+ 
+ #define MALI_PMA_DMA_HEAP_NAME "vframe-secure"
+ #define MALI_PMA_SLAB_SIZE (1 << 16)
+--- a/google-modules/gxp/gs201/amalthea-platform.c
++++ b/google-modules/gxp/gs201/amalthea-platform.c
+@@ -45,7 +45,7 @@
+ 
+ static struct platform_driver gxp_platform_driver = {
+ 	.probe = gxp_platform_probe,
+-	.remove_new = gxp_common_platform_remove,
++	.remove = gxp_common_platform_remove,
+ 	.driver = {
+ 			.name = GXP_DRIVER_NAME,
+ 			.of_match_table = of_match_ptr(gxp_of_match),
+--- a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-domain-pool.c
++++ b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-domain-pool.c
+@@ -39,12 +39,12 @@
+ 		return -ENOMEM;
+ 	}
+ 	for (i = 0; i < size; i++) {
+-		domain = iommu_domain_alloc(dev->bus);
+-		if (!domain) {
++		domain = iommu_paging_domain_alloc(dev);
++		if (IS_ERR(domain)) {
+ 			dev_err(pool->dev, "Failed to allocate iommu domain %d of %u\n", i + 1,
+ 				size);
+ 			gcip_domain_pool_destroy(pool);
+-			return -ENOMEM;
++			return PTR_ERR(domain);
+ 		}
+ 
+ 		pool->array[i] = domain;
+@@ -62,8 +62,8 @@
+ 		if (!ddomain)
+ 			return NULL;
+ 
+-		ddomain->domain = iommu_domain_alloc(pool->dev->bus);
+-		if (!ddomain->domain) {
++		ddomain->domain = iommu_paging_domain_alloc(pool->dev);
++		if (IS_ERR(ddomain->domain)) {
+ 			vfree(ddomain);
+ 			return NULL;
+ 		}
+--- a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-iommu.c
++++ b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-iommu.c
+@@ -1369,5 +1369,5 @@
+ EXPORT_SYMBOL(gcip_iommu_map);
+ EXPORT_SYMBOL(gcip_iommu_unmap);
+ 
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+ MODULE_LICENSE("GPL v2");
+--- a/google-modules/gxp/gs201/gxp-dmabuf.c
++++ b/google-modules/gxp/gs201/gxp-dmabuf.c
+@@ -89,4 +89,4 @@
+ 	return ERR_PTR(ret);
+ }
+ 
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+--- a/google-modules/lwis/lwis_device.c
++++ b/google-modules/lwis/lwis_device.c
+@@ -1389,7 +1389,7 @@
+ 
+ static void event_heartbeat_timer(struct timer_list *t)
+ {
+-	struct lwis_device *lwis_dev = from_timer(lwis_dev, t, heartbeat_timer);
++	struct lwis_device *lwis_dev = timer_container_of(lwis_dev, t, heartbeat_timer);
+ 	int64_t event_id = LWIS_EVENT_ID_HEARTBEAT | (int64_t)lwis_dev->id
+ 							     << LWIS_EVENT_ID_EVENT_CODE_LEN;
+ 
+@@ -1626,7 +1626,7 @@
+ 			list_del(&lwis_dev->dev_list);
+ 
+ 			if (timer_pending(&lwis_dev->heartbeat_timer))
+-				del_timer(&lwis_dev->heartbeat_timer);
++				timer_delete(&lwis_dev->heartbeat_timer);
+ 		}
+ 	}
+ 	mutex_unlock(&core.lock);
+@@ -1928,4 +1928,4 @@
+ MODULE_LICENSE("GPL v2");
+ MODULE_AUTHOR("Google-ACMA");
+ MODULE_DESCRIPTION("LWIS Base Device Driver");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+--- a/google-modules/lwis/lwis_event.c
++++ b/google-modules/lwis/lwis_event.c
+@@ -779,7 +779,7 @@
+ 			if (enabled)
+ 				mod_timer(&lwis_dev->heartbeat_timer, jiffies);
+ 			else
+-				del_timer(&lwis_dev->heartbeat_timer);
++				timer_delete(&lwis_dev->heartbeat_timer);
+ 			break;
+ 		}
+ 		default: {
+--- a/google-modules/lwis/lwis_periodic_io.c
++++ b/google-modules/lwis/lwis_periodic_io.c
+@@ -107,8 +107,7 @@
+ 	dev_info(lwis_dev->dev, "Created hrtimer with timeout time %lldns", period_ns);
+ 
+ 	/* Initialize and start the hrtimer for this periodic io list */
+-	hrtimer_init(&periodic_io_list->hr_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	periodic_io_list->hr_timer.function = &periodic_io_timer_func;
++	hrtimer_setup(&periodic_io_list->hr_timer, periodic_io_timer_func, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	ktime = ktime_set(0, periodic_io_list->period_ns);
+ 	hrtimer_start(&periodic_io_list->hr_timer, ktime, HRTIMER_MODE_REL);
+ 
+--- a/google-modules/power/mitigation/google_bcl_core.c
++++ b/google-modules/power/mitigation/google_bcl_core.c
+@@ -2362,8 +2362,7 @@
+ 
+ static void google_bcl_setup_timer(struct bcl_device *bcl_dev)
+ {
+-	hrtimer_init(&(bcl_dev->hr_timer), CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	bcl_dev->hr_timer.function = bcl_hrtimer_irq_handler;
++	hrtimer_setup(&(bcl_dev->hr_timer), bcl_hrtimer_irq_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ }
+ 
+ static int google_bcl_probe(struct platform_device *pdev)
+--- a/google-modules/trusty/drivers/trusty/trusty-ipc.c
++++ b/google-modules/trusty/drivers/trusty/trusty-ipc.c
+@@ -2331,5 +2331,5 @@
+ 
+ MODULE_DEVICE_TABLE(tipc, tipc_virtio_id_table);
+ MODULE_DESCRIPTION("Trusty IPC driver");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+ MODULE_LICENSE("GPL v2");
+--- a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_nfcc_coex_core.c
++++ b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_nfcc_coex_core.c
+@@ -259,7 +259,7 @@
+ static void dw3000_nfcc_coex_watchdog_timeout(struct timer_list *timer)
+ {
+ 	struct dw3000_nfcc_coex *nfcc_coex =
+-		from_timer(nfcc_coex, timer, watchdog_timer);
++		timer_container_of(nfcc_coex, timer, watchdog_timer);
+ 	struct dw3000 *dw = nfcc_coex_to_dw(nfcc_coex);
+ 	struct dw3000_stm_command cmd = { dw3000_nfcc_coex_do_watchdog_timeout,
+ 					  NULL, NULL };
+@@ -280,7 +280,7 @@
+ 
+ 	trace_dw3000_nfcc_coex_cancel_watchdog(dw);
+ 	/* Is watchdog timer running? */
+-	if (!del_timer(&nfcc_coex->watchdog_timer))
++	if (!timer_delete(&nfcc_coex->watchdog_timer))
+ 		return -ENOENT;
+ 	return 0;
+ }
+--- a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_spi.c
++++ b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_spi.c
+@@ -113,8 +113,7 @@
+ 	dw->current_operational_state = DW3000_OP_STATE_OFF;
+ 	init_waitqueue_head(&dw->operational_state_wq);
+ 	/* Initialization of the idle timer for wakeup. */
+-	hrtimer_init(&dw->idle_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	dw->idle_timer.function = dw3000_idle_timeout;
++	hrtimer_setup(&dw->idle_timer, dw3000_idle_timeout, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 
+ 	dev_info(dw->dev, "Loading driver uwbm-5.2.0-rc1...");
+ 	dw3000_sysfs_init(dw);
+--- a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/mcps802154_fake.c
++++ b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/mcps802154_fake.c
+@@ -481,7 +481,7 @@
+ 	driver_llhw = NULL;
+ 	/*Deleting the timer aka the periodic task.*/
+ 	stop_timer = true;
+-	del_timer(&g_timer);
++	timer_delete(&g_timer);
+ }
+ 
+ module_init(fake_init);
+--- a/google-modules/video/gchips/bigo.c
++++ b/google-modules/video/gchips/bigo.c
+@@ -895,4 +895,4 @@
+ MODULE_LICENSE("GPL");
+ MODULE_AUTHOR("Vinay Kalia <vinaykalia@google.com>");
+ MODULE_DESCRIPTION("BigWave driver");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+--- a/google-modules/wlan/bcm4389/dhd_dbg_ring.c
++++ b/google-modules/wlan/bcm4389/dhd_dbg_ring.c
+@@ -252,7 +252,7 @@
+ 	 * If an interrupt arise after holding ring lock, It could try the same lock.
+ 	 * This is to use the ring lock as spin_lock_bh instead of spin_lock_irqsave.
+ 	 */
+-	if (in_irq()) {
++	if (in_hardirq()) {
+ 		return BCME_BUSY;
+ 	}
+ #endif /* defined(__linux__) */
+--- a/google-modules/wlan/bcm4389/dhd_ip.c
++++ b/google-modules/wlan/bcm4389/dhd_ip.c
+@@ -456,7 +456,7 @@
+ 						tcpack_info_t *tcpack_info_tbl =
+ 							&tcpack_sup_module->tcpack_info_tbl[i];
+ #ifndef TCPACK_SUPPRESS_HOLD_HRT
+-						del_timer(&tcpack_info_tbl->timer);
++						timer_delete(&tcpack_info_tbl->timer);
+ #else
+ 						hrtimer_cancel(&tcpack_info_tbl->timer.timer);
+ #endif /* TCPACK_SUPPRESS_HOLD_HRT */
+@@ -555,7 +555,7 @@
+ 	if (dhdp->tcpack_sup_mode == TCPACK_SUP_HOLD) {
+ 		for (i = 0; i < TCPACK_INFO_MAXNUM; i++) {
+ #ifndef TCPACK_SUPPRESS_HOLD_HRT
+-			del_timer_sync(&tcpack_sup_mod->tcpack_info_tbl[i].timer);
++			timer_delete_sync(&tcpack_sup_mod->tcpack_info_tbl[i].timer);
+ #else
+ 			hrtimer_cancel(&tcpack_sup_mod->tcpack_info_tbl[i].timer.timer);
+ #endif /* TCPACK_SUPPRESS_HOLD_HRT */
+@@ -1331,7 +1331,7 @@
+ 
+ 		if (!hold) {
+ #ifndef TCPACK_SUPPRESS_HOLD_HRT
+-			del_timer_sync(&tcpack_info_tbl[i].timer);
++			timer_delete_sync(&tcpack_info_tbl[i].timer);
+ #else
+ 			hrtimer_cancel(&tcpack_sup_mod->tcpack_info_tbl[i].timer.timer);
+ #endif /* TCPACK_SUPPRESS_HOLD_HRT */
+--- a/google-modules/wlan/bcm4389/dhd_linux.c
++++ b/google-modules/wlan/bcm4389/dhd_linux.c
+@@ -10130,7 +10130,7 @@
+ 		DHD_GENERAL_LOCK(&dhd->pub, flags);
+ 		dhd->wd_timer_valid = FALSE;
+ 		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
+-		del_timer_sync(&dhd->timer);
++		timer_delete_sync(&dhd->timer);
+ 
+ #endif /* !BCMPCIE_OOB_HOST_WAKE */
+ 		DHD_STOP_RPM_TIMER(&dhd->pub);
+@@ -10185,7 +10185,7 @@
+ 		DHD_GENERAL_LOCK(&dhd->pub, flags);
+ 		dhd->wd_timer_valid = FALSE;
+ 		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
+-		del_timer_sync(&dhd->timer);
++		timer_delete_sync(&dhd->timer);
+ 		DHD_ERROR(("%s failed bus is not ready\n", __FUNCTION__));
+ 		DHD_STOP_RPM_TIMER(&dhd->pub);
+ #ifdef BCMSDIO
+@@ -10208,7 +10208,7 @@
+ 		DHD_GENERAL_LOCK(&dhd->pub, flags);
+ 		dhd->wd_timer_valid = FALSE;
+ 		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
+-		del_timer_sync(&dhd->timer);
++		timer_delete_sync(&dhd->timer);
+ 		DHD_ERROR(("%s failed to sync with dongle\n", __FUNCTION__));
+ 		DHD_OS_WD_WAKE_UNLOCK(&dhd->pub);
+ 		return ret;
+@@ -14276,7 +14276,7 @@
+ 	dhd->wd_timer_valid = FALSE;
+ 	DHD_GENERAL_UNLOCK(&dhd->pub, flags);
+ 	if (timer_valid)
+-		del_timer_sync(&dhd->timer);
++		timer_delete_sync(&dhd->timer);
+ 	DHD_STOP_RPM_TIMER(&dhd->pub);
+ 
+ #ifdef BCMDBUS
+@@ -15316,7 +15316,7 @@
+ 	if (!wdtick && dhd->wd_timer_valid == TRUE) {
+ 		dhd->wd_timer_valid = FALSE;
+ 		DHD_GENERAL_UNLOCK(pub, flags);
+-		del_timer_sync(&dhd->timer);
++		timer_delete_sync(&dhd->timer);
+ #ifdef BCMSDIO
+ 		DHD_OS_WD_WAKE_UNLOCK(pub);
+ #endif /* BCMSDIO */
+@@ -15404,7 +15404,7 @@
+ 		if (dhd->rpm_timer_valid == TRUE) {
+ 			dhd->rpm_timer_valid = FALSE;
+ 			DHD_GENERAL_UNLOCK(pub, flags);
+-			del_timer_sync(&dhd->rpm_timer);
++			timer_delete_sync(&dhd->rpm_timer);
+ 			DHD_ERROR(("DHD Runtime PM Timer OFF \n"));
+ 			/* we have already released the lock, so just go to exit */
+ 			goto exit;
+--- a/google-modules/wlan/bcm4389/dhd_linux_pktdump.c
++++ b/google-modules/wlan/bcm4389/dhd_linux_pktdump.c
+@@ -448,7 +448,7 @@
+ 
+ 	pktcnts = (pkt_cnts_log_t *)(dhdp->pktcnts);
+ 	if (timer_pending(&pktcnts->pktcnt_timer)) {
+-		del_timer_sync(&pktcnts->pktcnt_timer);
++		timer_delete_sync(&pktcnts->pktcnt_timer);
+ 	}
+ 
+ 	bzero(&pktcnts->arp_cnt, sizeof(pkt_cnt_t));
+@@ -495,7 +495,7 @@
+ 
+ 	pktcnts = (pkt_cnts_log_t *)(dhdp->pktcnts);
+ 	pktcnts->enabled = FALSE;
+-	del_timer_sync(&pktcnts->pktcnt_timer);
++	timer_delete_sync(&pktcnts->pktcnt_timer);
+ 	MFREE(dhdp->osh, dhdp->pktcnts, sizeof(pkt_cnts_log_t));
+ 	dhdp->pktcnts = NULL;
+ }
+@@ -512,7 +512,7 @@
+ 
+ 	pktcnts = (pkt_cnts_log_t *)(dhdp->pktcnts);
+ 	pktcnts->enabled = FALSE;
+-	del_timer_sync(&pktcnts->pktcnt_timer);
++	timer_delete_sync(&pktcnts->pktcnt_timer);
+ 	pktcnts->reason = 0;
+ 	bzero(&pktcnts->arp_cnt, sizeof(pkt_cnt_t));
+ 	bzero(&pktcnts->dns_cnt, sizeof(pkt_cnt_t));
+--- a/google-modules/wlan/bcm4389/include/linuxver.h
++++ b/google-modules/wlan/bcm4389/include/linuxver.h
+@@ -394,8 +394,8 @@
+ #define timer_set_private(timer_compat, priv) (timer_compat)->arg = priv
+ #define timer_expires(timer_compat) (timer_compat)->timer.expires
+ 
+-#define del_timer(t) del_timer(&((t)->timer))
+-#define del_timer_sync(t) del_timer_sync(&((t)->timer))
++#define timer_delete(t) timer_delete(&((t)->timer))
++#define timer_delete_sync(t) timer_delete_sync(&((t)->timer))
+ #define timer_pending(t) timer_pending(&((t)->timer))
+ #define add_timer(t) add_timer(&((t)->timer))
+ #define mod_timer(t, j) mod_timer(&((t)->timer), j)
+@@ -472,8 +472,8 @@
+ 
+ #define tasklet_kill(tasklet)	{ do {} while (0); }
+ 
+-/* 2.4.x introduced del_timer_sync() */
+-#define del_timer_sync(timer) del_timer(timer)
++/* 2.4.x introduced timer_delete_sync() */
++#define timer_delete_sync(timer) timer_delete(timer)
+ 
+ #else
+ 
+--- a/google-modules/wlan/bcm4389/linux_osl.c
++++ b/google-modules/wlan/bcm4389/linux_osl.c
+@@ -2136,7 +2136,7 @@
+ 	if (t->set) {
+ 		t->set = FALSE;
+ 		if (t->timer) {
+-			del_timer(t->timer);
++			timer_delete(t->timer);
+ 			MFREE(NULL, t->timer, sizeof(timer_list_compat_t));
+ 		}
+ #ifdef BCMDBG
+@@ -2189,7 +2189,7 @@
+ 	if (lock) {
+ #ifdef DHD_USE_SPIN_LOCK_BH
+ 		/* Calling spin_lock_bh with both irq and non-irq context will lead to deadlock */
+-		ASSERT(!in_irq());
++		ASSERT(!in_hardirq());
+ 		spin_lock_bh((spinlock_t *)lock);
+ #else
+ 		spin_lock_irqsave((spinlock_t *)lock, flags);
+@@ -2205,7 +2205,7 @@
+ 	if (lock) {
+ #ifdef DHD_USE_SPIN_LOCK_BH
+ 		/* Calling spin_lock_bh with both irq and non-irq context will lead to deadlock */
+-		ASSERT(!in_irq());
++		ASSERT(!in_hardirq());
+ 		spin_unlock_bh((spinlock_t *)lock);
+ #else
+ 		spin_unlock_irqrestore((spinlock_t *)lock, flags);
+@@ -2238,7 +2238,7 @@
+ 
+ 	if (lock) {
+ 		/* Calling spin_lock_bh with both irq and non-irq context will lead to deadlock */
+-		ASSERT(!in_irq());
++		ASSERT(!in_hardirq());
+ 		spin_lock_bh((spinlock_t *)lock);
+ 	}
+ 
+@@ -2250,7 +2250,7 @@
+ {
+ 	if (lock) {
+ 		/* Calling spin_lock_bh with both irq and non-irq context will lead to deadlock */
+-		ASSERT(!in_irq());
++		ASSERT(!in_hardirq());
+ 		spin_unlock_bh((spinlock_t *)lock);
+ 	}
+ }
+@@ -2309,7 +2309,7 @@
+ 	 * Please refer to the __local_bh_enable_ip() function
+ 	 * in kernel/softirq.c to understand the condtion.
+ 	 */
+-	if (likely(in_irq() || irqs_disabled())) {
++	if (likely(in_hardirq() || irqs_disabled())) {
+ 		spin_lock(&osh->dma_lock);
+ 	} else {
+ 		spin_lock_bh(&osh->dma_lock);
+--- a/google-modules/wlan/bcm4389/linux_pkt.c
++++ b/google-modules/wlan/bcm4389/linux_pkt.c
+@@ -394,7 +394,7 @@
+ 			 */
+ 			dev_kfree_skb_any(skb);
+ 		} else {
+-			/* can free immediately (even in_irq()) if destructor
++			/* can free immediately (even in_hardirq()) if destructor
+ 			 * does not exist
+ 			 */
+ 			dev_kfree_skb(skb);
+--- a/google-modules/wlan/bcm4389/wl_cfg80211.c
++++ b/google-modules/wlan/bcm4389/wl_cfg80211.c
+@@ -15358,7 +15358,7 @@
+ 	s32 err = 0;
+ 
+ 	if (wl_get_drv_status_all(cfg, FINDING_COMMON_CHANNEL)) {
+-		del_timer_sync(&cfg->p2p->listen_timer);
++		timer_delete_sync(&cfg->p2p->listen_timer);
+ 		if (cfg->afx_hdl != NULL) {
+ 			if (cfg->afx_hdl->dev != NULL) {
+ 				wl_clr_drv_status(cfg, SCANNING, cfg->afx_hdl->dev);
+@@ -16356,7 +16356,7 @@
+ 
+ 	/* restore prec_map to ALLPRIO */
+ 	dhdp->dequeue_prec_map = ALLPRIO;
+-	del_timer_sync(&cfg->roam_timeout);
++	timer_delete_sync(&cfg->roam_timeout);
+ #if defined(BCMDONGLEHOST)
+ 	DHD_ENABLE_RUNTIME_PM(dhdp);
+ #endif /* BCMDONGLEHOST && OEM_ANDROID */
+@@ -17000,9 +17000,9 @@
+ #ifdef WL_SCHED_SCAN
+ 	cancel_delayed_work_sync(&cfg->sched_scan_stop_work);
+ #endif /* WL_SCHED_SCAN */
+-	del_timer_sync(&cfg->scan_timeout);
++	timer_delete_sync(&cfg->scan_timeout);
+ #ifdef DHD_LOSSLESS_ROAMING
+-	del_timer_sync(&cfg->roam_timeout);
++	timer_delete_sync(&cfg->roam_timeout);
+ #endif
+ #ifdef WL_CELLULAR_CHAN_AVOID
+ 	wl_cellavoid_deinit(cfg);
+@@ -17301,9 +17301,9 @@
+ 	wl_deinit_wps_reauth_sm(cfg);
+ #endif /* WL_WPS_SYNC */
+ 
+-	del_timer_sync(&cfg->scan_timeout);
++	timer_delete_sync(&cfg->scan_timeout);
+ #ifdef DHD_LOSSLESS_ROAMING
+-	del_timer_sync(&cfg->roam_timeout);
++	timer_delete_sync(&cfg->roam_timeout);
+ #endif /* DHD_LOSSLESS_ROAMING */
+ 
+ #ifdef WL_STATIC_IF
+@@ -18753,7 +18753,7 @@
+ #endif /* WL_RAV_MSCS_NEG_IN_ASSOC */
+ 
+ #ifdef DHD_LOSSLESS_ROAMING
+-	del_timer_sync(&cfg->roam_timeout);
++	timer_delete_sync(&cfg->roam_timeout);
+ #endif /* DHD_LOSSLESS_ROAMING */
+ 
+ 	err = dhd_monitor_init(cfg->pub);
+@@ -18942,7 +18942,7 @@
+ 	/* Force clear of scan_suppress */
+ 	if (cfg->scan_suppressed)
+ 		wl_cfg80211_scan_suppress(ndev, 0);
+-	del_timer_sync(&cfg->scan_supp_timer);
++	timer_delete_sync(&cfg->scan_supp_timer);
+ 	cancel_work_sync(&cfg->wlan_work);
+ #endif /* DHCP_SCAN_SUPPRESS */
+ 
+@@ -19084,11 +19084,11 @@
+ 	wl_flush_eq(cfg);
+ 	wl_link_down(cfg);
+ 	if (cfg->p2p_supported) {
+-		del_timer_sync(&cfg->p2p->listen_timer);
++		timer_delete_sync(&cfg->p2p->listen_timer);
+ 		wl_cfgp2p_down(cfg);
+ 	}
+ 
+-	del_timer_sync(&cfg->scan_timeout);
++	timer_delete_sync(&cfg->scan_timeout);
+ 
+ 	wl_cfg80211_clear_mgmt_vndr_ies(cfg);
+ 
+@@ -22359,7 +22359,7 @@
+ 	for (i = 0; i < WPS_MAX_SESSIONS; i++) {
+ 		cfg->wps_session[i].in_use = false;
+ 		cfg->wps_session[i].state = WPS_STATE_IDLE;
+-		del_timer_sync(&cfg->wps_session[i].timer);
++		timer_delete_sync(&cfg->wps_session[i].timer);
+ 	}
+ 
+ }
+@@ -22451,7 +22451,7 @@
+ 	WL_CFG_WPS_SYNC_UNLOCK(&cfg->wps_sync, flags);
+ 
+ 	/* Ensure this API is called from sleepable context. */
+-	del_timer_sync(&cfg->wps_session[inst].timer);
++	timer_delete_sync(&cfg->wps_session[inst].timer);
+ 
+ 	WL_INFORM_MEM(("[%s][WPS] session deleted\n", ndev->name));
+ }
+--- a/google-modules/wlan/bcm4389/wl_cfg_btcoex.c
++++ b/google-modules/wlan/bcm4389/wl_cfg_btcoex.c
+@@ -337,7 +337,7 @@
+ 
+ 	if (btcx_inf->timer_on) {
+ 		btcx_inf->timer_on = 0;
+-		del_timer_sync(&btcx_inf->timer);
++		timer_delete_sync(&btcx_inf->timer);
+ 	}
+ 
+ 	switch (btcx_inf->bt_state) {
+@@ -442,7 +442,7 @@
+ 
+ 	if (btcoex_info_loc->timer_on) {
+ 		btcoex_info_loc->timer_on = 0;
+-		del_timer_sync(&btcoex_info_loc->timer);
++		timer_delete_sync(&btcoex_info_loc->timer);
+ 	}
+ 	cancel_work_sync(&btcoex_info_loc->work);
+ 	wl_cfg80211_btcoex_init_handler_status();
+@@ -578,7 +578,7 @@
+ 		WL_TRACE(("disable BT DHCP Timer\n"));
+ 		if (btco_inf->timer_on) {
+ 			btco_inf->timer_on = 0;
+-			del_timer_sync(&btco_inf->timer);
++			timer_delete_sync(&btco_inf->timer);
+ 
+ 			if (btco_inf->bt_state != BT_DHCP_IDLE) {
+ 			/* ANDREY: case when framework signals DHCP end before STM timeout */
+--- a/google-modules/wlan/bcm4389/wl_cfgp2p.c
++++ b/google-modules/wlan/bcm4389/wl_cfgp2p.c
+@@ -1470,7 +1470,7 @@
+ 
+ 	if (wl_get_p2p_status(cfg, LISTEN_EXPIRED) == 0) {
+ 		wl_set_p2p_status(cfg, LISTEN_EXPIRED);
+-		del_timer_sync(&cfg->p2p->listen_timer);
++		timer_delete_sync(&cfg->p2p->listen_timer);
+ 
+ 		if (cfg->afx_hdl->is_listen == TRUE &&
+ 			wl_get_drv_status_all(cfg, FINDING_COMMON_CHANNEL)) {
+@@ -1579,7 +1579,7 @@
+ 		wl_to_p2p_bss_bssidx(cfg, P2PAPI_BSSCFG_DEVICE));
+ #endif /* NOT_YET */
+ 	if (timer_pending(&cfg->p2p->listen_timer)) {
+-		del_timer_sync(&cfg->p2p->listen_timer);
++		timer_delete_sync(&cfg->p2p->listen_timer);
+ 		if (notify) {
+ #if defined(WL_CFG80211_P2P_DEV_IF)
+ 			if (bcmcfg_to_p2p_wdev(cfg))
+--- a/google-modules/wlan/bcm4389/wl_cfgscan.c
++++ b/google-modules/wlan/bcm4389/wl_cfgscan.c
+@@ -2987,7 +2987,7 @@
+ 		dev = ndev;
+ 	}
+ 
+-	del_timer_sync(&cfg->scan_timeout);
++	timer_delete_sync(&cfg->scan_timeout);
+ 	/* clear scan enq time on complete */
+ 	CLR_TS(cfg, scan_enq);
+ 	CLR_TS(cfg, scan_start);
+@@ -3119,7 +3119,7 @@
+ 		return 0;
+ 	}
+ 
+-	del_timer_sync(&cfg->scan_supp_timer);
++	timer_delete_sync(&cfg->scan_supp_timer);
+ 
+ 	if ((ret = wldev_ioctl_set(dev, WLC_SET_SCANSUPPRESS,
+ 		&suppress, sizeof(int))) < 0) {
+@@ -3422,7 +3422,7 @@
+ 	err = wl_inform_bss(cfg);
+ 
+ scan_done_out:
+-	del_timer_sync(&cfg->scan_timeout);
++	timer_delete_sync(&cfg->scan_timeout);
+ 	WL_CFG_DRV_LOCK(&cfg->cfgdrv_lock, flags);
+ 	if (cfg->scan_request) {
+ 		_wl_notify_scan_done(cfg, false);
+@@ -4738,7 +4738,7 @@
+ 	wl_set_drv_status(cfg, FAKE_REMAINING_ON_CHANNEL, ndev);
+ 
+ 	WL_DBG(("cancel current listen timer \n"));
+-	del_timer_sync(&cfg->p2p->listen_timer);
++	timer_delete_sync(&cfg->p2p->listen_timer);
+ 
+ 	wl_clr_p2p_status(cfg, LISTEN_EXPIRED);
+ 
 --- a/Kbuild
 +++ b/Kbuild
 @@ -114,4 +114,5 @@

@@ -91,12 +91,18 @@ jobs:
           path: .ccache
           key: clang-${{ env.ACK }}-${{ github.sha }}
           restore-keys: clang-${{ env.ACK }}-
-      - name: Configure and compile
+      - name: Compile GS201 drivers and ACK changes
         id: compile
         shell: bash
         run: |
-          export PATH="/usr/lib/ccache:$PATH"
-          bash panther74/probe.sh build 2>&1 | tee logs/build.log
+          echo /usr/lib/ccache >> "$GITHUB_PATH"
+          PATH="/usr/lib/ccache:$PATH" bash panther74/probe.sh soc 2>&1 | tee logs/build.log
+      - name: Compile all Google modules
+        shell: bash
+        run: bash panther74/probe.sh modules 2>&1 | tee logs/modules.log
+      - name: Build Image and link modules
+        shell: bash
+        run: bash panther74/probe.sh image 2>&1 | tee logs/image.log
       - if: always() && steps.compile.outcome != 'skipped'
         run: ccache --show-stats
       - uses: actions/cache/save@v4
