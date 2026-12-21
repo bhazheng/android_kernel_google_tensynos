@@ -1,0 +1,325 @@
+--- a/Kconfig
++++ b/Kconfig
+@@ -18,6 +18,7 @@
+ source "net/Kconfig"
+ 
+ source "drivers/Kconfig"
++source "google-modules/Kconfig"
+ 
+ source "fs/Kconfig"
+ 
+--- a/Kbuild
++++ b/Kbuild
+@@ -114,4 +114,5 @@
+ obj-$(CONFIG_NET)	+= net/
+ obj-y			+= virt/
+ obj-y			+= $(ARCH_DRIVERS)
++obj-$(CONFIG_SOC_GS201)	+= google-modules/
+ obj-$(CONFIG_DRM_HEADER_TEST)	+= include/
+--- a/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c
++++ b/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c
+@@ -295,7 +295,7 @@
+ }
+ 
+ static void exynos_ufs_init_pmc_req(struct ufs_hba *hba,
+-				    struct ufs_pa_layer_attr *pwr_max,
++				    const struct ufs_pa_layer_attr *pwr_max,
+ 				    struct ufs_pa_layer_attr *pwr_req)
+ {
+ 	struct exynos_ufs *ufs = to_exynos_ufs(hba);
+@@ -717,9 +717,17 @@
+ 	return ret;
+ }
+ 
++static int exynos_ufs_negotiate_pwr_mode(struct ufs_hba *hba,
++					 const struct ufs_pa_layer_attr *pwr_max,
++					 struct ufs_pa_layer_attr *pwr_req)
++{
++	/* Set PMC parameters to be requested */
++	exynos_ufs_init_pmc_req(hba, pwr_max, pwr_req);
++	return 0;
++}
++
+ static int exynos_ufs_pwr_change_notify(struct ufs_hba *hba,
+ 					enum ufs_notify_change_status notify,
+-					struct ufs_pa_layer_attr *pwr_max,
+ 					struct ufs_pa_layer_attr *pwr_req)
+ {
+ 	struct exynos_ufs *ufs = to_exynos_ufs(hba);
+@@ -737,9 +745,6 @@
+ 
+ 		if (!IS_C_STATE_ON(ufs) || ufs->h_state != H_REQ_BUSY)
+ 			PRINT_STATES(ufs);
+-
+-		/* Set PMC parameters to be requested */
+-		exynos_ufs_init_pmc_req(hba, pwr_max, pwr_req);
+ 
+ 		/* cal */
+ 		ufs->cal_param.pmd = act_pmd;
+@@ -969,6 +974,7 @@
+ 	.setup_clocks = exynos_ufs_setup_clocks,
+ 	.hce_enable_notify = exynos_ufs_hce_enable_notify,
+ 	.link_startup_notify = exynos_ufs_link_startup_notify,
++	.negotiate_pwr_mode = exynos_ufs_negotiate_pwr_mode,
+ 	.pwr_change_notify = exynos_ufs_pwr_change_notify,
+ 	.setup_xfer_req = exynos_ufs_set_nexus_t_xfer_req,
+ 	.setup_task_mgmt = exynos_ufs_set_nexus_t_task_mgmt,
+--- a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c
++++ b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c
+@@ -22,7 +22,7 @@
+ #include <trace/hooks/ufshcd.h>
+ 
+ static void pixel_ufs_crypto_fill_prdt(void *unused, struct ufs_hba *hba,
+-				       struct ufshcd_lrb *lrbp,
++				       struct scsi_cmnd *cmd,
+ 				       unsigned int segments, int *err);
+ 
+ #define CRYPTO_DATA_UNIT_SIZE 4096
+@@ -425,9 +425,10 @@
+ 
+ /* Configure inline encryption (or decryption) on requests that require it. */
+ static void pixel_ufs_crypto_fill_prdt(void *unused, struct ufs_hba *hba,
+-				       struct ufshcd_lrb *lrbp,
++				       struct scsi_cmnd *cmd,
+ 				       unsigned int segments, int *err)
+ {
++	struct ufshcd_lrb *lrbp = scsi_cmd_priv(cmd);
+ 	struct pixel_ufs_prdt_entry *prdt =
+ 		(struct pixel_ufs_prdt_entry *)lrbp->ucd_prdt_ptr;
+ 	unsigned int i;
+--- a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel.c
++++ b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel.c
+@@ -71,7 +71,7 @@
+ }
+ 
+ static void pixel_ufs_log_slowio(struct ufs_hba *hba,
+-		struct ufshcd_lrb *lrbp, s64 iotime_us)
++		struct scsi_cmnd *cmd, s64 iotime_us)
+ {
+ 	struct exynos_ufs *ufs = to_exynos_ufs(hba);
+ 	sector_t sector = ULONG_MAX;
+@@ -85,8 +85,8 @@
+ 	if (likely(iotime_us < ufs->slowio_min_us))
+ 		return;
+ 
+-	if (lrbp->cmd) {
+-		opcode = (u8)(*lrbp->cmd->cmnd);
++	if (ufshcd_is_scsi_cmd(cmd)) {
++		opcode = (u8)(*cmd->cmnd);
+ 		optype = pixel_ufs_get_slowio_optype(opcode);
+ 		if (optype < PIXEL_SLOWIO_OP_MAX) {
+ 			if (iotime_us < ufs->slowio[optype][PIXEL_SLOWIO_US])
+@@ -96,7 +96,7 @@
+ 		if (optype == PIXEL_SLOWIO_READ ||
+ 			optype == PIXEL_SLOWIO_WRITE ||
+ 			optype == PIXEL_SLOWIO_UNMAP) {
+-			struct request *rq = scsi_cmd_to_rq(lrbp->cmd);
++			struct request *rq = scsi_cmd_to_rq(cmd);
+ 			if (rq && rq->bio) {
+ 				sector = blk_rq_pos(rq);
+ 				affected_bytes = blk_rq_bytes(rq);
+@@ -111,15 +111,15 @@
+ }
+ 
+ /* classify request type on statistics by scsi command opcode*/
+-static int pixel_ufs_get_cmd_type(struct ufshcd_lrb *lrbp,
++static int pixel_ufs_get_cmd_type(struct scsi_cmnd *cmd,
+ 				  enum req_type_stats *cmd_type)
+ {
+ 	u8 scsi_op_code;
+ 
+-	if (!lrbp->cmd)
++	if (!ufshcd_is_scsi_cmd(cmd))
+ 		return -EINVAL;
+ 
+-	scsi_op_code = (u8)(*lrbp->cmd->cmnd);
++	scsi_op_code = (u8)(*cmd->cmnd);
+ 	switch (scsi_op_code) {
+ 	case READ_10:
+ 	case READ_16:
+@@ -247,8 +247,9 @@
+ 	}
+ }
+ 
+-void pixel_ufs_update_req_stats(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
+-{
++void pixel_ufs_update_req_stats(struct ufs_hba *hba, struct scsi_cmnd *cmd)
++{
++	struct ufshcd_lrb *lrbp = scsi_cmd_priv(cmd);
+ 	struct exynos_ufs *ufs = to_exynos_ufs(hba);
+ 	struct pixel_req_stats *rst;
+ 	enum req_type_stats cmd_type;
+@@ -256,9 +257,9 @@
+ 		lrbp->issue_time_stamp);
+ 
+ 	/* Log for slow I/O */
+-	pixel_ufs_log_slowio(hba, lrbp, delta);
+-
+-	if (pixel_ufs_get_cmd_type(lrbp, &cmd_type))
++	pixel_ufs_log_slowio(hba, cmd, delta);
++
++	if (pixel_ufs_get_cmd_type(cmd, &cmd_type))
+ 		return;
+ 
+ 	/* Update request statistic if need */
+@@ -323,20 +324,20 @@
+ }
+ 
+ static void pixel_ufs_update_io_stats(struct ufs_hba *hba,
+-		struct ufshcd_lrb *lrbp, bool is_start)
++		struct scsi_cmnd *cmd, bool is_start)
+ {
+ 	struct request *rq;
+ 	u32 affected_bytes;
+ 	bool is_write;
+ 	enum req_type_stats cmd_type;
+ 
+-	if (pixel_ufs_get_cmd_type(lrbp, &cmd_type))
++	if (pixel_ufs_get_cmd_type(cmd, &cmd_type))
+ 		return;
+ 
+ 	if (cmd_type != REQ_TYPE_READ && cmd_type != REQ_TYPE_WRITE)
+ 		return;
+ 
+-	rq = scsi_cmd_to_rq(lrbp->cmd);
++	rq = scsi_cmd_to_rq(cmd);
+ 
+ 	affected_bytes = blk_rq_bytes(rq);
+ 
+@@ -601,25 +602,26 @@
+ }
+ 
+ static void pixel_ufs_trace_upiu_cmd(struct ufs_hba *hba,
+-		struct ufshcd_lrb *lrbp, bool is_start)
+-{
++		struct scsi_cmnd *cmd, bool is_start)
++{
++	struct ufshcd_lrb *lrbp = scsi_cmd_priv(cmd);
+ 	u8 event = 0, lun = 0, opcode = 0, idn = 0, tag = 0, group_id = 0;
+ 	sector_t sector = 0;
+ 	int affected_bytes = 0;
+ 
+ 	lun = lrbp->lun;
+-	tag = lrbp->task_tag;
+-
+-	if (lrbp->cmd) {
++	tag = scsi_cmd_to_rq(cmd)->tag;
++
++	if (ufshcd_is_scsi_cmd(cmd)) {
+ 		event = (is_start) ? EVENT_SCSI_SEND : EVENT_SCSI_COMPL;
+-		opcode = lrbp->cmd->cmnd[0];
+-		sector = blk_rq_pos(scsi_cmd_to_rq(lrbp->cmd));
+-
+-		affected_bytes = blk_rq_bytes(scsi_cmd_to_rq(lrbp->cmd));
++		opcode = cmd->cmnd[0];
++		sector = blk_rq_pos(scsi_cmd_to_rq(cmd));
++
++		affected_bytes = blk_rq_bytes(scsi_cmd_to_rq(cmd));
+ 		if (opcode == WRITE_10 || opcode == READ_10)
+-			group_id = lrbp->cmd->cmnd[6] & 0x3f;
++			group_id = cmd->cmnd[6] & 0x3f;
+ 		else if (opcode == WRITE_16 || opcode == READ_16)
+-			group_id = lrbp->cmd->cmnd[14] & 0x3f;
++			group_id = cmd->cmnd[14] & 0x3f;
+ 	} else {
+ 		if (hba->dev_cmd.type == DEV_CMD_TYPE_NOP)
+ 			event = (is_start) ? EVENT_NOP_OUT : EVENT_NOP_IN;
+@@ -695,10 +697,10 @@
+ }
+ 
+ static void pixel_ufs_send_command(void *data, struct ufs_hba *hba,
+-					struct ufshcd_lrb *lrbp)
+-{
+-	pixel_ufs_update_io_stats(hba, lrbp, true);
+-	pixel_ufs_trace_upiu_cmd(hba, lrbp, true);
++					struct scsi_cmnd *cmd)
++{
++	pixel_ufs_update_io_stats(hba, cmd, true);
++	pixel_ufs_trace_upiu_cmd(hba, cmd, true);
+ }
+ 
+ static inline enum utp_ocs ufshcd_get_tr_ocs(struct ufshcd_lrb *lrbp)
+@@ -712,8 +714,9 @@
+ }
+ 
+ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
+-					struct ufshcd_lrb *lrbp)
+-{
++					struct scsi_cmnd *cmd)
++{
++	struct ufshcd_lrb *lrbp = scsi_cmd_priv(cmd);
+ 	int scsi_status;
+ 	u8 response_code, opcode;
+ 	u8 *asc, *sense_buffer;
+@@ -721,15 +724,15 @@
+ 	struct request *rq;
+ 
+ 	if (IS_ENABLED(ENABLE_UFS_STATS)) {
+-		pixel_ufs_update_io_stats(hba, lrbp, false);
+-		pixel_ufs_update_req_stats(hba, lrbp);
+-		pixel_ufs_trace_upiu_cmd(hba, lrbp, false);
+-	}
+-
+-	if (!lrbp->cmd)
++		pixel_ufs_update_io_stats(hba, cmd, false);
++		pixel_ufs_update_req_stats(hba, cmd);
++		pixel_ufs_trace_upiu_cmd(hba, cmd, false);
++	}
++
++	if (!ufshcd_is_scsi_cmd(cmd))
+ 		return;
+ 
+-	opcode = lrbp->cmd->cmnd[0];
++	opcode = cmd->cmnd[0];
+ 	if (opcode != SYNCHRONIZE_CACHE && opcode != START_STOP &&
+ 			opcode != WRITE_10 && opcode != READ_10)
+ 		return;
+@@ -737,7 +740,7 @@
+ 	ocs = ufshcd_get_tr_ocs(lrbp);
+ 	if (hba->quirks & UFSHCD_QUIRK_BROKEN_OCS_FATAL_ERROR) {
+ 		if (lrbp->ucd_rsp_ptr->header.response ||
+-+		    lrbp->ucd_rsp_ptr->header.status)
++		    lrbp->ucd_rsp_ptr->header.status)
+ 			ocs = OCS_SUCCESS;
+ 	}
+ 	if (ocs != OCS_SUCCESS)
+@@ -752,10 +755,10 @@
+ 
+ 	/*
+ 	 * Clear the failfast flags to make the SCSI core retry
+-	 * lrbp->cmd. The block layer core sets REQ_FAILFAST_MASK for
++	 * cmd. The block layer core sets REQ_FAILFAST_MASK for
+ 	 * readahead requests.
+ 	 */
+-	rq = scsi_cmd_to_rq(lrbp->cmd);
++	rq = scsi_cmd_to_rq(cmd);
+ 	if (rq)
+ 		rq->cmd_flags &= ~REQ_FAILFAST_MASK;
+ 
+@@ -778,8 +781,9 @@
+ }
+ 
+ static void pixel_ufs_prepare_command(void *data, struct ufs_hba *hba,
+-			struct request *rq, struct ufshcd_lrb *lrbp, int *err)
+-{
++			struct scsi_cmnd *cmd, int *err)
++{
++	struct request *rq = scsi_cmd_to_rq(cmd);
+ 	struct exynos_ufs *ufs = to_exynos_ufs(hba);
+ 
+ 	u8 opcode;
+@@ -792,11 +796,11 @@
+ 	if (hba->dev_info.wspecversion <= 0x300)
+ 		return;
+ 
+-	opcode = (u8)(*lrbp->cmd->cmnd);
++	opcode = (u8)(*cmd->cmnd);
+ 	if (opcode == WRITE_10)
+-		lrbp->cmd->cmnd[6] = 0x11;
++		cmd->cmnd[6] = 0x11;
+ 	else if (opcode == WRITE_16)
+-		lrbp->cmd->cmnd[14] = 0x11;
++		cmd->cmnd[14] = 0x11;
+ }
+ 
+ static ssize_t life_time_estimation_c_show(struct device *dev,

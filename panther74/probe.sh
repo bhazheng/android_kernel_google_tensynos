@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd linux
+export ARCH=arm64 LLVM=1
+case "$1" in
+  dt)
+    gs=google-modules/soc/gs
+    src=$gs/arch/arm64/boot/dts/google
+    compile() {
+      clang -E -x assembler-with-cpp -nostdinc -undef -D__DTS__ \
+        -I "$gs/include/dtc" -I scripts/dtc/include-prefixes "$src/$1" |
+        dtc -@ -I dts -O dtb -i "$src" -o "$2"
+    }
+    compile gs201-panther-mp.dtso panther.dtbo
+    test "$(fdtget -t x panther.dtbo / board_id)" = 30406
+    test "$(fdtget -t x panther.dtbo / board_rev)" = 10000
+    for rev in a0 b0 b0_v2-ipop; do
+      compile "gs201-$rev.dts" base.dtb
+      fdtoverlay -i base.dtb -o merged.dtb panther.dtbo
+      fdtget merged.dtb / model | grep -Fx 'GS201 PANTHER MP based on GS201'
+      echo "Verified $rev"
+    done
+    ;;
+  build)
+    version=$(make -s kernelversion)
+    if [[ $version == 7.3.2 ]]; then
+      export KCONFIG_EXT_PREFIX=google-modules/soc/gs/
+      export KCONFIG_SOC_GS_PREFIX=$KCONFIG_EXT_PREFIX
+      export KCONFIG_EXT_MODULES_PREFIX=./
+      export dtstree=${KCONFIG_EXT_PREFIX}arch/arm64/boot/dts
+      export DTC_INCLUDE="$PWD/${KCONFIG_EXT_PREFIX}include/dtc"
+      export KCFLAGS="${KCFLAGS:-} -D__ANDROID_COMMON_KERNEL__"
+    fi
+    make O=out gs201_defconfig
+    if [[ $version == 7.3.2 ]]; then
+      # ACK still supports C Binder. Defer the donor's scheduler ABI changes.
+      scripts/config --file out/.config --set-str LOCALVERSION '-panther73-dev' \
+        -d RUST -d ANDROID_BINDER_IPC_RUST -e ANDROID_BINDER_IPC \
+        -d VH_SCHED -d PIXEL_EM -d RVH_SCHED_LIB -d VH_PRIO_INHERITANCE
+    else
+      scripts/config --file out/.config --set-str LOCALVERSION '-panther74-dev'
+    fi
+    make O=out olddefconfig
+    cp out/.config ../logs/resolved.config
+    scripts/diffconfig arch/arm64/configs/gs201_defconfig out/.config > ../logs/config.diff
+    for option in SOC_GOOGLE SOC_GS201 OF MODULES; do
+      grep -Fx "CONFIG_$option=y" out/.config || { echo "Missing $option"; exit 1; }
+    done
+    if [[ $version == 7.3.2 ]]; then
+      for option in ANDROID_BINDER_IPC ANDROID_VENDOR_HOOKS SCSI_UFSHCD SCSI_UFS_CRYPTO; do
+        grep -Fx "CONFIG_$option=y" out/.config || { echo "Missing $option"; exit 1; }
+      done
+      for option in GS_ACPM EXYNOS_GS_COMMON_CLK SAMSUNG_IOMMU SCSI_UFS_EXYNOS_GS; do
+        grep -Ex "CONFIG_$option=[ym]" out/.config || { echo "Missing $option"; exit 1; }
+      done
+      for rev in a0 b0 b0_v2-ipop; do
+        make O=out -j"$(nproc)" "google/gs201-panther-mp-gs201-$rev.dtb"
+      done
+      make O=out -k -j"$(nproc)" google-modules/soc/gs/drivers/scsi/ufs/
+    else
+      make O=out -j"$(nproc)" google/gs201-panther-mp-gs201-b0.dtb
+    fi
+    make O=out -j"$(nproc)" Image modules
+    ;;
+  *) exit 2 ;;
+esac
