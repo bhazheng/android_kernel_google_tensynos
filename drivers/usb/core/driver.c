@@ -1557,11 +1557,11 @@ static int usb_resume_both(struct usb_device *udev, pm_message_t msg)
 		status = -ENODEV;
 		goto done;
 	}
+	udev->can_submit = 1;
 	trace_android_vh_usb_dev_resume(udev, msg, &bypass);
-	if (bypass)
+	if (bypass && !udev->reset_resume)
 		goto done;
 
-	udev->can_submit = 1;
 	if (msg.event == PM_EVENT_RESUME)
 		offload_active = usb_offload_check(udev);
 
