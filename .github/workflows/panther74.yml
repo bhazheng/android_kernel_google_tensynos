@@ -46,6 +46,15 @@ jobs:
           fetch-depth: 0
           path: ksu
           persist-credentials: false
+      - name: Fetch pinned NoMount (maxsteeel dev)
+        if: ${{ !inputs.upstream74 }}
+        uses: actions/checkout@v4
+        with:
+          repository: maxsteeel/nomount
+          ref: 770d0023a3a3644ee5b954eb2259aaa74126646e
+          fetch-depth: 0
+          path: nomount
+          persist-credentials: false
       - if: inputs.upstream74
         uses: actions/checkout@v4
         with:
@@ -105,6 +114,15 @@ jobs:
             cp panther74/susfs/include/linux/susfs_def.h linux/include/linux/susfs_def.h
             git -c core.autocrlf=false -C linux apply --check ../panther74/susfs/50_add_susfs_in_ack-7.3.patch
             git -c core.autocrlf=false -C linux apply ../panther74/susfs/50_add_susfs_in_ack-7.3.patch
+            cp -a nomount linux/NoMount
+            ln -sfn ../NoMount/kernel/src linux/fs/nomount
+            sed -i 's|^NM_REAL_PATH := \$(realpath \$(srctree)/\$(src))\r\?$|NM_REAL_PATH := $(realpath $(src))|' \
+              linux/NoMount/kernel/src/Makefile
+            grep -Fq 'nomount/' linux/fs/Makefile || \
+              printf '\nobj-$(CONFIG_NOMOUNT) += nomount/\n' >> linux/fs/Makefile
+            grep -Fq 'source "fs/nomount/Kconfig"' linux/fs/Kconfig || \
+              awk '/^endmenu/{last=NR} {a[NR]=$0} END{for(i=1;i<=NR;i++){if(i==last) print "source \"fs/nomount/Kconfig\""; print a[i]}}' \
+                linux/fs/Kconfig > linux/fs/Kconfig.tmp && mv linux/fs/Kconfig.tmp linux/fs/Kconfig
             version=7.3.2
           fi
           test "$(make -s -C linux kernelversion)" = "$version"

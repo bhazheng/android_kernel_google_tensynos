@@ -88,6 +88,9 @@ case "$1" in
           scripts/config --file out/.config -d KSU_SUSFS
         fi
       fi
+      if [[ -d fs/nomount ]]; then
+        scripts/config --file out/.config -e NOMOUNT -e KEYS
+      fi
     else
       scripts/config --file out/.config --set-str LOCALVERSION '-panther74-dev'
     fi
@@ -116,6 +119,9 @@ case "$1" in
         if [[ -f fs/susfs.c ]]; then
           grep -Fx "CONFIG_KSU_SUSFS=y" out/.config || { echo "Missing KSU_SUSFS"; exit 1; }
         fi
+        if [[ -d fs/nomount ]]; then
+          grep -Fx "CONFIG_NOMOUNT=y" out/.config || { echo "Missing NOMOUNT"; exit 1; }
+        fi
         # Install UAPI headers for KSU embedded preinit runner + adb_root, and build
         # security/selinux/avc.o first so out/security/selinux/flask.h is generated
         # before drivers/kernelsu/ compiles in parallel.
@@ -138,6 +144,9 @@ case "$1" in
       extra_targets=()
       if [[ -d drivers/kernelsu ]]; then
         extra_targets+=(drivers/kernelsu/)
+      fi
+      if [[ -d fs/nomount ]]; then
+        extra_targets+=(fs/nomount/)
       fi
       if [[ -f fs/susfs.c ]]; then
         extra_targets+=(

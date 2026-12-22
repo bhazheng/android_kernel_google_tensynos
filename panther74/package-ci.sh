@@ -213,9 +213,17 @@ build_ext4_dlkm() {
   find "$stage_dir" -type d -exec chmod 0755 {} +
   find "$stage_dir" -type f -exec chmod 0644 {} +
 
+  # Match Android/YAAP read-only ext4 superblock: -m 0, ^has_journal, ^resize_inode,
+  # and tight inode count (default mke2fs wastes ~840 KB on system_dlkm and ~3 MB on vendor_dlkm).
+  local file_cnt inodes
+  file_cnt=$(find "$stage_dir" | wc -l)
+  inodes=$(( ((file_cnt + 32 + 15) / 16) * 16 ))
+  (( inodes < 128 )) && inodes=128
+  echo "Building $part ext4: blocks=$blocks inodes=$inodes staged_bytes=$(du -sb "$stage_dir" | awk '{print $1}')"
+
   rm -f "$img_path"
-  mke2fs -q -t ext4 -b 4096 -L "$part" -I 256 \
-    -O ^has_journal,ext_attr,dir_index,filetype,extent,sparse_super,large_file \
+  mke2fs -q -t ext4 -b 4096 -L "$part" -I 256 -m 0 -N "$inodes" \
+    -O ^has_journal,^resize_inode,ext_attr,dir_index,filetype,extent,sparse_super,large_file \
     -E root_owner=0:0 \
     -d "$stage_dir" "$img_path" "$blocks"
 
@@ -339,6 +347,14 @@ stage_modules system_dlkm "/system/lib/modules/" \
   "$tmpl/system_dlkm/modules.load" \
   "$tmpl/system_dlkm/modules.blocklist" \
   "$sdlkm_stage/lib/modules"
+sdlkm_bytes=$(du -sb "$sdlkm_stage" | awk '{print $1}')
+if (( sdlkm_bytes > 13650000 )); then
+  echo "system_dlkm staged size ($sdlkm_bytes B) exceeds tight 3427x4K ext4 budget; stripping .BTF from system_dlkm .ko files..."
+  for ko in "$sdlkm_stage/lib/modules"/*.ko; do
+    llvm-objcopy --remove-section=.BTF "$ko"
+  done
+  echo "system_dlkm size after .BTF strip: $(du -sb "$sdlkm_stage" | awk '{print $1}') bytes"
+fi
 build_ext4_dlkm system_dlkm "$sdlkm_stage" "$out/system_dlkm.raw.img" 3427 \
   "u:object_r:system_dlkm_file:s0" \
   "u:object_r:system_dlkm_file:s0" \
