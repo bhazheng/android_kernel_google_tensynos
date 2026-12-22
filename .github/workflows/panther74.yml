@@ -71,14 +71,13 @@ jobs:
           ln -s . linux/private
           cp donor/arch/arm64/configs/gs201_defconfig linux/arch/arm64/configs/
           if [[ "${{ inputs.upstream74 }}" == true ]]; then
-            patch=gs201.patch
+            git -C linux apply --check ../panther74/gs201.patch
+            git -C linux apply ../panther74/gs201.patch
             version=7.4.0
           else
-            patch=ack73.patch
+            bash panther74/apply-ack73.sh linux
             version=7.3.2
           fi
-          git -C linux apply --check "../panther74/$patch"
-          git -C linux apply "../panther74/$patch"
           test "$(make -s -C linux kernelversion)" = "$version"
           git -C linux rev-parse HEAD > logs/base.txt
       - name: Check production Panther overlay
@@ -102,6 +101,16 @@ jobs:
         id: modules
         shell: bash
         run: bash panther74/probe.sh modules 2>&1 | tee logs/modules.log
+      - name: Count compile warnings by stage
+        if: always() && steps.compile.outcome != 'skipped'
+        shell: bash
+        run: |
+          for stage in build modules; do
+            [[ -f logs/$stage.log ]] || continue
+            awk 'tolower($0) ~ /warning:|warning \(|^warn(ing)? /' "logs/$stage.log" > "logs/$stage-warnings.txt"
+            sort "logs/$stage-warnings.txt" | uniq -c | sort -rn > "logs/$stage-warning-counts.txt"
+            echo "$stage.log emitted $(wc -l < "logs/$stage-warnings.txt") warnings across $(wc -l < "logs/$stage-warning-counts.txt") distinct diagnostics." >> "$GITHUB_STEP_SUMMARY"
+          done
       - name: Summarize Google module diagnostics
         if: always() && steps.modules.outcome != 'skipped'
         shell: bash

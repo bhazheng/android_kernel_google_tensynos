@@ -1,0 +1,187 @@
+From 2622defd17e0589f8c84284ab26d6d423a0b5203 Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 09:26:38 +0700
+Subject: [PATCH 08/38] PCI: exynos: update DesignWare host and MSI integration
+
+
+diff --git a/google-modules/soc/gs/drivers/pci/controller/dwc/pcie-exynos-rc.c b/google-modules/soc/gs/drivers/pci/controller/dwc/pcie-exynos-rc.c
+index d46e6af8b5748325e9358fbe9250c4b085d9f092..8eab779580a1d9188245b71d7fe2bade591871f2 100644
+--- a/google-modules/soc/gs/drivers/pci/controller/dwc/pcie-exynos-rc.c
++++ b/google-modules/soc/gs/drivers/pci/controller/dwc/pcie-exynos-rc.c
+@@ -276,9 +276,8 @@ static void pcie_dma_free_attrs(struct device *dev, size_t size,
+ 		pcie_iommu_unmap(dma_addr, size, pcie_ch_to_hsi(ch_num));
+ }
+ 
+-static dma_addr_t pcie_dma_map_page(struct device *dev, struct page *page,
+-				    size_t offset, size_t size,
+-				    enum dma_data_direction dir,
++static dma_addr_t pcie_dma_map_phys(struct device *dev, phys_addr_t phys,
++				    size_t size, enum dma_data_direction dir,
+ 				    unsigned long attrs)
+ {
+ 	struct pci_dev *epdev = to_pci_dev_from_dev(dev);
+@@ -287,8 +286,12 @@ static dma_addr_t pcie_dma_map_page(struct device *dev, struct page *page,
+ 	dma_addr_t dma_addr;
+ 	int ret;
+ 
+-	dma_addr = dma_map_page_attrs(&fake_dma_dev, page, offset,
+-				      size, dir, attrs);
++	if (unlikely(attrs & DMA_ATTR_MMIO))
++		return DMA_MAPPING_ERROR;
++
++	dma_addr = dma_map_phys(&fake_dma_dev, phys, size, dir, attrs);
++	if (dma_mapping_error(&fake_dma_dev, dma_addr))
++		return DMA_MAPPING_ERROR;
+ 	if (exynos_pcie->s2mpu) {
+ 		s2mpu_update_refcnt(dev, dma_addr, size, true, dir);
+ 	} else if (exynos_pcie->use_sysmmu) {
+@@ -302,7 +305,7 @@ static dma_addr_t pcie_dma_map_page(struct device *dev, struct page *page,
+ 	return dma_addr;
+ }
+ 
+-static void pcie_dma_unmap_page(struct device *dev, dma_addr_t dma_addr,
++static void pcie_dma_unmap_phys(struct device *dev, dma_addr_t dma_addr,
+ 				size_t size, enum dma_data_direction dir,
+ 				unsigned long attrs)
+ {
+@@ -310,7 +313,10 @@ static void pcie_dma_unmap_page(struct device *dev, dma_addr_t dma_addr,
+ 	int ch_num = get_ch_num(epdev);
+ 	struct exynos_pcie *exynos_pcie = &g_pcie_rc[ch_num];
+ 
+-	dma_unmap_page_attrs(&fake_dma_dev, dma_addr, size, dir, attrs);
++	if (unlikely(attrs & DMA_ATTR_MMIO))
++		return;
++
++	dma_unmap_phys(&fake_dma_dev, dma_addr, size, dir, attrs);
+ 
+ 	if (exynos_pcie->s2mpu)
+ 		s2mpu_update_refcnt(dev, dma_addr, size, false, dir);
+@@ -323,12 +329,10 @@ static const struct dma_map_ops pcie_dma_ops = {
+ 	.free = pcie_dma_free_attrs,
+ 	.mmap = NULL,
+ 	.get_sgtable = NULL,
+-	.map_page = pcie_dma_map_page,
+-	.unmap_page = pcie_dma_unmap_page,
++	.map_phys = pcie_dma_map_phys,
++	.unmap_phys = pcie_dma_unmap_phys,
+ 	.map_sg = NULL,
+ 	.unmap_sg = NULL,
+-	.map_resource = NULL,
+-	.unmap_resource = NULL,
+ 	.sync_single_for_cpu = NULL,
+ 	.sync_single_for_device = NULL,
+ 	.sync_sg_for_cpu = NULL,
+@@ -1382,7 +1386,7 @@ static void exynos_pcie_rc_prog_viewport_cfg0(struct dw_pcie_rp *pp, u32 busdev)
+ 				   pp->cfg0_base + pp->cfg0_size - 1);
+ 	exynos_pcie_rc_wr_own_conf(pp, PCIE_ATU_LOWER_TARGET_OUTBOUND0, 4, busdev);
+ 	exynos_pcie_rc_wr_own_conf(pp, PCIE_ATU_UPPER_TARGET_OUTBOUND0, 4, 0);
+-	exynos_pcie_rc_wr_own_conf(pp, PCIE_ATU_CR1_OUTBOUND0, 4, PCIE_ATU_TYPE_CFG0);
++	exynos_pcie_rc_wr_own_conf(pp, PCIE_ATU_CR1_OUTBOUND0, 4, EXYNOS_PCIE_ATU_TYPE_CFG0);
+ 	exynos_pcie_rc_wr_own_conf(pp, PCIE_ATU_CR2_OUTBOUND0, 4, EXYNOS_PCIE_ATU_ENABLE);
+ }
+ 
+@@ -1653,19 +1657,16 @@ void exynos_pcie_rc_write_dbi(struct dw_pcie *pci, void __iomem *base, u32 reg,
+ 	exynos_pcie_rc_wr_own_conf(pp, reg, size, val);
+ }
+ 
+-static int exynos_pcie_rc_link_up(struct dw_pcie *pci)
++static bool exynos_pcie_rc_link_up(struct dw_pcie *pci)
+ {
+ 	struct exynos_pcie *exynos_pcie = to_exynos_pcie(pci);
+ 	u32 val;
+ 
+ 	if (exynos_pcie->state != STATE_LINK_UP)
+-		return 0;
++		return false;
+ 
+ 	val = exynos_elbi_read(exynos_pcie, PCIE_ELBI_RDLH_LINKUP) & PCIE_ELBI_LTSSM_STATE_MASK;
+-	if (val >= S_RCVRY_LOCK && val <= S_L1_IDLE)
+-		return 1;
+-
+-	return 0;
++	return val >= S_RCVRY_LOCK && val <= S_L1_IDLE;
+ }
+ 
+ static const struct dw_pcie_ops dw_pcie_ops = {
+@@ -4543,7 +4544,6 @@ EXPORT_SYMBOL_GPL(exynos_pcie_rc_set_affinity);
+ int exynos_pcie_rc_set_enable_wake(struct irq_data *data, unsigned int enable)
+ {
+ 	struct dw_pcie_rp *pp = data->parent_data->domain->host_data;
+-	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+ 	struct irq_data *parent;
+ 
+ 	pr_debug("%s: enable = %d\n", __func__, enable);
+@@ -4892,10 +4892,44 @@ int register_separated_msi_vector(int ch_num, irq_handler_t handler, void *conte
+ }
+ EXPORT_SYMBOL_GPL(register_separated_msi_vector);
+ 
++static struct msi_parent_ops exynos_pcie_msi_parent_ops[MAX_RC_NUM];
++static bool (*exynos_pcie_orig_init_dev_msi_info[MAX_RC_NUM])(
++	struct device *dev, struct irq_domain *domain,
++	struct irq_domain *real_parent, struct msi_domain_info *info);
++
++static bool exynos_pcie_init_dev_msi_info(struct device *dev,
++					  struct irq_domain *domain,
++					  struct irq_domain *real_parent,
++					  struct msi_domain_info *info)
++{
++	struct dw_pcie_rp *pp = real_parent->host_data;
++	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
++	struct exynos_pcie *exynos_pcie = to_exynos_pcie(pci);
++	int ch_num = exynos_pcie->ch_num;
++	bool (*orig_init)(struct device *dev, struct irq_domain *domain,
++			  struct irq_domain *real_parent,
++			  struct msi_domain_info *info);
++
++	if (ch_num < 0 || ch_num >= MAX_RC_NUM)
++		return false;
++
++	orig_init = exynos_pcie_orig_init_dev_msi_info[ch_num];
++	if (orig_init && !orig_init(dev, domain, real_parent, info))
++		return false;
++
++	info->chip->irq_set_affinity = exynos_pcie_msi_set_affinity;
++	info->chip->irq_set_wake = exynos_pcie_rc_set_enable_wake;
++	if (exynos_pcie->ep_device_type == EP_QC_WIFI ||
++	    exynos_pcie->ep_device_type == EP_SAMSUNG_MODEM) {
++		info->chip->irq_mask = pci_msi_mask_irq;
++		info->chip->irq_unmask = pci_msi_unmask_irq;
++	}
++
++	return true;
++}
++
+ static int exynos_pcie_rc_add_port(struct platform_device *pdev, struct dw_pcie_rp *pp, int ch_num)
+ {
+-	struct irq_domain *msi_domain;
+-	struct msi_domain_info *msi_domain_info;
+ 	int ret, i, sep_irq;
+ 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+ 	struct exynos_pcie *exynos_pcie = to_exynos_pcie(pci);
+@@ -4961,16 +4995,16 @@ skip_sep_request_irq:
+ 	// Reset this back to 36-bits
+ 	dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(36));
+ 
+-	if (pp->msi_domain) {
+-		msi_domain = pp->msi_domain;
+-		msi_domain_info = (struct msi_domain_info *)msi_domain->host_data;
+-		msi_domain_info->chip->irq_set_affinity = exynos_pcie_msi_set_affinity;
+-		msi_domain_info->chip->irq_set_wake = exynos_pcie_rc_set_enable_wake;
+-		if (exynos_pcie->ep_device_type == EP_QC_WIFI ||
+-				exynos_pcie->ep_device_type == EP_SAMSUNG_MODEM) {
+-			msi_domain_info->chip->irq_mask = pci_msi_mask_irq;
+-			msi_domain_info->chip->irq_unmask = pci_msi_unmask_irq;
+-		}
++	if (ch_num >= 0 && ch_num < MAX_RC_NUM &&
++	    pp->irq_domain && irq_domain_is_msi_parent(pp->irq_domain) &&
++	    pp->irq_domain->msi_parent_ops &&
++	    pp->irq_domain->msi_parent_ops != &exynos_pcie_msi_parent_ops[ch_num]) {
++		exynos_pcie_orig_init_dev_msi_info[ch_num] =
++			pp->irq_domain->msi_parent_ops->init_dev_msi_info;
++		exynos_pcie_msi_parent_ops[ch_num] = *pp->irq_domain->msi_parent_ops;
++		exynos_pcie_msi_parent_ops[ch_num].init_dev_msi_info =
++			exynos_pcie_init_dev_msi_info;
++		pp->irq_domain->msi_parent_ops = &exynos_pcie_msi_parent_ops[ch_num];
+ 	}
+ 
+ 	return 0;

@@ -1,0 +1,156 @@
+From 2051c9660fac0e3573708e20120860bb6c00fa9e Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 09:26:38 +0700
+Subject: [PATCH 09/38] iommu: adapt Samsung paging domains and DMA interfaces
+
+
+diff --git a/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c b/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c
+index 431371bcaa97fb7dc80bbb5ea3e44e8bf13bebfe..8c80c4ca3996dda0442a52101670efa899444c07 100644
+--- a/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c
++++ b/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c
+@@ -417,5 +417,5 @@ static void __exit samsung_dma_heap_exit(void)
+ module_init(samsung_dma_heap_init);
+ module_exit(samsung_dma_heap_exit);
+ MODULE_DESCRIPTION("DMA-BUF Samsung Heap");
+-MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS("DMA_BUF");
+ MODULE_LICENSE("GPL v2");
+diff --git a/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu-exp.h b/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu-exp.h
+index 9b92c4327bc9a8fdf60ae7c95fbaa5c1dbe8d27e..4e590baa01b786f504e209ab62e9ec269c1a6df4 100644
+--- a/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu-exp.h
++++ b/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu-exp.h
+@@ -20,4 +20,9 @@ void pcie_sysmmu_disable(int hsi_block_num);
+ void pcie_sysmmu_all_buff_free(int hsi_block_num);
+ void print_pcie_sysmmu_tlb(int hsi_block_num);
+ 
++struct notifier_block;
++void pcie_iommu_tlb_invalidate_all(int hsi_block_num);
++void pcie_iommu_tlb_invalidate_range(dma_addr_t iova, size_t size, int hsi_block_num);
++int pcie_sysmmu_register_fault_handler(struct notifier_block *nb, int hsi_block_num);
++
+ #endif /* _EXYNOS_PCIE_IOMMU_EXP_H_ */
+diff --git a/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu.h b/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu.h
+index 851603ed4f05b82e435e357c1c241438262fee63..1e797bc9f3240456ec60b1195ce710f4aebd652c 100644
+--- a/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu.h
++++ b/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu.h
+@@ -491,7 +491,7 @@ static inline struct exynos_iovmm *exynos_get_iovmm(struct device *dev)
+ 	return NULL;
+ }
+ 
+-struct exynos_vm_region *find_iovm_region(struct exynos_iovmm *vmm,
++static inline struct exynos_vm_region *find_iovm_region(struct exynos_iovmm *vmm,
+ 					  dma_addr_t iova)
+ {
+ 	return NULL;
+diff --git a/google-modules/soc/gs/drivers/iommu/samsung-iommu.c b/google-modules/soc/gs/drivers/iommu/samsung-iommu.c
+index 2e8bd1b137a0b3cd60fc4e66e145e876ce19c096..06fa51d18ddb259b88d85d92a31adcfb64c742f0 100644
+--- a/google-modules/soc/gs/drivers/iommu/samsung-iommu.c
++++ b/google-modules/soc/gs/drivers/iommu/samsung-iommu.c
+@@ -5,6 +5,7 @@
+ 
+ #define pr_fmt(fmt) "sysmmu: " fmt
+ 
++#include <linux/err.h>
+ #include <linux/kmemleak.h>
+ #include <linux/module.h>
+ #include <linux/of_iommu.h>
+@@ -239,17 +240,10 @@ static bool samsung_sysmmu_capable(struct device *dev, enum iommu_cap cap)
+ 	return cap == IOMMU_CAP_CACHE_COHERENCY;
+ }
+ 
+-static struct iommu_domain *samsung_sysmmu_domain_alloc(unsigned int type)
++static struct iommu_domain *samsung_sysmmu_domain_alloc_paging(struct device *dev)
+ {
+ 	struct samsung_sysmmu_domain *domain;
+ 
+-	if (type != IOMMU_DOMAIN_UNMANAGED &&
+-	    type != IOMMU_DOMAIN_DMA &&
+-	    type != IOMMU_DOMAIN_IDENTITY) {
+-		pr_err("invalid domain type %u\n", type);
+-		return NULL;
+-	}
+-
+ 	domain = kzalloc(sizeof(*domain), GFP_KERNEL);
+ 	if (!domain)
+ 		return NULL;
+@@ -268,6 +262,7 @@ static struct iommu_domain *samsung_sysmmu_domain_alloc(unsigned int type)
+ 	pgtable_flush(domain->page_table, domain->page_table + NUM_LV1ENTRIES);
+ 
+ 	spin_lock_init(&domain->pgtablelock);
++	domain->domain.pgsize_bitmap = SECT_SIZE | LPAGE_SIZE | SPAGE_SIZE;
+ 
+ 	return &domain->domain;
+ 
+@@ -408,7 +403,8 @@ static struct samsung_sysmmu_domain *attach_helper(struct iommu_domain *dom, str
+ }
+ 
+ static int samsung_sysmmu_attach_dev(struct iommu_domain *dom,
+-				     struct device *dev)
++				     struct device *dev,
++				     struct iommu_domain *old)
+ {
+ 	struct sysmmu_clientdata *client;
+ 	struct samsung_sysmmu_domain *domain;
+@@ -918,12 +914,17 @@ static struct iommu_group *samsung_sysmmu_device_group(struct device *dev)
+ 
+ 	if (need_unmanaged_domain) {
+ 		int ret;
+-		struct iommu_domain *domain =
+-				iommu_domain_alloc(&platform_bus_type);
++		struct iommu_domain *domain = iommu_paging_domain_alloc(dev);
++
++		if (IS_ERR(domain)) {
++			dev_err(dev, "can't alloc iommu domain\n");
++			return ERR_CAST(domain);
++		}
+ 
+ 		ret = iommu_attach_group(domain, group);
+ 		if (ret) {
+ 			dev_err(dev, "failed to attach group, ret:%d\n", ret);
++			iommu_domain_free(domain);
+ 			return ERR_PTR(ret);
+ 		}
+ 	}
+@@ -982,7 +983,7 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
+ }
+ 
+ static int samsung_sysmmu_set_dev_pasid(struct iommu_domain *dom, struct device *dev,
+-					ioasid_t pasid)
++					ioasid_t pasid, struct iommu_domain *old)
+ {
+ 	struct sysmmu_clientdata *client;
+ 	struct samsung_sysmmu_domain *domain;
+@@ -1194,16 +1195,30 @@ static void samsung_sysmmu_get_resv_regions(struct device *dev, struct list_head
+ 	}
+ }
+ 
++static int blocked_domain_set_dev_pasid(struct iommu_domain *domain,
++					struct device *dev, ioasid_t pasid,
++					struct iommu_domain *old)
++{
++	samsung_sysmmu_remove_dev_pasid(dev, pasid, old);
++	return 0;
++}
++
++static struct iommu_domain samsung_sysmmu_blocked_domain = {
++	.type	= IOMMU_DOMAIN_BLOCKED,
++	.ops	= &(const struct iommu_domain_ops) {
++		.set_dev_pasid = blocked_domain_set_dev_pasid,
++	}
++};
++
+ static struct iommu_ops samsung_sysmmu_ops = {
++	.blocked_domain		= &samsung_sysmmu_blocked_domain,
+ 	.capable		= samsung_sysmmu_capable,
+-	.domain_alloc		= samsung_sysmmu_domain_alloc,
++	.domain_alloc_paging	= samsung_sysmmu_domain_alloc_paging,
+ 	.probe_device		= samsung_sysmmu_probe_device,
+ 	.release_device		= samsung_sysmmu_release_device,
+ 	.device_group		= samsung_sysmmu_device_group,
+ 	.of_xlate		= samsung_sysmmu_of_xlate,
+ 	.get_resv_regions	= samsung_sysmmu_get_resv_regions,
+-	.remove_dev_pasid	= samsung_sysmmu_remove_dev_pasid,
+-	.pgsize_bitmap		= SECT_SIZE | LPAGE_SIZE | SPAGE_SIZE,
+ 	.owner						= THIS_MODULE,
+ 	.default_domain_ops	= &(const struct iommu_domain_ops) {
+ 		.attach_dev		= samsung_sysmmu_attach_dev,

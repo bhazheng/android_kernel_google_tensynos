@@ -1,0 +1,108 @@
+From d05c9345a245a3ed92b92cf643c135a3eba78b2a Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 09:26:38 +0700
+Subject: [PATCH 32/38] input: synaptics: use atomic bridges and avoid macro
+ collisions
+
+
+diff --git a/google-modules/touch/synaptics/syna_c10/syna_tcm2.c b/google-modules/touch/synaptics/syna_c10/syna_tcm2.c
+index 90e183f5503c52ce77cce4345a61fb4c8afa227f..a71d087753afb4bb360a53423f6798aaa0006e26 100644
+--- a/google-modules/touch/synaptics/syna_c10/syna_tcm2.c
++++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2.c
+@@ -2744,7 +2744,8 @@ static bool syna_bridge_is_lp_mode(struct drm_connector *connector)
+ 	return false;
+ }
+ 
+-static void syna_panel_bridge_enable(struct drm_bridge *bridge)
++static void syna_panel_bridge_enable(struct drm_bridge *bridge,
++		struct drm_atomic_commit *state)
+ {
+ 	struct syna_tcm *tcm =
+ 			container_of(bridge, struct syna_tcm, panel_bridge);
+@@ -2754,7 +2755,8 @@ static void syna_panel_bridge_enable(struct drm_bridge *bridge)
+ 		syna_set_bus_ref(tcm, SYNA_BUS_REF_SCREEN_ON, true);
+ }
+ 
+-static void syna_panel_bridge_disable(struct drm_bridge *bridge)
++static void syna_panel_bridge_disable(struct drm_bridge *bridge,
++		struct drm_atomic_commit *state)
+ {
+ 	struct syna_tcm *tcm =
+ 			container_of(bridge, struct syna_tcm, panel_bridge);
+@@ -2816,9 +2818,13 @@ static void syna_panel_bridge_mode_set(struct drm_bridge *bridge,
+ 	}
+ }
+ 
++#include <drm/drm_atomic_state_helper.h>
+ static const struct drm_bridge_funcs panel_bridge_funcs = {
+-	.enable = syna_panel_bridge_enable,
+-	.disable = syna_panel_bridge_disable,
++	.atomic_create_state = drm_atomic_helper_bridge_create_state,
++	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
++	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
++	.atomic_enable = syna_panel_bridge_enable,
++	.atomic_disable = syna_panel_bridge_disable,
+ 	.mode_set = syna_panel_bridge_mode_set,
+ };
+ 
+diff --git a/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_i2c.c b/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_i2c.c
+index 9826ee7af8e0349bb96b0a04a19b8b447724eb6a..3014f3fd969b488ab2924337396caa7df242399b 100644
+--- a/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_i2c.c
++++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_i2c.c
+@@ -126,7 +126,8 @@ static int syna_i2c_request_gpio(int gpio, bool config, int dir,
+ 			return retval;
+ 		}
+ #ifdef DEV_MANAGED_API
+-		retval = devm_gpio_request(dev, gpio, label);
++		retval = devm_gpio_request_one(dev, gpio, !dir ? GPIOF_IN :
++			(state ? GPIOF_OUT_INIT_HIGH : GPIOF_OUT_INIT_LOW), label);
+ #else /* Legacy API */
+ 		retval = gpio_request(gpio, label);
+ #endif
+diff --git a/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_spi.c b/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_spi.c
+index fedbafbaa283fbc3cb60dd245d231469433c9b18..0abf3121e29f1db6200a26621a28c4ddc8df8bfb 100644
+--- a/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_spi.c
++++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_spi.c
+@@ -134,7 +134,8 @@ static int syna_spi_request_gpio(int gpio, bool config, int dir,
+ 			return retval;
+ 		}
+ #ifdef DEV_MANAGED_API
+-		retval = devm_gpio_request(dev, gpio, label);
++		retval = devm_gpio_request_one(dev, gpio, !dir ? GPIOF_IN :
++			(state ? GPIOF_OUT_INIT_HIGH : GPIOF_OUT_INIT_LOW), label);
+ #else /* Legacy API */
+ 		retval = gpio_request(gpio, label);
+ #endif
+diff --git a/google-modules/touch/synaptics/syna_c10/syna_tcm2_runtime.h b/google-modules/touch/synaptics/syna_c10/syna_tcm2_runtime.h
+index e26a162fe34acc98a74908eef659cb2352842c79..0485a05af74e483034fa451595e1cc8aa6e05497 100644
+--- a/google-modules/touch/synaptics/syna_c10/syna_tcm2_runtime.h
++++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2_runtime.h
+@@ -139,15 +139,19 @@ extern struct device *syna_request_managed_device(void);
+  * @brief: GET_BIT
+  *         Return the value of target bit
+  */
++#ifndef MAX
+ #define MAX(a, b) \
+ 	({__typeof__(a) _a = (a); \
+ 	__typeof__(b) _b = (b); \
+ 	_a > _b ? _a : _b; })
++#endif
+ 
++#ifndef MIN
+ #define MIN(a, b) \
+ 	({__typeof__(a) _a = (a); \
+ 	__typeof__(b) _b = (b); \
+ 	_a < _b ? _a : _b; })
++#endif
+ 
+ #define GET_BIT(var, pos) \
+ 	(((var) & (1 << (pos))) >> (pos))
+@@ -676,7 +680,7 @@ static inline int syna_pal_str_cpy(char *dest, unsigned int dest_size,
+ 		return -1;
+ 	}
+ 
+-	strncpy(dest, src, num);
++	memcpy_and_pad(dest, num, src, strnlen(src, num), 0);
+ 
+ 	return 0;
+ }

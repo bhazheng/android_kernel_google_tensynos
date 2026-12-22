@@ -1,0 +1,465 @@
+From a5e3e11c8e0dc8d94453c99eebaa0262f301444f Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 09:26:38 +0700
+Subject: [PATCH 10/38] soc: google: update clock, cooling and frequency
+ callbacks
+
+
+diff --git a/google-modules/soc/gs/drivers/bts/exynos-bts.c b/google-modules/soc/gs/drivers/bts/exynos-bts.c
+index 6f0090bfce63966fad18f39d87ad0b06731229ac..4e5f6c2b9e6a4ebe97103fa9385898b8a1537daa 100644
+--- a/google-modules/soc/gs/drivers/bts/exynos-bts.c
++++ b/google-modules/soc/gs/drivers/bts/exynos-bts.c
+@@ -1335,12 +1335,12 @@ int exynos_bts_debugfs_init(void)
+ 	return 0;
+ }
+ 
+-static int exynos_bts_syscore_suspend(void)
++static int exynos_bts_syscore_suspend(void *data)
+ {
+ 	return 0;
+ }
+ 
+-static void exynos_bts_syscore_resume(void)
++static void exynos_bts_syscore_resume(void *data)
+ {
+ 	struct bts_info *info = btsdev->bts_list;
+ 	unsigned int i;
+@@ -1355,11 +1355,15 @@ static void exynos_bts_syscore_resume(void)
+ }
+ 
+ /* Syscore operation */
+-static struct syscore_ops exynos_bts_syscore_ops = {
++static const struct syscore_ops exynos_bts_syscore_ops = {
+ 	.suspend = exynos_bts_syscore_suspend,
+ 	.resume = exynos_bts_syscore_resume,
+ };
+ 
++static struct syscore exynos_bts_syscore = {
++	.ops = &exynos_bts_syscore_ops,
++};
++
+ /* BTS Initialize */
+ static int bts_initialize(struct bts_device *data)
+ {
+@@ -1736,7 +1740,7 @@ static int bts_probe(struct platform_device *pdev)
+ 	if (exynos_bts_debugfs_init())
+ 		dev_err(btsdev->dev, "exynos_bts_debugfs_init failed\n");
+ 
+-	register_syscore_ops(&exynos_bts_syscore_ops);
++	register_syscore(&exynos_bts_syscore);
+ 
+ 	pr_info("%s successfully done.\n", __func__);
+ 
+@@ -1745,6 +1749,7 @@ static int bts_probe(struct platform_device *pdev)
+ 
+ static void bts_remove(struct platform_device *pdev)
+ {
++	unregister_syscore(&exynos_bts_syscore);
+ 	devm_kfree(&pdev->dev, btsdev);
+ 	platform_set_drvdata(pdev, NULL);
+ }
+diff --git a/google-modules/soc/gs/drivers/clk/gs/composite.c b/google-modules/soc/gs/drivers/clk/gs/composite.c
+index 2b6d6d133bd6185a8ba03e51b009f771ea95efec..700dcde88608ca4674863669ff794a241b780815 100644
+--- a/google-modules/soc/gs/drivers/clk/gs/composite.c
++++ b/google-modules/soc/gs/drivers/clk/gs/composite.c
+@@ -222,6 +222,16 @@ static long samsung_pll_round_rate(struct clk_hw *hw,
+ 	return rate_table[i - 1].rate;
+ }
+ 
++static int samsung_pll_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
++{
++	long rate = samsung_pll_round_rate(hw, req->rate, &req->best_parent_rate);
++
++	if (rate < 0)
++		return rate;
++	req->rate = rate;
++	return 0;
++}
++
+ static int samsung_composite_pll_is_enabled(struct clk_hw *hw)
+ {
+ 	struct samsung_composite_pll *pll = to_comp_pll(hw);
+@@ -462,7 +472,7 @@ static int samsung_pll1460x_set_rate(struct clk_hw *hw, unsigned long drate,
+ static const struct clk_ops samsung_pll145xx_clk_ops = {
+ 	.recalc_rate = samsung_pll145xx_recalc_rate,
+ 	.set_rate = samsung_pll145xx_set_rate,
+-	.round_rate = samsung_pll_round_rate,
++	.determine_rate = samsung_pll_determine_rate,
+ 	.enable = samsung_composite_pll_enable,
+ 	.disable = samsung_composite_pll_disable,
+ 	.is_enabled = samsung_composite_pll_is_enabled,
+@@ -471,7 +481,7 @@ static const struct clk_ops samsung_pll145xx_clk_ops = {
+ static const struct clk_ops samsung_pll1460x_clk_ops = {
+ 	.recalc_rate = samsung_pll1460x_recalc_rate,
+ 	.set_rate = samsung_pll1460x_set_rate,
+-	.round_rate = samsung_pll_round_rate,
++	.determine_rate = samsung_pll_determine_rate,
+ 	.enable = samsung_composite_pll_enable,
+ 	.disable = samsung_composite_pll_disable,
+ 	.is_enabled = samsung_composite_pll_is_enabled,
+@@ -615,7 +625,7 @@ static int samsung_pll255xx_set_rate(struct clk_hw *hw, unsigned long drate,
+ static const struct clk_ops samsung_pll255xx_clk_ops = {
+ 	.recalc_rate = samsung_pll255xx_recalc_rate,
+ 	.set_rate = samsung_pll255xx_set_rate,
+-	.round_rate = samsung_pll_round_rate,
++	.determine_rate = samsung_pll_determine_rate,
+ 	.enable = samsung_composite_pll_enable_onchange,
+ 	.disable = samsung_composite_pll_disable_onchange,
+ 	.is_enabled = samsung_composite_pll_is_enabled,
+@@ -717,7 +727,7 @@ static int samsung_pll2650x_set_rate(struct clk_hw *hw, unsigned long drate,
+ static const struct clk_ops samsung_pll2650x_clk_ops = {
+ 	.recalc_rate = samsung_pll2650x_recalc_rate,
+ 	.set_rate = samsung_pll2650x_set_rate,
+-	.round_rate = samsung_pll_round_rate,
++	.determine_rate = samsung_pll_determine_rate,
+ 	.enable = samsung_composite_pll_enable_onchange,
+ 	.disable = samsung_composite_pll_disable_onchange,
+ 	.is_enabled = samsung_composite_pll_is_enabled,
+@@ -905,6 +915,16 @@ static long samsung_divider_round_rate(struct clk_hw *hw, unsigned long rate,
+ 	return *prate / div;
+ }
+ 
++static int samsung_divider_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
++{
++	long rate = samsung_divider_round_rate(hw, req->rate, &req->best_parent_rate);
++
++	if (rate < 0)
++		return rate;
++	req->rate = rate;
++	return 0;
++}
++
+ static int samsung_divider_set_rate(struct clk_hw *hw, unsigned long rate,
+ 				unsigned long parent_rate)
+ {
+@@ -954,7 +974,7 @@ static int samsung_divider_set_rate(struct clk_hw *hw, unsigned long rate,
+ 
+ static const struct clk_ops samsung_composite_divider_ops = {
+ 	.recalc_rate = samsung_divider_recalc_rate,
+-	.round_rate = samsung_divider_round_rate,
++	.determine_rate = samsung_divider_determine_rate,
+ 	.set_rate = samsung_divider_set_rate,
+ };
+ 
+@@ -1369,6 +1389,16 @@ long cal_vclk_round_rate(struct clk_hw *hw, unsigned long rate,
+ 	return (long)rate;
+ }
+ 
++static int cal_vclk_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
++{
++	long rate = cal_vclk_round_rate(hw, req->rate, &req->best_parent_rate);
++
++	if (rate < 0)
++		return rate;
++	req->rate = rate;
++	return 0;
++}
++
+ int cal_vclk_set_rate(struct clk_hw *hw, unsigned long rate,
+ 		unsigned long prate)
+ {
+@@ -1570,19 +1600,19 @@ static const struct clk_ops samsung_vclk_ops = {
+ 	.disable = cal_vclk_disable,
+ 	.is_enabled = cal_vclk_is_enabled,
+ 	.recalc_rate = cal_vclk_recalc_rate,
+-	.round_rate = cal_vclk_round_rate,
++	.determine_rate = cal_vclk_determine_rate,
+ 	.set_rate = cal_vclk_set_rate,
+ };
+ 
+ static const struct clk_ops samsung_vclk_dfs_ops = {
+ 	.recalc_rate = cal_vclk_dfs_recalc_rate,
+-	.round_rate = cal_vclk_round_rate,
++	.determine_rate = cal_vclk_determine_rate,
+ 	.set_rate = cal_vclk_dfs_set_rate,
+ };
+ 
+ static const struct clk_ops samsung_vclk_dfs_sw_ops = {
+ 	.recalc_rate = cal_vclk_dfs_sw_recalc_rate,
+-	.round_rate = cal_vclk_round_rate,
++	.determine_rate = cal_vclk_determine_rate,
+ 	.set_rate = cal_vclk_dfs_set_rate_switch,
+ };
+ 
+diff --git a/google-modules/soc/gs/drivers/cpufreq/exynos-acme.c b/google-modules/soc/gs/drivers/cpufreq/exynos-acme.c
+index e23b0528c8e5710f5f03e54d166be2ef80338356..d5af68ccffb31bd0ab8dff64e3a9d118c18d0e9d 100644
+--- a/google-modules/soc/gs/drivers/cpufreq/exynos-acme.c
++++ b/google-modules/soc/gs/drivers/cpufreq/exynos-acme.c
+@@ -286,7 +286,7 @@ static int exynos_cpufreq_verify(struct cpufreq_policy_data *new_policy)
+ 				 domain->min_freq_qos,
+ 				 domain->max_freq_qos);
+ 
+-	ret = cpufreq_frequency_table_verify(new_policy, domain->freq_table);
++	ret = cpufreq_frequency_table_verify(new_policy);
+ 	if (!ret)
+ 		arch_update_hw_pressure(&domain->cpus, new_policy->max);
+ 	return ret;
+@@ -380,8 +380,8 @@ static int __exynos_cpufreq_suspend(struct cpufreq_policy *policy,
+ 
+ 	freq = domain->resume_freq;
+ 
+-	freq_qos_update_request(policy->min_freq_req, freq);
+-	freq_qos_update_request(policy->max_freq_req, freq);
++	freq_qos_update_request(&policy->min_freq_req, freq);
++	freq_qos_update_request(&policy->max_freq_req, freq);
+ 
+ 	flush_work(update_work);
+ 
+@@ -399,8 +399,8 @@ static int __exynos_cpufreq_resume(struct cpufreq_policy *policy,
+ 	if (!domain)
+ 		return -EINVAL;
+ 
+-	freq_qos_update_request(policy->max_freq_req, domain->max_freq);
+-	freq_qos_update_request(policy->min_freq_req, domain->min_freq);
++	freq_qos_update_request(&policy->max_freq_req, domain->max_freq);
++	freq_qos_update_request(&policy->min_freq_req, domain->min_freq);
+ 
+ 	return 0;
+ }
+@@ -456,7 +456,6 @@ static struct cpufreq_driver exynos_driver = {
+ 	.offline	= exynos_cpufreq_offline,
+ 	.suspend	= exynos_cpufreq_suspend,
+ 	.resume		= exynos_cpufreq_resume,
+-	.attr		= cpufreq_generic_attr,
+ };
+ 
+ /*********************************************************************
+@@ -777,7 +776,13 @@ static int dm_scaler(int dm_type, void *devdata, unsigned int target_freq,
+ 		return -ENODEV;
+ 	}
+ 
+-	target_index = cpufreq_frequency_table_target(policy, target_freq, relation);
++	target_index = cpufreq_frequency_table_target(policy, target_freq,
++						      policy->min, policy->max,
++						      relation);
++	if (target_index < 0) {
++		cpufreq_cpu_put(policy);
++		return target_index;
++	}
+ 	target_freq = policy->freq_table[target_index].frequency;
+ 	ret = __exynos_cpufreq_target(policy, target_freq);
+ 
+diff --git a/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c b/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c
+index 8fbb5dbfff00a851b987c132d85c3e63f5d35628..c2f7bdd52ac6adb96fe13c0466cffc8d7c2add0a 100644
+--- a/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c
++++ b/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c
+@@ -30,7 +30,7 @@
+ #include <linux/spinlock.h>
+ 
+ // Note: This header comes from $KERNEL_SRC/drivers/devfreq
+-#include <governor.h>
++#include <linux/devfreq-governor.h>
+ #include "governor_memlat.h"
+ 
+ static DEFINE_PER_CPU(bool, is_idle);
+diff --git a/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c b/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
+index 2fd4e5e6ff08df5d1fb1a0a9642fa9e2a72aaa75..410b2f8ddadb37cb351240fc4065a6e74e1d675a 100644
+--- a/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
++++ b/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
+@@ -26,7 +26,7 @@
+ #include <trace/events/power.h>
+ 
+ // Note: this header comes from $KERNEL_SRC/drivers/devfreq
+-#include <governor.h>
++#include <linux/devfreq-governor.h>
+ #include "governor_memlat.h"
+ 
+ #define CREATE_TRACE_POINTS
+diff --git a/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c b/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c
+index ef92e0bbb43718a6e49410de1a4a232fba6554dd..20d1c17ba1346ffff4fc92a8cecb1f52ef0cd4ee 100644
+--- a/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c
++++ b/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c
+@@ -19,7 +19,7 @@
+ #include <linux/timer.h>
+ #include <linux/kthread.h>
+ #include <linux/pm_opp.h>
+-#include "governor.h"
++#include <linux/devfreq-governor.h>
+ 
+ #include <linux/devfreq.h>
+ #include <soc/google/exynos-devfreq.h>
+@@ -295,7 +295,7 @@ static int devfreq_simple_interactive_func(struct devfreq *df,
+ 
+ 		goto out;
+ 	} else if (timer_pending(&data->freq_timer)) {
+-		del_timer_sync(&data->freq_timer);
++		timer_delete_sync(&data->freq_timer);
+ 	}
+ 
+ 	data->changed_time = jiffies;
+@@ -311,24 +311,24 @@ out:
+ 	if (df->profile->get_dev_status && !exynos_df->suspend_flag) {
+ 		unsigned long expires = jiffies;
+ 
+-		del_timer(&data->freq_timer);
++		timer_delete(&data->freq_timer);
+ 		data->freq_timer.expires = expires +
+ 			msecs_to_jiffies(data->alt_data.min_sample_time * 2);
+ 		add_timer_on(&data->freq_timer, BOUND_CPU_NUM);
+ 
+ 		if (*freq > exynos_df->min_freq) {
+ 			/* timer is bound to cpu0 */
+-			del_timer(&data->freq_slack_timer);
++			timer_delete(&data->freq_slack_timer);
+ 			data->freq_slack_timer.expires = expires +
+ 				  msecs_to_jiffies(data->alt_data.hold_sample_time);
+ 			add_timer_on(&data->freq_slack_timer, BOUND_CPU_NUM);
+ 		} else if (timer_pending(&data->freq_slack_timer)) {
+-			del_timer(&data->freq_slack_timer);
++			timer_delete(&data->freq_slack_timer);
+ 		}
+ 
+ 	} else if (exynos_df->suspend_flag) {
+-		del_timer_sync(&data->freq_timer);
+-		del_timer(&data->freq_slack_timer);
++		timer_delete_sync(&data->freq_timer);
++		timer_delete(&data->freq_slack_timer);
+ 	}
+ #endif
+ 
+@@ -363,7 +363,7 @@ static void alt_dvfs_nop_timer(struct timer_list *timer)
+ /*timer callback function send a signal */
+ static void simple_interactive_timer(struct timer_list *timer)
+ {
+-	struct devfreq_simple_interactive_data *gov_data = from_timer(gov_data, timer, freq_timer);
++	struct devfreq_simple_interactive_data *gov_data = timer_container_of(gov_data, timer, freq_timer);
+ 
+ 	wake_up_process(gov_data->change_freq_task);
+ }
+@@ -436,9 +436,9 @@ static int devfreq_simple_interactive_register_notifier(struct devfreq *df)
+ 	return 0;
+ 
+ err3:
+-	destroy_timer_on_stack(&data->freq_timer);
++	timer_destroy_on_stack(&data->freq_timer);
+ #if IS_ENABLED(CONFIG_EXYNOS_ALT_DVFS)
+-	destroy_timer_on_stack(&data->freq_slack_timer);
++	timer_destroy_on_stack(&data->freq_slack_timer);
+ #endif
+ 	exynos_pm_qos_remove_notifier(data->pm_qos_class, &data->nb.nb);
+ 	if (data->pm_qos_class_max)
+@@ -470,7 +470,7 @@ static int devfreq_simple_interactive_unregister_notifier(struct devfreq *df)
+ 
+ 	ret = exynos_pm_qos_remove_notifier(data->pm_qos_class, &data->nb.nb);
+ 
+-	destroy_timer_on_stack(&data->freq_timer);
++	timer_destroy_on_stack(&data->freq_timer);
+ 	kthread_stop(data->change_freq_task);
+ 
+ err:
+diff --git a/google-modules/soc/gs/drivers/devfreq/google/gs-devfreq.c b/google-modules/soc/gs/drivers/devfreq/google/gs-devfreq.c
+index 8980bb67e22db11cd5f3419af8f81cbffc581be7..6eda850e872411e782c070a724ccc550ce07438b 100644
+--- a/google-modules/soc/gs/drivers/devfreq/google/gs-devfreq.c
++++ b/google-modules/soc/gs/drivers/devfreq/google/gs-devfreq.c
+@@ -48,7 +48,7 @@
+ #endif
+ #include <soc/google/debug-snapshot.h>
+ 
+-#include "governor.h"
++#include <linux/devfreq-governor.h>
+ 
+ #include "gs-ppc.h"
+ #include "thermal_core.h"
+@@ -2429,8 +2429,8 @@ static int exynos_devfreq_probe(struct platform_device *pdev)
+ 		return -ENODEV;
+ 
+ 	// Register cooling device
+-	data->cooling_dev = devm_thermal_of_cooling_device_register(data->dev,
+-			dev_of_node(data->dev), (char *)devfreq_domain_name,
++	data->cooling_dev = devm_thermal_of_cooling_device_register(data->dev, 0,
++			 (char *)devfreq_domain_name,
+ 			data, &exynos_devfreq_cooling_ops);
+ 
+ 	if (IS_ERR(data->cooling_dev)) {
+diff --git a/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c b/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
+index 171b6bf1a8e2ad97b0ee103d7eb0119b18a1aa9b..0958ccbf2330b1ffe17583e51a2e556ac276ed8c 100644
+--- a/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
++++ b/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
+@@ -20,7 +20,7 @@
+ #include <soc/google/ect_parser.h>
+ #include <dt-bindings/soc/google/gs101-devfreq.h>
+ #include <trace/events/power.h>
+-#include "governor.h"
++#include <linux/devfreq-governor.h>
+ #include "governor_memlat.h"
+ 
+ #define MEMLAT_DEVFREQ_MODULE_NAME	"gs101-memlat-devfreq"
+diff --git a/google-modules/soc/gs/drivers/power/reset/debug-reboot.c b/google-modules/soc/gs/drivers/power/reset/debug-reboot.c
+index 5e67ec25b727abd024999a72126af098a1e5146c..3072cefdc00efcc80d09dc679423796dd30d1e55 100644
+--- a/google-modules/soc/gs/drivers/power/reset/debug-reboot.c
++++ b/google-modules/soc/gs/drivers/power/reset/debug-reboot.c
+@@ -165,7 +165,7 @@ static void __exit debug_reboot_exit(void)
+ {
+ 	unregister_reboot_notifier(&debug_reboot_nb);
+ 
+-	del_timer_sync(&reboot_timer);
++	timer_delete_sync(&reboot_timer);
+ }
+ 
+ module_init(debug_reboot_init);
+diff --git a/google-modules/soc/gs/drivers/thermal/samsung/exynos_cpu_cooling.c b/google-modules/soc/gs/drivers/thermal/samsung/exynos_cpu_cooling.c
+index b5044fd0def855bb0ddc1dd4957fcc03269d0f41..118428394a17a83ab21a922b0dc5751290bfe708 100644
+--- a/google-modules/soc/gs/drivers/thermal/samsung/exynos_cpu_cooling.c
++++ b/google-modules/soc/gs/drivers/thermal/samsung/exynos_cpu_cooling.c
+@@ -1023,7 +1023,7 @@ __exynos_cpu_cooling_register(struct device_node *np,
+ 		goto free_idle_time;
+ 	}
+ 
+-	ret = ida_simple_get(&cpufreq_ida, 0, 0, GFP_KERNEL);
++	ret = ida_alloc(&cpufreq_ida, GFP_KERNEL);
+ 	if (ret < 0) {
+ 		cdev = ERR_PTR(ret);
+ 		goto free_table;
+@@ -1061,7 +1061,7 @@ __exynos_cpu_cooling_register(struct device_node *np,
+ 		goto remove_ida;
+ 	}
+ 
+-	cdev = thermal_of_cooling_device_register(np, dev_name, cpufreq_cdev,
++	cdev = thermal_of_cooling_device_register(np, 0, dev_name, cpufreq_cdev,
+ 						  cooling_ops);
+ 	if (IS_ERR(cdev))
+ 		goto remove_qos_req;
+@@ -1109,7 +1109,7 @@ __exynos_cpu_cooling_register(struct device_node *np,
+ remove_qos_req:
+ 	freq_qos_remove_request(&cpufreq_cdev->qos_req);
+ remove_ida:
+-	ida_simple_remove(&cpufreq_ida, cpufreq_cdev->id);
++	ida_free(&cpufreq_ida, cpufreq_cdev->id);
+ free_table:
+ 	kfree(cpufreq_cdev->freq_table);
+ free_idle_time:
+@@ -1157,7 +1157,7 @@ exynos_cpufreq_cooling_register(struct device_node *np, struct cpufreq_policy *p
+ 		pr_err("%s: could not find tz-cooling-name\n", __func__);
+ 		return ERR_PTR(-EINVAL);
+ 	}
+-	strncpy(cooling_name, name, sizeof(cooling_name));
++	strscpy_pad(cooling_name, name, sizeof(cooling_name));
+ 
+ 	if (of_property_read_bool(np, "use-em-coeff"))
+ 		goto regist;
+diff --git a/google-modules/soc/gs/drivers/thermal/samsung/gpu_cooling.c b/google-modules/soc/gs/drivers/thermal/samsung/gpu_cooling.c
+index c41ccea94225404f55bfa9786b9a93a3f1d18be3..3adbd3b5a474c57129c5a1b03f171f2e1f93de0d 100644
+--- a/google-modules/soc/gs/drivers/thermal/samsung/gpu_cooling.c
++++ b/google-modules/soc/gs/drivers/thermal/samsung/gpu_cooling.c
+@@ -1019,7 +1019,7 @@ static struct thermal_cooling_device *__gpufreq_cooling_register(struct device_n
+ 	snprintf(dev_name, sizeof(dev_name), "thermal-gpufreq-%d",
+ 		 gpufreq_cdev->id);
+ 
+-	cool_dev = thermal_of_cooling_device_register(np, dev_name,
++	cool_dev = thermal_of_cooling_device_register(np, 0, dev_name,
+ 						      gpufreq_cdev, cooling_ops);
+ 	if (IS_ERR(cool_dev)) {
+ 		pr_warn("%s: register cooling device %s failed\n", __func__,
+diff --git a/google-modules/soc/gs/drivers/thermal/samsung/gs_tmu_v2.c b/google-modules/soc/gs/drivers/thermal/samsung/gs_tmu_v2.c
+index 04fd3616cb09a326a79713c6755b295e6e4aaae7..117305e93f65d28c45cbc568b679f1c537f1b1f9 100644
+--- a/google-modules/soc/gs/drivers/thermal/samsung/gs_tmu_v2.c
++++ b/google-modules/soc/gs/drivers/thermal/samsung/gs_tmu_v2.c
+@@ -1458,7 +1458,7 @@ static int gs_map_dt_data(struct platform_device *pdev)
+ 	if (of_property_read_string(pdev->dev.of_node, "tmu_name", &tmu_name))
+ 		dev_err(&pdev->dev, "failed to get tmu_name\n");
+ 	else
+-		strncpy(data->tmu_name, tmu_name, THERMAL_NAME_LENGTH);
++		strscpy_pad(data->tmu_name, tmu_name, THERMAL_NAME_LENGTH);
+ 
+ 	data->tmu_type = TMU_TYPE_CPU;
+ 	if (of_property_read_u32(pdev->dev.of_node, "tmu_type", &data->tmu_type))

@@ -1,6 +1,19 @@
 # Pixel 7 (Panther, GS201) from ACK 7.3 to Linux 7.4
 
-**Build status**  [GitHub Actions run 50759372631](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50759372631) passed the Panther MP overlay checks, all three Kbuild DT targets, the selected GS201 driver subtree and the modified ACK core object targets at de308349bc0. The full Google module set, modpost, Image, packaging and hardware boot have separate acceptance criteria. Do not flash build probes.
+**Build status**  [Run 50953016295](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50953016295) passed the GS201 and ACK checks and compiled the Google module targets with zero warnings in both compile logs. Kbuild emitted 228 module descriptions. See the [warning audit](warnings.md). The separate production overlay checker reports its own device-tree warnings. A compile-only pass does not establish module linking or device boot. Do not flash build probes.
+
+## ACK 7.3 patch series
+
+The [ordered series](ack73/series) contains 38 Git format-patch messages. Each represents one porting commit on the combined ACK and Google driver tree. The new subjects group the ACK adaptations by subsystem. The 406 donor commits have their own ledger below. The separate upstream 7.4 comparison still uses gs201.patch.
+
+Use [apply-ack73.sh](apply-ack73.sh) for an unpacked build tree. It checks the complete series before applying any changes. To import the patches as individual commits, start from a clean Git checkout of the pinned ACK with the donor google-modules tree already committed at its root. From the workspace containing panther74 and linux, run the following in Bash instead of apply-ack73.sh.
+
+```bash
+mapfile -t series < panther74/ack73/series
+git -C linux am --whitespace=error "${series[@]/#/../panther74/ack73/}"
+```
+
+Push to panther-ack73-compile for compile-only checks. The panther-7.4-bringup branch also builds Image and links the modules.
 
 ## What changed for ACK 7.3.2
 
@@ -71,15 +84,14 @@ git -C linux checkout --detach "$ack"
 cp -a google-modules linux/
 ln -s . linux/private
 cp arch/arm64/configs/gs201_defconfig linux/arch/arm64/configs/
-git -C linux apply --check ../panther74/ack73.patch
-git -C linux apply ../panther74/ack73.patch
+bash panther74/apply-ack73.sh linux
 test "$(make -s -C linux kernelversion)" = 7.3.2
 bash panther74/probe.sh dt 2>&1 | tee logs/device-tree.log
 bash panther74/probe.sh build 2>&1 | tee logs/build.log
 ```
 
 1. [probe.sh](probe.sh) checks the [MP overlay](https://github.com/sidharthify/android_kernel_google_gs201/blob/0224ca015a5cb909aa479108ea2f0caf2af4f3fa/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-panther-mp.dtso) board ID 0x30406 and revision 0x10000. It applies it to A0, B0 and B0 v2 IPOP and checks the model. The Kbuild path also requests all three merged targets. Match the real bootloader selection before packaging.
-2. ACK already sources Kconfig.ext. The [patch](ack73.patch) adds the module menu and build directory once. The script uses ACK's dtstree override and [DTC_INCLUDE support](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/scripts/Makefile.dtbs). The donor config is a diagnostic seed. Compare logs/resolved.config and logs/config.diff with [ACK GKI](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/arch/arm64/configs/gki_defconfig) and eventually extract a minimal Panther fragment. ACK supports [C Binder](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/drivers/android/Kconfig) for this diagnostic build. Rust and the custom scheduler are deferred. This differs from GKI.
+2. ACK already sources Kconfig.ext. The [series](ack73/series) adds the module menu and build directory once. The script uses ACK's dtstree override and [DTC_INCLUDE support](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/scripts/Makefile.dtbs). The donor config is a diagnostic seed. Compare logs/resolved.config and logs/config.diff with [ACK GKI](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/arch/arm64/configs/gki_defconfig) and eventually extract a minimal Panther fragment. ACK supports [C Binder](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/drivers/android/Kconfig) for this diagnostic build. Rust and the custom scheduler are deferred. This differs from GKI.
 3. Compile UFS before Image and modules. The new [variant ops](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/include/ufs/ufshcd.h) split negotiation from notification. The patch follows [Google's 6.18 implementation](https://android.googlesource.com/kernel/google-modules/raviole-device/+/17dda29efd643e915559ca0a9c777656e6cdcc8f/drivers/scsi/ufs/ufs-exynos.c). ACK passes scsi_cmnd to prepare, send, completion and PRDT callbacks. The patch uses scsi_cmd_priv, request tags and ufshcd_is_scsi_cmd as in [ACK core](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/drivers/ufs/core/ufshcd.c). Verify encrypted I/O, calibration, error handling and suspend on hardware. Patch application alone proves none of these.
 4. Treat the first compiler error per subsystem and each modpost unresolved symbol as separate work. Check the provider, config, export, namespace and prototype. Audit the donor core changes before enabling VH_SCHED, direct charging and USB offload. Keep DMA isolation, thermal protection and storage encryption under review. Preserve a working stock slot and collect serial or pstore logs before device experiments.
 

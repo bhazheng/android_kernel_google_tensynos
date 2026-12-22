@@ -1,0 +1,32 @@
+From a0bcf7c799941211901cbf7090bbb68329bd4aaf Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 09:26:38 +0700
+Subject: [PATCH 06/38] arm64: dts: correct GS201 S2MPU address and PCIe
+ interrupt cells
+
+
+diff --git a/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-pcie.dtsi b/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-pcie.dtsi
+index 32cb1317d9a59e95bd012054b064e176eefbb449..03ebde0dec7e7946283fcc3cccc733738ef57cfc 100644
+--- a/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-pcie.dtsi
++++ b/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-pcie.dtsi
+@@ -28,7 +28,6 @@
+ 			   <GIC_SPI IRQ_PCIE_GEN4A_MSI_3_HSI1 IRQ_TYPE_LEVEL_HIGH>,
+ 			   <GIC_SPI IRQ_PCIE_GEN4A_MSI_4_HSI1 IRQ_TYPE_LEVEL_HIGH>;
+ 		interrupt-names = "msi";
+-		#interrupt-cells = <1>;
+ 		samsung,syscon-phandle = <&pmu_system_controller>;
+ 		pinctrl-names = "active";
+ 		pinctrl-0 = <&pcie0_clkreq &pcie0_perst>;
+diff --git a/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-s2mpu.dtsi b/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-s2mpu.dtsi
+index 8371207fbeff80c50b28ac76bc86d065c90c9490..d4cfd437bc7820a3b57dc6261ca6d9eb9c420e7c 100644
+--- a/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-s2mpu.dtsi
++++ b/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-s2mpu.dtsi
+@@ -270,7 +270,7 @@
+ 		deny-all;
+ 	};
+ 
+-	s2mpu_alive: s2mpu_alive@018190000 {
++	s2mpu_alive: s2mpu_alive@18190000 {
+ 		compatible = "google,s2mpu";
+ 		reg = <0x0 0x18190000 0x10000>;
+ 		interrupts = <GIC_SPI O_INTERRUPT_S2__SYSMMU_D_APM_ALIVE IRQ_TYPE_LEVEL_HIGH>;

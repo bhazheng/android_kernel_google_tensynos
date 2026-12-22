@@ -1,0 +1,192 @@
+From e8af305085d4187624a22636d3a5beb725940a7d Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 09:26:38 +0700
+Subject: [PATCH 31/38] input: focaltech: update bridge callbacks and test
+ declarations
+
+
+diff --git a/google-modules/touch/common/goog_touch_interface.c b/google-modules/touch/common/goog_touch_interface.c
+index f51195f2c2a5e6411aad7af241565a6f1cf90bb7..0a9c073827f3fb4ecd076626882f45886c69e092 100644
+--- a/google-modules/touch/common/goog_touch_interface.c
++++ b/google-modules/touch/common/goog_touch_interface.c
+@@ -2177,7 +2177,8 @@ static int panel_notifier_call(
+ 	return 0;
+ }
+ 
+-static int panel_bridge_attach(struct drm_bridge *bridge, enum drm_bridge_attach_flags flags)
++static int panel_bridge_attach(struct drm_bridge *bridge, struct drm_encoder *encoder,
++			       enum drm_bridge_attach_flags flags)
+ {
+ 	struct goog_touch_interface *gti =
+ 		container_of(bridge, struct goog_touch_interface, panel_bridge);
+@@ -2223,7 +2224,7 @@ static void panel_bridge_detach(struct drm_bridge *bridge)
+ 	}
+ }
+ 
+-static void panel_bridge_enable(struct drm_bridge *bridge)
++static void panel_bridge_enable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
+ {
+ 	struct goog_touch_interface *gti =
+ 		container_of(bridge, struct goog_touch_interface, panel_bridge);
+@@ -2236,7 +2237,7 @@ static void panel_bridge_enable(struct drm_bridge *bridge)
+ 	goog_set_display_state(gti, GTI_DISPLAY_STATE_ON);
+ }
+ 
+-static void panel_bridge_disable(struct drm_bridge *bridge)
++static void panel_bridge_disable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
+ {
+ 	struct goog_touch_interface *gti =
+ 		container_of(bridge, struct goog_touch_interface, panel_bridge);
+@@ -2318,8 +2319,8 @@ static void panel_bridge_mode_set(struct drm_bridge *bridge,
+ static const struct drm_bridge_funcs panel_bridge_funcs = {
+ 	.attach = panel_bridge_attach,
+ 	.detach = panel_bridge_detach,
+-	.enable = panel_bridge_enable,
+-	.disable = panel_bridge_disable,
++	.atomic_enable = panel_bridge_enable,
++	.atomic_disable = panel_bridge_disable,
+ 	.mode_set = panel_bridge_mode_set,
+ };
+ 
+@@ -2516,7 +2517,7 @@ int goog_get_config_name(struct device_node *node, int id, char *name, size_t si
+ 
+ 	err = of_property_read_string_index(node, "goog,config_names", id, &config_name);
+ 	if (err == 0) {
+-		strncpy(name, config_name, size);
++		strscpy(name, config_name, size);
+ 		pr_info("%s: found config name: %s\n", __func__, name);
+ 	} else {
+ 		pr_warn("%s: Fail to find config name!\n", __func__);
+@@ -2532,7 +2533,7 @@ int goog_get_test_limits_name(struct device_node *node, int id, char *name, size
+ 
+ 	err = of_property_read_string_index(node, "goog,test_limits_names", id, &limits_name);
+ 	if (err == 0) {
+-		strncpy(name, limits_name, size);
++		strscpy(name, limits_name, size);
+ 		pr_info("%s: found test limits name: %s\n", __func__, name);
+ 	} else {
+ 		pr_warn("%s: Fail to find test limits name!\n", __func__);
+diff --git a/google-modules/touch/common/heatmap.c b/google-modules/touch/common/heatmap.c
+index c3321a2750504ce8022784927b9f79c3bc810bac..8d966f1466c93bd446a2ded869467cebb10ad405 100644
+--- a/google-modules/touch/common/heatmap.c
++++ b/google-modules/touch/common/heatmap.c
+@@ -208,8 +208,6 @@ static const struct vb2_ops heatmap_queue_ops = {
+ 	.queue_setup        = heatmap_queue_setup,
+ 	.buf_queue          = heatmap_buffer_queue,
+ 	.stop_streaming     = stop_streaming,
+-	.wait_prepare       = vb2_ops_wait_prepare,
+-	.wait_finish        = vb2_ops_wait_finish,
+ };
+ 
+ static const struct vb2_queue heatmap_queue = {
+diff --git a/google-modules/touch/focaltech/ft3658/focaltech_core.c b/google-modules/touch/focaltech/ft3658/focaltech_core.c
+index a4e573ab3cd57fdfd31ecad1180edb0d172e3f54..278d956a2729654505856e49f974e5fe68d4f400 100644
+--- a/google-modules/touch/focaltech/ft3658/focaltech_core.c
++++ b/google-modules/touch/focaltech/ft3658/focaltech_core.c
+@@ -1111,7 +1111,7 @@ int fts_ts_set_bus_ref(struct fts_ts_data *ts, u16 ref, bool enable)
+     return result;
+ }
+ 
+-struct drm_connector *get_bridge_connector(struct drm_bridge *bridge)
++static struct drm_connector *get_bridge_connector(struct drm_bridge *bridge)
+ {
+     struct drm_connector *connector;
+     struct drm_connector_list_iter conn_iter;
+@@ -1135,7 +1135,8 @@ static bool bridge_is_lp_mode(struct drm_connector *connector)
+     return false;
+ }
+ 
+-static void panel_bridge_enable(struct drm_bridge *bridge)
++static void panel_bridge_enable(struct drm_bridge *bridge,
++		struct drm_atomic_commit *state)
+ {
+     struct fts_ts_data *ts =
+         container_of(bridge, struct fts_ts_data, panel_bridge);
+@@ -1144,7 +1145,8 @@ static void panel_bridge_enable(struct drm_bridge *bridge)
+         fts_ts_set_bus_ref(ts, FTS_TS_BUS_REF_SCREEN_ON, true);
+ }
+ 
+-static void panel_bridge_disable(struct drm_bridge *bridge)
++static void panel_bridge_disable(struct drm_bridge *bridge,
++		struct drm_atomic_commit *state)
+ {
+     struct fts_ts_data *ts =
+         container_of(bridge, struct fts_ts_data, panel_bridge);
+@@ -1183,9 +1185,13 @@ static void panel_bridge_mode_set(struct drm_bridge *bridge,
+     }
+ }
+ 
++#include <drm/drm_atomic_state_helper.h>
+ static const struct drm_bridge_funcs panel_bridge_funcs = {
+-    .enable = panel_bridge_enable,
+-    .disable = panel_bridge_disable,
++	.atomic_create_state = drm_atomic_helper_bridge_create_state,
++	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
++	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
++    .atomic_enable = panel_bridge_enable,
++    .atomic_disable = panel_bridge_disable,
+     .mode_set = panel_bridge_mode_set,
+ };
+ 
+diff --git a/google-modules/touch/focaltech/ft3658/focaltech_test/focaltech_test.c b/google-modules/touch/focaltech/ft3658/focaltech_test/focaltech_test.c
+index 59af01be5092cdd8bad2232f7946dd7f232b34d4..f29253a8122ab4dfabe2600a4db7490066f467d2 100644
+--- a/google-modules/touch/focaltech/ft3658/focaltech_test/focaltech_test.c
++++ b/google-modules/touch/focaltech/ft3658/focaltech_test/focaltech_test.c
+@@ -380,7 +380,7 @@ read_massdata_err:
+     return ret;
+ }
+ 
+-int read_mass_data_u16(u8 addr, int byte_num, int *buf)
++static int read_mass_data_u16(u8 addr, int byte_num, int *buf)
+ {
+     int ret = 0;
+     int i = 0;
+@@ -2616,15 +2616,6 @@ static const struct file_operations proc_test_int_fops = {
+ #endif
+ 
+ 
+-extern int fts_test_get_raw(int *raw, u8 tx, u8 rx);
+-extern int fts_test_get_baseline(int *raw,int *base_raw, u8 tx, u8 rx);
+-extern int fts_test_get_strength(u8 *base_raw, u16 base_raw_size);
+-extern int fts_test_get_uniformity_data(int *rawdata_linearity, u8 tx, u8 rx);
+-extern int fts_test_get_scap_raw(int *scap_raw, u8 tx, u8 rx, int *fwcheck);
+-extern int fts_test_get_scap_cb(int *scap_cb, u8 tx, u8 rx, int *fwcheck);
+-extern int fts_test_get_short(int *short_data, u8 tx, u8 rx);
+-extern int fts_test_get_noise(int *noise, u8 tx, u8 rx);
+-extern int fts_test_get_panel_differ(int *panel_differ, u8 tx, u8 rx);
+ 
+ /* Rawdata test */
+ static int proc_test_raw_show(struct seq_file *s, void *v)
+diff --git a/google-modules/touch/focaltech/ft3658/focaltech_test/focaltech_test.h b/google-modules/touch/focaltech/ft3658/focaltech_test/focaltech_test.h
+index 0977fd30ffac0bd044fce246eeca045f34330ff2..e1a10d99b6ebdffa7f4b7f0d0c5db18065f2e6ed 100644
+--- a/google-modules/touch/focaltech/ft3658/focaltech_test/focaltech_test.h
++++ b/google-modules/touch/focaltech/ft3658/focaltech_test/focaltech_test.h
+@@ -661,4 +661,15 @@ void fts_test_save_data(char *name, int code, int *data, int datacnt,
+     } \
+     printk(KERN_ERR "[FTS_TS/E][TEST]%s:"fmt"\n", __func__, ##args);\
+ } while (0)
++int fts_test_get_raw(int *raw, u8 tx, u8 rx);
++int fts_test_get_baseline(int *raw,int *base_raw, u8 tx, u8 rx);
++int fts_test_get_strength(u8 *base_raw, u16 base_raw_size);
++int fts_test_get_uniformity_data(int *rawdata_linearity, u8 tx, u8 rx);
++int fts_test_get_scap_raw(int *scap_raw, u8 tx, u8 rx, int *fwcheck);
++int fts_test_get_scap_cb(int *scap_cb, u8 tx, u8 rx, int *fwcheck);
++int fts_test_get_short(int *short_data, u8 tx, u8 rx);
++int fts_test_get_noise(int *noise, u8 tx, u8 rx);
++int fts_test_get_panel_differ(int *panel_differ, u8 tx, u8 rx);
++void transpose_raw(u8 *src, u8 *dist, int tx, int rx, bool big_endian);
++
+ #endif
+diff --git a/google-modules/touch/focaltech/ft3658/focaltech_test/supported_ic/focaltech_test_ft3658u.c b/google-modules/touch/focaltech/ft3658/focaltech_test/supported_ic/focaltech_test_ft3658u.c
+index 719dc2920622c765835bc94b0b2af3b011c6036f..c8f5d4694a96638a28b212de9883a1fabd1b26f9 100644
+--- a/google-modules/touch/focaltech/ft3658/focaltech_test/supported_ic/focaltech_test_ft3658u.c
++++ b/google-modules/touch/focaltech/ft3658/focaltech_test/supported_ic/focaltech_test_ft3658u.c
+@@ -266,7 +266,7 @@ static int short_test_ch_to_ch(
+ /*
+  * start_scan - start to scan a frame
+  */
+-int ft5652_start_scan(int frame_num)
++static int ft5652_start_scan(int frame_num)
+ {
+     int ret = 0;
+     u8 addr = 0;
