@@ -103,6 +103,31 @@ index 08a5f61..61e8c4a 100644
  	unsigned char vid[MAX_VID_LEN];
  	naming_info_t *info = NULL;
  	char *cid_info = NULL;
+diff --git a/google-modules/wlan/bcm4389/dhd_custom_google.c b/google-modules/wlan/bcm4389/dhd_custom_google.c
+index 520712b..6d676cc 100644
+--- a/google-modules/wlan/bcm4389/dhd_custom_google.c
++++ b/google-modules/wlan/bcm4389/dhd_custom_google.c
+@@ -574,6 +574,11 @@ dhd_wifi_init_gpio(void)
+ 		WIFI_WLAN_HOST_WAKE_PROPNAME, 0);
+ 	DHD_INFO(("%s: gpio_wlan_host_wake : %d\n", __FUNCTION__, wlan_host_wake_up));
+ 
++	if (!gpio_is_valid(wlan_host_wake_up)) {
++		DHD_ERROR(("%s: Invalid gpio pin : %d\n", __FUNCTION__, wlan_host_wake_up));
++		return -ENODEV;
++	}
++
+ 	if (gpio_request_one(wlan_host_wake_up, GPIOF_IN, "WLAN_HOST_WAKE")) {
+ 		DHD_ERROR(("%s: Failed to request gpio %d for WLAN_HOST_WAKE\n",
+ 			__FUNCTION__, wlan_host_wake_up));
+@@ -657,7 +662,7 @@ dhd_wlan_set_carddetect(int val)
+ #endif /* EXYNOS_PCIE_RC_ONOFF */
+ 
+ 	if (val) {
+-		exynos_pcie_pm_resume(pcie_ch_num);
++		return exynos_pcie_pm_resume(pcie_ch_num);
+ 	} else {
+ 		printk(KERN_INFO "%s Ignore carddetect: %d\n", __FUNCTION__, val);
+ 	}
 diff --git a/google-modules/wlan/bcm4389/dhd_dbg_ring.c b/google-modules/wlan/bcm4389/dhd_dbg_ring.c
 index 2a59c03..c3a10c6 100644
 --- a/google-modules/wlan/bcm4389/dhd_dbg_ring.c
@@ -377,6 +402,26 @@ index 8905707..c3cb674 100644
  
  	DHD_TRACE(("%s: d2h_dma_indx_rd_buf %p, d2h_dma_indx_wr_buf %p\n",
  		__FUNCTION__, (uint32 *)(dhd->prot->d2h_dma_indx_rd_buf.va),
+diff --git a/google-modules/wlan/bcm4389/dhd_pcie_linux.c b/google-modules/wlan/bcm4389/dhd_pcie_linux.c
+index 93b8038..9f0edf8 100644
+--- a/google-modules/wlan/bcm4389/dhd_pcie_linux.c
++++ b/google-modules/wlan/bcm4389/dhd_pcie_linux.c
+@@ -2190,8 +2190,13 @@ int dhdpcie_init(struct pci_dev *pdev)
+ 		if (bus->dev->bus) {
+ 			/* self member of structure pci_bus is bridge device as seen by parent */
+ 			bus->rc_dev = bus->dev->bus->self;
+-			DHD_ERROR(("%s: rc_dev from dev->bus->self (%x:%x) is %pK\n", __FUNCTION__,
+-				bus->rc_dev->vendor, bus->rc_dev->device, bus->rc_dev));
++			if (bus->rc_dev) {
++				DHD_ERROR(("%s: rc_dev from dev->bus->self (%x:%x) is %pK\n",
++					__FUNCTION__, bus->rc_dev->vendor, bus->rc_dev->device,
++					bus->rc_dev));
++			} else {
++				DHD_ERROR(("%s: dev->bus->self is NULL\n", __FUNCTION__));
++			}
+ 		} else {
+ 			DHD_ERROR(("%s: unable to get rc_dev as dev->bus is NULL\n", __FUNCTION__));
+ 		}
 diff --git a/google-modules/wlan/bcm4389/dhd_rtt.c b/google-modules/wlan/bcm4389/dhd_rtt.c
 index 3cedb61..b271a8a 100644
 --- a/google-modules/wlan/bcm4389/dhd_rtt.c

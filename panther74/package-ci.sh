@@ -185,6 +185,39 @@ stage_modules() {
     echo "tipc_diag.ko" >> "$out_mod_dir/modules.load"
   fi
 
+  # Topologically sort modules.load against modules.dep (stable post-order DFS)
+  python3 - "$out_mod_dir/modules.dep" "$out_mod_dir/modules.load" "$part" <<'PY'
+import pathlib, sys
+dep_file, load_file, part = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+deps = {}
+for line in dep_file.read_text().splitlines():
+    if ":" not in line:
+        continue
+    lhs, rhs = line.split(":", 1)
+    k = pathlib.Path(lhs.strip()).name
+    deps[k] = [pathlib.Path(x).name for x in rhs.split() if x.strip()]
+orig = [l.strip() for l in load_file.read_text().splitlines() if l.strip()]
+present = set(orig)
+ordered, visiting, visited = [], set(), set()
+def visit(m):
+    if m in visited:
+        return
+    if m in visiting:
+        return
+    visiting.add(m)
+    for d in deps.get(m, ()):
+        if d in present and d not in visited:
+            visit(d)
+    visiting.remove(m)
+    visited.add(m)
+    ordered.append(m)
+for m in orig:
+    visit(m)
+moved = sum(1 for a, b in zip(orig, ordered) if a != b)
+load_file.write_text("\n".join(ordered) + ("\n" if ordered else ""))
+print(f"Toposorted {part}/modules.load: {len(ordered)} entries ({moved} positions updated)")
+PY
+
   cp "$blocklist_file" "$out_mod_dir/modules.blocklist"
   chmod 0755 "$out_mod_dir"
   chmod 0644 "$out_mod_dir"/*
@@ -275,7 +308,6 @@ build_ext4_dlkm() {
     echo "SELinux xattr verification failed for $part modules.load: $check_meta" >&2
     exit 1
   }
-  local first_ko
   shopt -s nullglob
   local stage_kos=("$stage_dir/lib/modules"/*.ko)
   first_ko=$(basename "${stage_kos[0]}")
@@ -373,6 +405,77 @@ build_ext4_dlkm system_dlkm "$sdlkm_stage" "$out/system_dlkm.raw.img" 3427 \
   "u:object_r:system_dlkm_file:s0" \
   "u:object_r:system_dlkm_file:s0" \
   "u:object_r:system_dlkm_file:s0"
+
+# 7b. Cross-partition depmod symbol & transitive dependency closure verification
+echo "Verifying cross-partition depmod symbol and dependency closure..."
+union_root="$dtbo_work/dep_union"
+union_mod="$union_root/lib/modules/$krel"
+rm -rf "$union_root"
+mkdir -p "$union_mod/extra"
+cp "$vkb_stage/lib/modules"/*.ko "$union_mod/extra/"
+cp "$sdlkm_stage/lib/modules"/*.ko "$union_mod/extra/"
+cp "$vdlkm_stage/lib/modules"/*.ko "$union_mod/extra/"
+: > "$union_mod/modules.order"
+cp "$kout/modules.builtin" "$union_mod/modules.builtin" 2>/dev/null || : > "$union_mod/modules.builtin"
+cp "$kout/modules.builtin.modinfo" "$union_mod/modules.builtin.modinfo" 2>/dev/null || : > "$union_mod/modules.builtin.modinfo"
+depmod_err=$(depmod -e -b "$union_root" -F "$kout/System.map" "$krel" 2>&1 || true)
+if grep -q "needs unknown symbol" <<< "$depmod_err"; then
+  echo "ERROR: Unknown symbols found in staged modules:" >&2
+  echo "$depmod_err" >&2
+  exit 1
+fi
+python3 - "$union_mod/modules.dep" "$vkb_stage/lib/modules" "$sdlkm_stage/lib/modules" "$vdlkm_stage/lib/modules" "$vdlkm_stage/etc" <<'PY'
+import pathlib, re, sys
+dep_file = pathlib.Path(sys.argv[1])
+vkb_dir, sdlkm_dir, vdlkm_dir, vdlkm_etc = [pathlib.Path(p) for p in sys.argv[2:6]]
+deps = {}
+for line in dep_file.read_text().splitlines():
+    if ":" not in line:
+        continue
+    lhs, rhs = line.split(":", 1)
+    deps[pathlib.Path(lhs.strip()).name] = [pathlib.Path(x).name for x in rhs.split() if x.strip()]
+
+parts = [
+    ("vendor_kernel_boot", vkb_dir),
+    ("system_dlkm", sdlkm_dir),
+    ("vendor_dlkm", vdlkm_dir),
+]
+avail = set()
+errors = []
+for pname, pdir in parts:
+    p_kos = {p.name for p in pdir.glob("*.ko")}
+    avail |= p_kos
+    load = [l.strip() for l in (pdir / "modules.load").read_text().splitlines() if l.strip()]
+    idx = {m: i for i, m in enumerate(load)}
+    # Check intra-partition ordering
+    for m in load:
+        for d in deps.get(m, ()):
+            if d not in avail:
+                errors.append(f"[{pname}] {m} missing dep {d} (not in {pname} or earlier partition)")
+            if d in idx and idx[d] > idx[m]:
+                errors.append(f"[{pname}] out-of-order: {m} (idx {idx[m]}) before dep {d} (idx {idx[d]})")
+    # Check all .ko files in partition have transitive deps available
+    for m in sorted(p_kos):
+        for d in deps.get(m, ()):
+            if d not in avail:
+                errors.append(f"[{pname}] staged module {m} missing dep {d}")
+
+# Check Panther init.insmod.*.cfg modules exist in avail
+for cfg in sorted(vdlkm_etc.glob("init.insmod.*.cfg")):
+    for m in re.findall(r"modprobe\|([^\s]+)", cfg.read_text()):
+        bn = pathlib.Path(m).name
+        if bn in avail:
+            for d in deps.get(bn, ()):
+                if d not in avail:
+                    errors.append(f"[{cfg.name}] {bn} missing dep {d}")
+
+if errors:
+    print("Cross-partition dependency closure errors:", file=sys.stderr)
+    for e in errors[:50]:
+        print(" ", e, file=sys.stderr)
+    sys.exit(1)
+print(f"Cross-partition depmod closure PASSED ({len(avail)} unique .ko files, 0 missing deps, 0 ordering violations)")
+PY
 
 # 8. Write manifest.json with hashes and metadata
 python3 - "$out" "$krel" "$vermagic" <<'PY'

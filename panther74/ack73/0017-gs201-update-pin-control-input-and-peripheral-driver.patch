@@ -801,10 +801,91 @@ index a28306f..9f53cef 100644
  		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
  			pdev->name);
 diff --git a/google-modules/soc/gs/drivers/spi/spi-s3c64xx.c b/google-modules/soc/gs/drivers/spi/spi-s3c64xx.c
-index b7b823c..33299c3 100644
+index b7b823c..09ac4fe 100644
 --- a/google-modules/soc/gs/drivers/spi/spi-s3c64xx.c
 +++ b/google-modules/soc/gs/drivers/spi/spi-s3c64xx.c
-@@ -1810,9 +1810,10 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
+@@ -627,6 +627,23 @@ static void enable_datapath(struct s3c64xx_spi_driver_data *sdd,
+ 	writel(chcfg, regs + S3C64XX_SPI_CH_CFG);
+ }
+ 
++static inline void enable_cs_gpio(struct s3c64xx_spi_driver_data *sdd,
++				  struct spi_device *spi)
++{
++	struct s3c64xx_spi_csinfo *cs = spi->controller_data;
++
++	if (sdd->tgl_spi && sdd->tgl_spi != spi) {
++		if (spi_get_csgpiod(sdd->tgl_spi, 0))
++			gpiod_set_value_cansleep(spi_get_csgpiod(sdd->tgl_spi, 0), 0);
++	}
++
++	if (spi_get_csgpiod(spi, 0)) {
++		gpiod_set_value_cansleep(spi_get_csgpiod(spi, 0), 1);
++		if (cs->cs_delay)
++			udelay(cs->cs_delay);
++	}
++}
++
+ static inline void enable_cs(struct s3c64xx_spi_driver_data *sdd,
+ 			     struct spi_device *spi)
+ {
+@@ -636,8 +653,6 @@ static inline void enable_cs(struct s3c64xx_spi_driver_data *sdd,
+ 		if (sdd->tgl_spi != spi) { /* if last mssg on diff device */
+ 			/* Deselect the last toggled device */
+ 			cs = sdd->tgl_spi->controller_data;
+-			if (spi_get_csgpiod(spi, 0))
+-				gpiod_set_value(spi_get_csgpiod(spi, 0), 0);
+ 			/* Quiesce the signals */
+ 			writel(spi->mode & SPI_CS_HIGH ?
+ 				0 : S3C64XX_SPI_SLAVE_SIG_INACT,
+@@ -647,11 +662,6 @@ static inline void enable_cs(struct s3c64xx_spi_driver_data *sdd,
+ 	}
+ 
+ 	cs = spi->controller_data;
+-	if (spi_get_csgpiod(spi, 0)) {
+-		gpiod_set_value(spi_get_csgpiod(spi, 0), 1);
+-		if (cs->cs_delay)
+-			udelay(cs->cs_delay);
+-	}
+ 
+ 	if (cs->cs_mode == AUTO_CS_MODE) {
+ 		/* Set auto chip selection */
+@@ -753,7 +763,7 @@ static inline void disable_cs(struct s3c64xx_spi_driver_data *sdd,
+ 		sdd->tgl_spi = NULL;
+ 
+ 	if (spi_get_csgpiod(spi, 0))
+-		gpiod_set_value(spi_get_csgpiod(spi, 0), 0);
++		gpiod_set_value_cansleep(spi_get_csgpiod(spi, 0), 0);
+ 
+ 	if (cs->cs_mode != AUTO_CS_MODE) {
+ 		/* Quiesce the signals */
+@@ -1048,6 +1058,8 @@ try_transfer:
+ 				use_dma = 1;
+ 		}
+ 
++		enable_cs_gpio(sdd, spi);
++
+ 		spin_lock_irqsave(&sdd->lock, flags);
+ 
+ 		/* Pending only which is to be done */
+@@ -1326,7 +1338,7 @@ static int s3c64xx_spi_setup(struct spi_device *spi)
+ 		 * b/181043058 for more details.
+ 		 */
+ 		if (spi_get_csgpiod(spi, 0))
+-			gpiod_set_raw_value(spi_get_csgpiod(spi, 0), 0);
++			gpiod_set_raw_value_cansleep(spi_get_csgpiod(spi, 0), 0);
+ 	}
+ 
+ #ifdef CONFIG_PM
+@@ -1355,7 +1367,7 @@ setup_exit:
+ 		 * b/181043058 for more details.
+ 		 */
+ 		if (spi_get_csgpiod(spi, 0))
+-			gpiod_set_raw_value(spi_get_csgpiod(spi, 0), 0);
++			gpiod_set_raw_value_cansleep(spi_get_csgpiod(spi, 0), 0);
+ 	}
+ 
+ 	spi_set_ctldata(spi, NULL);
+@@ -1810,9 +1822,10 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
  	pm_runtime_put_sync(&pdev->dev);
  #endif
  

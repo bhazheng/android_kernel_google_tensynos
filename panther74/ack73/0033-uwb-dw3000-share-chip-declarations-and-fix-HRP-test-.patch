@@ -213,10 +213,20 @@ index 9d8aef9d4de58cdf8b080ebb62ba145385a7d1a1..c3b3460864a7ff2237bb6e6259638614
  	return 0;
  }
 diff --git a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_spi.c b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_spi.c
-index e1196227dd7ff4ba9cea1a02028bf0792ab56f12..53558dd553663e02296ed69183e213bde5157c44 100644
+index e119622..4c724da 100644
 --- a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_spi.c
 +++ b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_spi.c
-@@ -113,8 +113,7 @@ static int dw3000_spi_probe(struct spi_device *spi)
+@@ -102,7 +102,8 @@ static int dw3000_spi_probe(struct spi_device *spi)
+ 	dw->lna_pa_mode = (s8)dw3000_lna_pa_mode;
+ #if (KERNEL_VERSION(4, 13, 0) <= LINUX_VERSION_CODE)
+ #if (KERNEL_VERSION(5, 9, 0) <= LINUX_VERSION_CODE)
+-	dw->spi_pid = spi->controller->kworker->task->pid;
++	if (spi->controller->kworker && spi->controller->kworker->task)
++		dw->spi_pid = spi->controller->kworker->task->pid;
+ #else
+ 	dw->spi_pid = spi->controller->kworker.task->pid;
+ #endif
+@@ -113,8 +114,7 @@ static int dw3000_spi_probe(struct spi_device *spi)
  	dw->current_operational_state = DW3000_OP_STATE_OFF;
  	init_waitqueue_head(&dw->operational_state_wq);
  	/* Initialization of the idle timer for wakeup. */

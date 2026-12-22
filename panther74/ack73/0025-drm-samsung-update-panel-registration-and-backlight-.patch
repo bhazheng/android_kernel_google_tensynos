@@ -40,7 +40,7 @@ index c4fe5f8f2d8acc9446ec84453b26e1bf366663db..f9a85d7cd00b58f0d5a1f6db45d51ae9
  	spanel->hw_vrefresh = 60;
  	spanel->hw_idle_vrefresh = 0;
 diff --git a/google-modules/display/samsung/panel/panel-samsung-drv.c b/google-modules/display/samsung/panel/panel-samsung-drv.c
-index 1249f6b10bad73edeb7bb55e56dbb5d01ce05ab7..09c6a2e43d535738bd3fcbb79cade1a239591453 100644
+index 1249f6b..392ae8c 100644
 --- a/google-modules/display/samsung/panel/panel-samsung-drv.c
 +++ b/google-modules/display/samsung/panel/panel-samsung-drv.c
 @@ -10,6 +10,7 @@
@@ -60,6 +60,59 @@ index 1249f6b10bad73edeb7bb55e56dbb5d01ce05ab7..09c6a2e43d535738bd3fcbb79cade1a2
  
  static void exynos_panel_set_backlight_state(struct exynos_panel *ctx,
  					enum exynos_panel_state panel_state);
+@@ -626,19 +627,19 @@ int exynos_panel_reset(struct exynos_panel *ctx)
+ 
+ 	delay = timing_ms[PANEL_RESET_TIMING_HIGH] ?: 5;
+ 	if (delay > 0) {
+-		gpiod_set_value(ctx->reset_gpio, 1);
++		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+ 		dev_dbg(ctx->dev, "reset=H, delay: %dms\n", delay);
+ 		delay *= 1000;
+ 		usleep_range(delay, delay + 10);
+ 	}
+ 
+-	gpiod_set_value(ctx->reset_gpio, 0);
++	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+ 	delay = timing_ms[PANEL_RESET_TIMING_LOW] ?: 5;
+ 	dev_dbg(ctx->dev, "reset=L, delay: %dms\n", delay);
+ 	delay *= 1000;
+ 	usleep_range(delay, delay + 10);
+ 
+-	gpiod_set_value(ctx->reset_gpio, 1);
++	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+ 	delay = timing_ms[PANEL_RESET_TIMING_INIT] ?: 10;
+ 	dev_dbg(ctx->dev, "reset=H, delay: %dms\n", delay);
+ 	delay *= 1000;
+@@ -666,7 +667,7 @@ static void _exynos_panel_set_vddd_voltage(struct exynos_panel *ctx, bool is_lp)
+ 
+ 		if (ctx->vddd_gpio_fixed_level != GPIO_LEVEL_UNSPECIFIED)
+ 			gpio_level = ctx->vddd_gpio_fixed_level;
+-		gpiod_set_value(ctx->vddd_gpio, gpio_level);
++		gpiod_set_value_cansleep(ctx->vddd_gpio, gpio_level);
+ 		dev_dbg(ctx->dev, "%s: is_lp: %d, vddd_gpio: %d\n", __func__, is_lp, gpio_level);
+ 	} else {
+ 		u32 uv = is_lp ? ctx->vddd_lp_uV : ctx->vddd_normal_uV;
+@@ -741,7 +742,7 @@ static int _exynos_panel_set_power(struct exynos_panel *ctx, bool on)
+ 
+ 	if (on) {
+ 		if (!IS_ERR_OR_NULL(ctx->enable_gpio)) {
+-			gpiod_set_value(ctx->enable_gpio, 1);
++			gpiod_set_value_cansleep(ctx->enable_gpio, 1);
+ 			usleep_range(10000, 11000);
+ 		}
+ 		reg_ctrl = IS_VALID_PANEL_REG_ID(ctx->desc->reg_ctrl_enable[0].id) ?
+@@ -749,9 +750,9 @@ static int _exynos_panel_set_power(struct exynos_panel *ctx, bool on)
+ 	} else {
+ 		exynos_panel_pre_power_off(ctx);
+ 		if (!IS_ERR_OR_NULL(ctx->reset_gpio))
+-			gpiod_set_value(ctx->reset_gpio, 0);
++			gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+ 		if (!IS_ERR_OR_NULL(ctx->enable_gpio))
+-			gpiod_set_value(ctx->enable_gpio, 0);
++			gpiod_set_value_cansleep(ctx->enable_gpio, 0);
+ 		reg_ctrl = IS_VALID_PANEL_REG_ID(ctx->desc->reg_ctrl_disable[0].id) ?
+ 			ctx->desc->reg_ctrl_disable : default_ctrl_disable;
+ 	}
 @@ -777,7 +778,7 @@ int exynos_panel_set_power(struct exynos_panel *ctx, bool on)
  		return ret;
  	}
@@ -69,6 +122,15 @@ index 1249f6b10bad73edeb7bb55e56dbb5d01ce05ab7..09c6a2e43d535738bd3fcbb79cade1a2
  
  	return 0;
  }
+@@ -827,7 +828,7 @@ static void exynos_panel_pre_power_off(struct exynos_panel *ctx)
+ 
+ static void exynos_panel_handoff(struct exynos_panel *ctx)
+ {
+-	ctx->enabled = gpiod_get_raw_value(ctx->reset_gpio) > 0;
++	ctx->enabled = gpiod_get_raw_value_cansleep(ctx->reset_gpio) > 0;
+ 	_exynos_panel_set_vddd_voltage(ctx, false);
+ 	if (ctx->enabled) {
+ 		dev_info(ctx->dev, "panel enabled at boot\n");
 @@ -1335,7 +1336,7 @@ static int exynos_update_status(struct backlight_device *bl)
  		ctx->is_brightness_initialized = true;
  	}
@@ -113,6 +175,15 @@ index 1249f6b10bad73edeb7bb55e56dbb5d01ce05ab7..09c6a2e43d535738bd3fcbb79cade1a2
  {
  	struct exynos_drm_connector *exynos_connector = to_exynos_connector(connector);
  	struct exynos_panel *ctx = exynos_connector_to_panel(exynos_connector);
+@@ -3301,7 +3302,7 @@ static int exynos_reset_panel(struct exynos_panel *ctx)
+ 		return -EPERM;
+ 	}
+ 
+-	gpiod_set_value(ctx->reset_gpio, 0);
++	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+ 	pr_info("reset_panel: pull reset_gpio to low to reset panel\n");
+ 
+ 	return 0;
 @@ -4107,7 +4108,7 @@ static void exynos_panel_node_attach(struct exynos_drm_connector *exynos_connect
  	struct exynos_panel *ctx = exynos_connector_to_panel(exynos_connector);
  	struct drm_connector *connector = &exynos_connector->base;

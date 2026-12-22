@@ -19,34 +19,38 @@ index c2a4ba7..d3e296f 100644
  		if (ret) {
  			mif_err("copy_to_user() error:%d\n", ret);
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c b/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c
-index caa9ffc..b767b97 100644
+index caa9ffc..e8a9f3d 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c
-@@ -534,19 +534,19 @@ static void tpmon_set_gro(struct tpmon_data *data)
+@@ -534,19 +534,22 @@ static void tpmon_set_gro(struct tpmon_data *data)
  		for (i = 0; i < ppa->num_queue; i++) {
  			struct pktproc_queue *q = ppa->q[i];
  
 -			q->netdev.gro_flush_timeout = timeout;
-+			q->netdev->gro_flush_timeout = timeout;
++			if (q && q->netdev)
++				q->netdev->gro_flush_timeout = timeout;
  		}
- 	} else {
+-	} else {
 -		mld->dummy_net.gro_flush_timeout = timeout;
++	} else if (mld->dummy_net) {
 +		mld->dummy_net->gro_flush_timeout = timeout;
  	}
  #else
 -	mld->dummy_net.gro_flush_timeout = timeout;
-+	mld->dummy_net->gro_flush_timeout = timeout;
++	if (mld->dummy_net)
++		mld->dummy_net->gro_flush_timeout = timeout;
  #endif
  
  #if IS_ENABLED(CONFIG_EXYNOS_DIT)
  	if (dit_get_netdev()) {
  		dit_get_netdev()->gro_flush_timeout = timeout;
 -		mld->dummy_net.gro_flush_timeout = 0;
-+		mld->dummy_net->gro_flush_timeout = 0;
++		if (mld->dummy_net)
++			mld->dummy_net->gro_flush_timeout = 0;
  	}
  #endif
  
-@@ -1695,7 +1695,7 @@ int tpmon_create(struct platform_device *pdev, struct link_device *ld)
+@@ -1695,7 +1698,7 @@ int tpmon_create(struct platform_device *pdev, struct link_device *ld)
  	struct mem_link_device *mld = ld_to_mem_link_device(ld);
  	int ret = 0;
  #if IS_ENABLED(CONFIG_CPU_FREQ)
@@ -55,7 +59,7 @@ index caa9ffc..b767b97 100644
  #endif
  
  	if (!np) {
-@@ -1723,7 +1723,10 @@ int tpmon_create(struct platform_device *pdev, struct link_device *ld)
+@@ -1723,7 +1726,10 @@ int tpmon_create(struct platform_device *pdev, struct link_device *ld)
  	INIT_LIST_HEAD(&tpmon->net_node_list);
  
  #if IS_ENABLED(CONFIG_CPU_FREQ)
@@ -93,7 +97,7 @@ index 4695371..9575bda 100644
  	dev_set_drvdata(dev, dc);
  
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c b/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c
-index 31e2b00..179822e 100644
+index 31e2b00..8a7c4cd 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c
 @@ -28,6 +28,7 @@
@@ -145,7 +149,7 @@ index 31e2b00..179822e 100644
  
  	napi_synchronize(&mld->mld_napi);
 -	mif_info("%s\n", netdev_name(&mld->dummy_net));
-+	mif_info("%s\n", netdev_name(mld->dummy_net));
++	mif_info("%s\n", mld->dummy_net ? netdev_name(mld->dummy_net) : "(null)");
  }
  
  static int link_start_normal_boot(struct link_device *ld, struct io_device *iod)
@@ -177,25 +181,31 @@ index 31e2b00..179822e 100644
  	if (!ld->rx_wq) {
  		mif_err("%s: ERR! fail to create rx_wq\n", ld->name);
  		return -ENOMEM;
-@@ -3282,7 +3284,7 @@ static ssize_t rx_napi_list_show(struct device *dev,
+@@ -3282,7 +3284,9 @@ static ssize_t rx_napi_list_show(struct device *dev,
  	ssize_t count = 0;
  
  	modem = (struct modem_data *)dev->platform_data;
 -	netdev = &modem->mld->dummy_net;
++	if (!modem || !modem->mld || !modem->mld->dummy_net)
++		return 0;
 +	netdev = modem->mld->dummy_net;
  
  	count += scnprintf(&buf[count], PAGE_SIZE - count, "[%s's napi_list]\n",
  		netdev_name(netdev));
-@@ -3342,7 +3344,7 @@ static ssize_t rx_poll_count_show(struct device *dev,
+@@ -3341,8 +3345,11 @@ static ssize_t rx_poll_count_show(struct device *dev,
+ 	modem = (struct modem_data *)dev->platform_data;
  	mld = modem->mld;
  
++	if (!mld || !mld->dummy_net)
++		return 0;
++
  	return sysfs_emit(buf, "%s: %d\n",
 -			netdev_name(&mld->dummy_net), mld->rx_poll_count);
 +			netdev_name(mld->dummy_net), mld->rx_poll_count);
  }
  
  static ssize_t rx_poll_count_store(struct device *dev,
-@@ -3868,13 +3870,9 @@ static int init_shmem_maps(u32 link_type, struct modem_data *modem,
+@@ -3868,13 +3875,9 @@ static int init_shmem_maps(u32 link_type, struct modem_data *modem,
  	}
  
  	if (ld->sbd_ipc) {
@@ -211,7 +221,7 @@ index 31e2b00..179822e 100644
  
  		err = create_sbd_link_device(ld,
  				&mld->sbd_link_dev, mld->base, mld->size);
-@@ -4165,8 +4163,10 @@ struct link_device *create_link_device(struct platform_device *pdev, u32 link_ty
+@@ -4165,8 +4168,10 @@ struct link_device *create_link_device(struct platform_device *pdev, u32 link_ty
  	if (err)
  		goto error;
  
@@ -224,7 +234,7 @@ index 31e2b00..179822e 100644
  	napi_enable(&mld->mld_napi);
  
  	INIT_LIST_HEAD(&ld->list);
-@@ -4200,8 +4200,7 @@ struct link_device *create_link_device(struct platform_device *pdev, u32 link_ty
+@@ -4200,8 +4205,7 @@ struct link_device *create_link_device(struct platform_device *pdev, u32 link_ty
  	msb_queue_head_init(&mld->msb_rxq);
  	msb_queue_head_init(&mld->msb_log);
  
@@ -234,7 +244,7 @@ index 31e2b00..179822e 100644
  
  	INIT_WORK(&mld->page_reclaim_work, bootdump_oom_handler_work);
  
-@@ -4327,8 +4326,7 @@ struct link_device *create_link_device(struct platform_device *pdev, u32 link_ty
+@@ -4327,8 +4331,7 @@ struct link_device *create_link_device(struct platform_device *pdev, u32 link_ty
  		mif_err("pktproc_create_ul() error %d\n", err);
  		goto error;
  	}
@@ -244,7 +254,7 @@ index 31e2b00..179822e 100644
  #endif
  
  #if IS_ENABLED(CONFIG_CPIF_TP_MONITOR)
-@@ -4360,6 +4358,11 @@ struct link_device *create_link_device(struct platform_device *pdev, u32 link_ty
+@@ -4360,6 +4363,11 @@ struct link_device *create_link_device(struct platform_device *pdev, u32 link_ty
  	return ld;
  
  error:
@@ -270,7 +280,7 @@ index cf68e35..35244be 100644
  	unsigned int rx_int_enable;
  	unsigned int rx_int_count;
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/link_device_pcie_iommu.c b/google-modules/soc/gs/drivers/soc/google/cpif/link_device_pcie_iommu.c
-index a78e60d..e5911d0 100644
+index a78e60d..bf65438 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/link_device_pcie_iommu.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_device_pcie_iommu.c
 @@ -104,10 +104,7 @@ void cpif_pcie_iommu_reset(struct pktproc_queue *q)
@@ -314,7 +324,17 @@ index a78e60d..e5911d0 100644
  		unsigned long map_size, tailroom;
  		int ret;
  
-@@ -166,29 +162,21 @@ void *cpif_pcie_iommu_map_va(struct pktproc_queue *q, unsigned long src_pa,
+@@ -153,6 +149,9 @@ void *cpif_pcie_iommu_map_va(struct pktproc_queue *q, unsigned long src_pa,
+ 		if (ret) {
+ 			mif_err("map failure idx:%u src_pa:0x%lX va:0x%p size:0x%lX\n",
+ 				ioc->map_idx, ioc->map_src_pa, ioc->map_page_va, map_size);
++			ioc->map_src_pa = 0;
++			ioc->map_page_va = NULL;
++			page_frag_free(frag);
+ 			return NULL;
+ 		}
+ 		ioc->mapped_cnt++;
+@@ -166,29 +165,21 @@ void *cpif_pcie_iommu_map_va(struct pktproc_queue *q, unsigned long src_pa,
  
  set_map:
  		ioc->map_src_pa = src_pa;
@@ -350,7 +370,7 @@ index a78e60d..e5911d0 100644
  
  void cpif_pcie_iommu_try_ummap_va(struct pktproc_queue *q, unsigned long src_pa,
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.c b/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.c
-index 948bfdc..c71c8a2 100644
+index 948bfdc..5b391f7 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.c
 @@ -2072,8 +2072,12 @@ int pktproc_create(struct platform_device *pdev, struct mem_link_device *mld,
@@ -368,13 +388,15 @@ index 948bfdc..c71c8a2 100644
  			napi_enable(&q->napi);
  			q->napi_ptr = &q->napi;
  		} else {
-@@ -2142,6 +2146,11 @@ create_error:
+@@ -2142,6 +2146,13 @@ create_error:
  		if (!ppa->q[i])
  			continue;
  
 +		if (ppa->q[i]->netdev) {
-+			napi_disable(&ppa->q[i]->napi);
-+			netif_napi_del(&ppa->q[i]->napi);
++			if (ppa->q[i]->napi_ptr == &ppa->q[i]->napi) {
++				napi_disable(&ppa->q[i]->napi);
++				netif_napi_del(&ppa->q[i]->napi);
++			}
 +			free_netdev(ppa->q[i]->netdev);
 +		}
  		if (ppa->q[i]->manager)

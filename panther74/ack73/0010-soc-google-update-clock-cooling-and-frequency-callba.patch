@@ -419,6 +419,18 @@ index 5e67ec2..3072cef 100644
  }
  
  module_init(debug_reboot_init);
+diff --git a/google-modules/soc/gs/drivers/soc/google/Kconfig b/google-modules/soc/gs/drivers/soc/google/Kconfig
+index 4a48023..90dd359 100644
+--- a/google-modules/soc/gs/drivers/soc/google/Kconfig
++++ b/google-modules/soc/gs/drivers/soc/google/Kconfig
+@@ -15,6 +15,7 @@ config SOC_GS101
+ config SOC_GS201
+ 	bool "Google GS201"
+ 	depends on SOC_GOOGLE
++	select CRC_CCITT
+ 
+ config BOARD_SLIDER
+ 	bool "Google Slider Board"
 diff --git a/google-modules/soc/gs/drivers/thermal/google/gs101_spmic_thermal.c b/google-modules/soc/gs/drivers/thermal/google/gs101_spmic_thermal.c
 index cbb1d94..2b42406 100644
 --- a/google-modules/soc/gs/drivers/thermal/google/gs101_spmic_thermal.c

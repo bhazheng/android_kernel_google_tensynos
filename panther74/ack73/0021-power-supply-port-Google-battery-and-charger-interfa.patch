@@ -6,9 +6,63 @@ Subject: [PATCH 21/38] power: supply: port Google battery and charger
 
 
 diff --git a/google-modules/bms/google_battery.c b/google-modules/bms/google_battery.c
-index b68d106..7d2e1ba 100644
+index b68d106..f426f22 100644
 --- a/google-modules/bms/google_battery.c
 +++ b/google-modules/bms/google_battery.c
+@@ -1068,7 +1068,7 @@ static int psy_changed(struct notifier_block *nb,
+ 
+ 	if (action == PSY_EVENT_PROP_CHANGED &&
+ 	    (!strcmp(psy->desc->name, batt_drv->fg_psy_name))) {
+-		mod_delayed_work(system_wq, &batt_drv->batt_work, 0);
++		mod_delayed_work(system_percpu_wq, &batt_drv->batt_work, 0);
+ 	}
+ 
+ 	return NOTIFY_OK;
+@@ -5844,7 +5844,7 @@ static int batt_chg_logic(struct batt_drv *batt_drv)
+ 		/* released in battery_work() */
+ 		__pm_stay_awake(batt_drv->poll_ws);
+ 		batt_drv->batt_fast_update_cnt = BATT_WORK_FAST_RETRY_CNT;
+-		mod_delayed_work(system_wq, &batt_drv->batt_work,
++		mod_delayed_work(system_percpu_wq, &batt_drv->batt_work,
+ 				 msecs_to_jiffies(BATT_WORK_FAST_RETRY_MS));
+ 
+ 		/* TODO: move earlier and include the change to the curve */
+@@ -6866,7 +6866,7 @@ static ssize_t debug_set_pairing_state(struct file *filp,
+ 
+ 	if (val == BATT_PAIRING_ENABLED) {
+ 		batt_drv->pairing_state = BATT_PAIRING_ENABLED;
+-		mod_delayed_work(system_wq, &batt_drv->batt_work, 0);
++		mod_delayed_work(system_percpu_wq, &batt_drv->batt_work, 0);
+ 	} else if (val == BATT_PAIRING_RESET) {
+ 
+ 		/* send a paring enable to re-pair OR reboot */
+@@ -10031,7 +10031,7 @@ static ssize_t temp_filter_enable_store(struct device *dev,
+ 	if (temp_filter->enable != enable) {
+ 		temp_filter->enable = enable;
+ 		temp_filter->force_update = true;
+-		mod_delayed_work(system_wq, &temp_filter->work, 0);
++		mod_delayed_work(system_percpu_wq, &temp_filter->work, 0);
+ 	}
+ 
+ 	return count;
+@@ -10757,7 +10757,7 @@ static void batt_init_temp_filter(struct batt_drv *batt_drv)
+ 
+ 	/* initial temperature value in first read data */
+ 	temp_filter->force_update = true;
+-	mod_delayed_work(system_wq, &temp_filter->work, 0);
++	mod_delayed_work(system_percpu_wq, &temp_filter->work, 0);
+ 
+ 	pr_info("temperature filter: default:%ds, fast:%ds, resume:%dms\n",
+ 		temp_filter->default_interval / 1000, temp_filter->fast_interval / 1000,
+@@ -10817,7 +10817,7 @@ done:
+ 	pr_debug("temperature filter: [%d, %d, %d, %d, %d] interval=%dms\n",
+ 		 temp_filter->sample[0], temp_filter->sample[1], temp_filter->sample[2],
+ 		 temp_filter->sample[3], temp_filter->sample[4], interval);
+-	mod_delayed_work(system_wq, &temp_filter->work, msecs_to_jiffies(interval));
++	mod_delayed_work(system_percpu_wq, &temp_filter->work, msecs_to_jiffies(interval));
+ }
+ 
+ #define BOOT_TO_OS_ATTEMPTS 3
 @@ -12683,7 +12683,7 @@ static int google_battery_probe(struct platform_device *pdev)
  	platform_set_drvdata(pdev, batt_drv);
  
@@ -18,6 +72,15 @@ index b68d106..7d2e1ba 100644
  
  	batt_drv->psy = devm_power_supply_register(batt_drv->device,
  						   &gbatt_psy_desc.psy_dsc, &psy_cfg);
+@@ -12908,7 +12908,7 @@ static int gbatt_pm_resume(struct device *dev)
+ 	batt_drv->temp_filter.resume_delay = true;
+ 	pm_runtime_put_sync(batt_drv->device);
+ 
+-	mod_delayed_work(system_wq, &batt_drv->batt_work, 0);
++	mod_delayed_work(system_percpu_wq, &batt_drv->batt_work, 0);
+ 
+ 	return 0;
+ }
 diff --git a/google-modules/bms/google_ccd.c b/google-modules/bms/google_ccd.c
 index e4b992a..ec12b28 100644
 --- a/google-modules/bms/google_ccd.c
@@ -32,10 +95,15 @@ index e4b992a..ec12b28 100644
  	gccd->psy = devm_power_supply_register(gccd->device,
  					       &gccd_psy_desc.psy_dsc, &psy_cfg);
 diff --git a/google-modules/bms/google_charger.c b/google-modules/bms/google_charger.c
-index a84f7b2..bb78419 100644
+index a84f7b2..69516d9 100644
 --- a/google-modules/bms/google_charger.c
 +++ b/google-modules/bms/google_charger.c
-@@ -375,7 +375,7 @@ static void reschedule_chg_work(struct chg_drv *chg_drv)
+@@ -371,11 +371,11 @@ struct chg_drv {
+ 
+ static void reschedule_chg_work(struct chg_drv *chg_drv)
+ {
+-	mod_delayed_work(system_wq, &chg_drv->chg_work, 0);
++	mod_delayed_work(system_percpu_wq, &chg_drv->chg_work, 0);
  	pr_debug("%s: rescheduling\n", __func__);
  }
  
@@ -102,6 +170,15 @@ index a84f7b2..bb78419 100644
  	chg_term->alarm_start = true;
  	chg_term->cc_full_ref = 0;
  	chg_term->retry_cnt = 0;
+@@ -2053,7 +2053,7 @@ static int chg_start_bd_work(struct chg_drv *chg_drv)
+ 	}
+ 
+ 	/* bd_work will keep track of time */
+-	mod_delayed_work(system_wq, &chg_drv->bd_work, 0);
++	mod_delayed_work(system_percpu_wq, &chg_drv->bd_work, 0);
+ 	mutex_unlock(&chg_drv->bd_lock);
+ 
+ 	return 0;
 @@ -4425,8 +4425,8 @@ static int msc_update_charger_cb(struct gvotable_election *el,
  
  msc_reschedule:
@@ -131,9 +208,81 @@ index a84f7b2..bb78419 100644
  						ARRAY_SIZE(psy));
  	if (ret < 0 && !chg_drv->usb_skip_probe) {
 diff --git a/google-modules/bms/google_cpm.c b/google-modules/bms/google_cpm.c
-index 36e26df..8a1e47c 100644
+index 36e26df..fbe4b3b 100644
 --- a/google-modules/bms/google_cpm.c
 +++ b/google-modules/bms/google_cpm.c
+@@ -1402,7 +1402,7 @@ static int gcpm_chg_select_logic(struct gcpm_drv *gcpm)
+ 
+ 		dc_done = gcpm_taper_step(gcpm, dc_iin, gcpm->taper_step - 1);
+ 		if (!dc_done) {
+-			mod_delayed_work(system_wq, &gcpm->select_work, interval);
++			mod_delayed_work(system_percpu_wq, &gcpm->select_work, interval);
+ 			gcpm->taper_step -= 1;
+ 			gcpm->taper_step_used = true;
+ 		}
+@@ -1477,7 +1477,7 @@ static int gcpm_chg_select_logic(struct gcpm_drv *gcpm)
+ 		pr_debug("%s: DC schedule pps_work in %ds\n", __func__,
+ 			 schedule_pps_interval / 1000);
+ 
+-		mod_delayed_work(system_wq, &gcpm->pps_work,
++		mod_delayed_work(system_percpu_wq, &gcpm->pps_work,
+ 				 msecs_to_jiffies(schedule_pps_interval));
+ 	}
+ 
+@@ -1503,7 +1503,7 @@ static void gcpm_chg_select_work(struct work_struct *work)
+ 	if (ret == -EAGAIN) {
+ 		const int interval = 5; /* 5 seconds */
+ 
+-		mod_delayed_work(system_wq, &gcpm->select_work,
++		mod_delayed_work(system_percpu_wq, &gcpm->select_work,
+ 				 msecs_to_jiffies(interval * 1000));
+ 	}
+ 
+@@ -1710,7 +1710,7 @@ static void gcpm_pps_wlc_dc_work(struct work_struct *work)
+ 		/* something is changed: kick the revert to default */
+ 		index = gcpm_chg_select(gcpm);
+ 		if (index != gcpm->dc_index)
+-			mod_delayed_work(system_wq, &gcpm->select_work, 0);
++			mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
+ 
+ 		/* ->pps_index valid: set/ping source to DC, ping watchdog */
+ 		ret = GPSY_SET_PROP(dc_psy, GBMS_PROP_CHARGING_ENABLED,
+@@ -1944,7 +1944,7 @@ static int gcpm_dc_fcc_callback(struct gvotable_election *el,
+ 	 * gcpm_chg_select_by_demand().
+ 	 */
+ 	if (applied || changed)
+-		mod_delayed_work(system_wq, &gcpm->select_work,
++		mod_delayed_work(system_percpu_wq, &gcpm->select_work,
+ 				 msecs_to_jiffies(DC_ENABLE_DELAY_MS));
+ 
+ 	mutex_unlock(&gcpm->chg_psy_lock);
+@@ -1960,7 +1960,7 @@ static int gcpm_dc_chg_avail_callback(struct gvotable_election *el,
+ 	if (!gcpm->init_complete)
+ 		return 0;
+ 
+-	mod_delayed_work(system_wq, &gcpm->select_work, 0);
++	mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
+ 	pr_debug("DC_CHG_AVAIL: dc_avail=%d, reason=%s\n", dc_chg_avail, reason);
+ 
+ 	return 0;
+@@ -2036,7 +2036,7 @@ static int gcpm_set_active_charger(struct gcpm_drv *gcpm,
+ 			const int interval = 5; /* seconds */
+ 
+ 			/* let the setting go through but */
+-			mod_delayed_work(system_wq, &gcpm->select_work,
++			mod_delayed_work(system_percpu_wq, &gcpm->select_work,
+ 					msecs_to_jiffies(interval * 1000));
+ 		}
+ 
+@@ -2513,7 +2513,7 @@ static int gcpm_psy_changed(struct notifier_block *nb, unsigned long action,
+ 
+ 	/* should tickle the PPS loop only when is running */
+ 	if (tickle_pps_work)
+-		mod_delayed_work(system_wq, &gcpm->pps_work, 0);
++		mod_delayed_work(system_percpu_wq, &gcpm->pps_work, 0);
+ 
+ 	return NOTIFY_OK;
+ }
 @@ -3229,6 +3229,7 @@ static int mdis_tdev_register(const char *of_name, const char *tcd_name,
  	}
  
@@ -142,6 +291,78 @@ index 36e26df..8a1e47c 100644
  							tcd_name,
  							ctdev,
  							ops);
+@@ -3475,7 +3476,7 @@ static int gcpm_mdis_callback(struct gvotable_election *el, const char *reason,
+ 			const int interval = 5; /* seconds */
+ 
+ 			/* let the setting go through but */
+-			mod_delayed_work(system_wq, &gcpm->select_work,
++			mod_delayed_work(system_percpu_wq, &gcpm->select_work,
+ 					 msecs_to_jiffies(interval * 1000));
+ 		}
+ 	}
+@@ -3523,7 +3524,7 @@ static int gcpm_fcc_callback(struct gvotable_election *el, const char *reason,
+ 	if (cp_min != -1 && limit <= cp_min) {
+ 		pr_debug("MSC_GCPM_FCC: limit=%d reason=%s cpmin=%d trigger select\n",
+ 			 limit, reason, cp_min);
+-		mod_delayed_work(system_wq, &gcpm->select_work, 0);
++		mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
+ 		return 0;
+ 	}
+ 
+@@ -3544,7 +3545,7 @@ static int gcpm_fcc_callback(struct gvotable_election *el, const char *reason,
+ 	if (ret == -EAGAIN) {
+ 		gcpm->fcc_retries = GCPM_FCC_RETRIES;
+ 		gcpm->fcc_retry_limit = limit;
+-		mod_delayed_work(system_wq, &gcpm->fcc_retry_work, GCPM_FCC_RETRY_INTERVAL);
++		mod_delayed_work(system_percpu_wq, &gcpm->fcc_retry_work, GCPM_FCC_RETRY_INTERVAL);
+ 	}
+ 
+ 	pr_debug("MSC_GCPM_FCC: applied new cp_limit=%d cp_min=%d ret=%d\n",
+@@ -3865,7 +3866,7 @@ static void gcpm_init_work(struct work_struct *work)
+ 	mutex_unlock(&gcpm->chg_psy_lock);
+ 
+ 	/* might run along set_property() */
+-	mod_delayed_work(system_wq, &gcpm->select_work, 0);
++	mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
+ }
+ 
+ static void gcpm_fcc_retry_work(struct work_struct *work)
+@@ -3929,7 +3930,7 @@ static int gcpm_debug_set_active(void *data, u64 val)
+ 
+ 	mutex_lock(&gcpm->chg_psy_lock);
+ 	gcpm->force_active = intval;
+-	mod_delayed_work(system_wq, &gcpm->select_work, 0);
++	mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
+ 	mutex_unlock(&gcpm->chg_psy_lock);
+ 
+ 	return 0;
+@@ -3995,7 +3996,7 @@ static int gcpm_debug_pps_stage_set(void *data, u64 val)
+ 	if (pps_data)
+ 		pps_data->stage = intval;
+ 	gcpm->force_pps = !pps_is_disabled(intval);
+-	mod_delayed_work(system_wq, &gcpm->pps_work, 0);
++	mod_delayed_work(system_percpu_wq, &gcpm->pps_work, 0);
+ 	mutex_unlock(&gcpm->chg_psy_lock);
+ 
+ 	return 0;
+@@ -4024,7 +4025,7 @@ static int gcpm_debug_dc_state_set(void *data, u64 val)
+ 
+ 	mutex_lock(&gcpm->chg_psy_lock);
+ 	gcpm->dc_state = intval;
+-	mod_delayed_work(system_wq, &gcpm->select_work, 0);
++	mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
+ 	mutex_unlock(&gcpm->chg_psy_lock);
+ 
+ 	return 0;
+@@ -4054,7 +4055,7 @@ static int gcpm_debug_taper_ctl_set(void *data, u64 val)
+ 	/* ta_check set when taper control changes value */
+ 	ta_check = gcpm_taper_ctl(gcpm, val);
+ 	if (ta_check)
+-		mod_delayed_work(system_wq, &gcpm->select_work, 0);
++		mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
+ 	mutex_unlock(&gcpm->chg_psy_lock);
+ 	return 0;
+ }
 @@ -4681,7 +4682,7 @@ static int google_cpm_probe(struct platform_device *pdev)
  	platform_set_drvdata(pdev, gcpm);
  
@@ -216,9 +437,36 @@ index 84633d6..383231a 100644
  	if (of_property_read_bool(pdev->dev.of_node, "google,psy-type-unknown"))
  		dock_psy_desc.type = POWER_SUPPLY_TYPE_UNKNOWN;
 diff --git a/google-modules/bms/google_dual_batt_gauge.c b/google-modules/bms/google_dual_batt_gauge.c
-index 25a7df8..f62ee54 100644
+index 25a7df8..96e4605 100644
 --- a/google-modules/bms/google_dual_batt_gauge.c
 +++ b/google-modules/bms/google_dual_batt_gauge.c
+@@ -661,7 +661,7 @@ static void google_dual_batt_work(struct work_struct *work)
+ 	gdbatt_select_cc_max(dual_fg_drv);
+ 
+ done:
+-	mod_delayed_work(system_wq, &dual_fg_drv->gdbatt_work,
++	mod_delayed_work(system_percpu_wq, &dual_fg_drv->gdbatt_work,
+ 			 msecs_to_jiffies(DUAL_FG_WORK_PERIOD_MS));
+ }
+ 
+@@ -881,7 +881,7 @@ static int gdbatt_gbms_set_property(struct power_supply *psy,
+ 		if (dual_fg_drv->cable_in)
+ 			dual_fg_drv->last_update = get_boot_sec();
+ 		mutex_unlock(&dual_fg_drv->stats_lock);
+-		mod_delayed_work(system_wq, &dual_fg_drv->gdbatt_work, 0);
++		mod_delayed_work(system_percpu_wq, &dual_fg_drv->gdbatt_work, 0);
+ 		break;
+ 	case GBMS_PROP_HEALTH_ACT_IMPEDANCE:
+ 		/* TODO: discuss with BattEng to decide save data */
+@@ -1129,7 +1129,7 @@ static void google_dual_batt_gauge_init_work(struct work_struct *work)
+ 
+ 	dual_fg_drv->init_complete = true;
+ 	dual_fg_drv->resume_complete = true;
+-	mod_delayed_work(system_wq, &dual_fg_drv->gdbatt_work, 0);
++	mod_delayed_work(system_percpu_wq, &dual_fg_drv->gdbatt_work, 0);
+ 	dev_info(dual_fg_drv->device, "google_dual_batt_gauge_init_work done\n");
+ 
+ 	return;
 @@ -1256,7 +1256,7 @@ static int google_dual_batt_gauge_probe(struct platform_device *pdev)
  	platform_set_drvdata(pdev, dual_fg_drv);
  
@@ -260,9 +508,54 @@ index 0e736a1..40c7884 100644
  	ret = devm_gpiochip_add_data(&client->dev, &ln8411_charger->gpio, ln8411_charger);
  	dev_info(&client->dev, "%d GPIOs registered ret: %d\n", ln8411_charger->gpio.ngpio, ret);
 diff --git a/google-modules/bms/max1720x_battery.c b/google-modules/bms/max1720x_battery.c
-index 97e8e0d..de70d36 100644
+index 97e8e0d..3676fbc 100644
 --- a/google-modules/bms/max1720x_battery.c
 +++ b/google-modules/bms/max1720x_battery.c
+@@ -830,7 +830,7 @@ static int max1720x_model_reload(struct max1720x_chip *chip, bool force)
+ 
+ 	chip->model_reload = MAX_M5_LOAD_MODEL_REQUEST;
+ 	chip->model_ok = false;
+-	mod_delayed_work(system_wq, &chip->model_work, 0);
++	mod_delayed_work(system_percpu_wq, &chip->model_work, 0);
+ 
+ 	return 0;
+ }
+@@ -937,7 +937,7 @@ static ssize_t rc_switch_enable_store(struct device *dev, struct device_attribut
+ 			 chip->rc_switch.rc2_learncfg, ret);
+ 	}
+ 
+-	mod_delayed_work(system_wq, &chip->rc_switch.switch_work, 0);
++	mod_delayed_work(system_percpu_wq, &chip->rc_switch.switch_work, 0);
+ 
+ 	return count;
+ }
+@@ -2852,7 +2852,7 @@ static int max1720x_gbms_set_property(struct power_supply *psy,
+ 
+ 		/* check cycle count, save state, check drift if needed */
+ 		delay_ms = max1720x_check_drift_delay(&chip->drift_data);
+-		mod_delayed_work(system_wq, &chip->model_work,
++		mod_delayed_work(system_percpu_wq, &chip->model_work,
+ 				 msecs_to_jiffies(delay_ms));
+ 
+ 		break;
+@@ -4678,7 +4678,7 @@ static void max1720x_model_work(struct work_struct *work)
+ 		const unsigned long delay = msecs_to_jiffies(60 * 1000);
+ 
+ 		chip->model_reload += 1;
+-		mod_delayed_work(system_wq, &chip->model_work, delay);
++		mod_delayed_work(system_percpu_wq, &chip->model_work, delay);
+ 	}
+ 
+ 	if (new_model) {
+@@ -4828,7 +4828,7 @@ reschedule:
+ 				     "%s didn't finish. ret=%d", __func__, ret);
+ 	}
+ 
+-	mod_delayed_work(system_wq, &chip->rc_switch.switch_work, msecs_to_jiffies(interval));
++	mod_delayed_work(system_percpu_wq, &chip->rc_switch.switch_work, msecs_to_jiffies(interval));
+ }
+ 
+ static int read_chip_property_u32(const struct max1720x_chip *chip,
 @@ -5817,8 +5817,9 @@ static void max17x0x_read_serial_number(struct max1720x_chip *chip)
  	else
  		ret = gbms_storage_read(GBMS_TAG_SNUM, buff, sizeof(chip->serial_number));
@@ -382,7 +675,7 @@ index 5661f7f..6d86514 100644
  
  /* offset is gpionum - 1 */
 diff --git a/google-modules/bms/max77759_charger.c b/google-modules/bms/max77759_charger.c
-index 73cbf5f..f181584 100644
+index 73cbf5f..9cc56f0 100644
 --- a/google-modules/bms/max77759_charger.c
 +++ b/google-modules/bms/max77759_charger.c
 @@ -1731,7 +1731,7 @@ static int max77759_gpio_get(struct gpio_chip *chip, unsigned int offset)
@@ -421,6 +714,15 @@ index 73cbf5f..f181584 100644
  
  	ret = devm_gpiochip_add_data(&client->dev, &data->gpio, data);
  	dev_info(&client->dev, "%d GPIOs registered ret: %d\n", data->gpio.ngpio, ret);
+@@ -3468,7 +3470,7 @@ static int max77759_charger_pm_resume(struct device *dev)
+ 	pm_runtime_put_sync(data->dev);
+ 
+ 	if ((data->otg_fccm_reset) && (data->otg_changed))
+-		mod_delayed_work(system_wq, &data->otg_fccm_worker, 0);
++		mod_delayed_work(system_percpu_wq, &data->otg_fccm_worker, 0);
+ 
+ 	return 0;
+ }
 diff --git a/google-modules/bms/max77779_charger.c b/google-modules/bms/max77779_charger.c
 index a1397ca..8709cfd 100644
 --- a/google-modules/bms/max77779_charger.c
@@ -471,9 +773,36 @@ index a1397ca..8709cfd 100644
  	ret = devm_gpiochip_add_data(dev, &data->gpio, data);
  	dev_dbg(dev, "%d GPIOs registered ret: %d\n", data->gpio.ngpio, ret);
 diff --git a/google-modules/bms/max77779_fg.c b/google-modules/bms/max77779_fg.c
-index 518da55..58f52ca 100644
+index 518da55..46a3c5b 100644
 --- a/google-modules/bms/max77779_fg.c
 +++ b/google-modules/bms/max77779_fg.c
+@@ -420,7 +420,7 @@ static int max77779_fg_model_reload(struct max77779_fg_chip *chip, bool force)
+ 	chip->model_reload = MAX77779_FG_LOAD_MODEL_REQUEST;
+ 	chip->model_ok = false;
+ 	chip->por = true;
+-	mod_delayed_work(system_wq, &chip->model_work, 0);
++	mod_delayed_work(system_percpu_wq, &chip->model_work, 0);
+ 
+ 	return 0;
+ }
+@@ -1811,7 +1811,7 @@ static int max77779_gbms_fg_set_property(struct power_supply *psy,
+ 		}
+ 		mutex_unlock(&ce->batt_ce_lock);
+ 
+-		mod_delayed_work(system_wq, &chip->model_work, msecs_to_jiffies(351));
++		mod_delayed_work(system_percpu_wq, &chip->model_work, msecs_to_jiffies(351));
+ 
+ 		break;
+ 	case GBMS_PROP_HEALTH_ACT_IMPEDANCE:
+@@ -3357,7 +3357,7 @@ static void max77779_fg_model_work(struct work_struct *work)
+ 		power_supply_changed(chip->psy);
+ 	} else if (chip->model_reload >= MAX77779_FG_LOAD_MODEL_REQUEST) {
+ 		chip->model_reload += 1;
+-		mod_delayed_work(system_wq, &chip->model_work, msecs_to_jiffies(1000));
++		mod_delayed_work(system_percpu_wq, &chip->model_work, msecs_to_jiffies(1000));
+ 	}
+ 
+ 	mutex_unlock(&chip->model_lock);
 @@ -3613,8 +3613,9 @@ static void max77779_fg_read_serial_number(struct max77779_fg_chip *chip)
  	char buff[32] = {0};
  	int ret = gbms_storage_read(GBMS_TAG_MINF, buff, GBMS_MINF_LEN);
@@ -586,9 +915,18 @@ index 0c4dd57..438f31a 100644
  early_initcall(logbuffer_dev_init);
  module_exit(logbuffer_dev_exit);
 diff --git a/google-modules/bms/p9221_charger.c b/google-modules/bms/p9221_charger.c
-index e378298..6025f48 100644
+index e378298..09b88b2 100644
 --- a/google-modules/bms/p9221_charger.c
 +++ b/google-modules/bms/p9221_charger.c
+@@ -541,7 +541,7 @@ no_fod:
+ 		 charger->pdata->fod_hpp_num, charger->pdata->fod_hpp_hv_num, retries);
+ done:
+ 	if (charger->pdata->fod_fsw)
+-		mod_delayed_work(system_wq, &charger->chk_fod_work,
++		mod_delayed_work(system_percpu_wq, &charger->chk_fod_work,
+ 				 msecs_to_jiffies(P9XXX_FOD_CHK_DELAY_MS));
+ unlock:
+ 	mutex_unlock(&charger->fod_lock);
 @@ -976,7 +976,7 @@ static int feature_set_dc_icl(struct p9221_charger_data *charger, u32 ilim_ua)
  	dev_info(&charger->client->dev, "ICL ramp set alarm %dms, %dua, ramp=%d\n",
  		 delay, charger->icl_ramp_alt_ua, charger->icl_ramp);
@@ -607,6 +945,15 @@ index e378298..6025f48 100644
  
  	/* clear all session features */
  	if (!charger->wait_for_online) {
+@@ -1273,7 +1273,7 @@ static void p9221_set_offline(struct p9221_charger_data *charger)
+ 
+ 	p9221_vote_defaults(charger);
+ 	if (charger->enabled)
+-		mod_delayed_work(system_wq, &charger->dcin_pon_work,
++		mod_delayed_work(system_percpu_wq, &charger->dcin_pon_work,
+ 				 msecs_to_jiffies(P9221_DCIN_PON_DELAY_MS));
+ 
+ 	logbuffer_log(charger->log, "offline\n");
 @@ -1298,7 +1298,7 @@ static void p9221_tx_work(struct work_struct *work)
  
  static void p9221_vrect_timer_handler(struct timer_list *t)
@@ -625,6 +972,15 @@ index e378298..6025f48 100644
  							t, align_timer);
  
  	charger->align = WLC_ALIGN_ERROR;
+@@ -2946,7 +2946,7 @@ static void p9221_set_capacity(struct p9221_charger_data *charger, int capacity)
+ 
+ 	/* p9221_is_online() is true when the device in TX mode. */
+ 	if (charger->online && charger->last_capacity >= 0 && charger->last_capacity <= 100)
+-		mod_delayed_work(system_wq, &charger->charge_stats_hda_work, 0);
++		mod_delayed_work(system_percpu_wq, &charger->charge_stats_hda_work, 0);
+ 
+ 	if (charger->pdata->gpp_enhanced && charger->last_capacity > WLC_HPP_SOC_LIMIT)
+ 		feature_gpp_15w_enable(charger, false);
 @@ -3396,7 +3396,7 @@ static int p9221_set_dc_icl(struct p9221_charger_data *charger)
  	return ret;
  }
@@ -744,6 +1100,24 @@ index e378298..6025f48 100644
  	&bin_attr_txdata,
  	&bin_attr_rxdata,
  	NULL,
+@@ -6853,7 +6853,7 @@ static irqreturn_t p9221_irq_thread(int irq, void *irq_data)
+ 			pm_stay_awake(charger->dev);
+ 
+ 			if (charger->pdata->rf_value != -1)
+-				mod_delayed_work(system_wq, &charger->set_rf_work,
++				mod_delayed_work(system_percpu_wq, &charger->set_rf_work,
+ 						 msecs_to_jiffies(P9XXX_SET_RF_DELAY_MS));
+ 			if (!schedule_delayed_work(&charger->notifier_work,
+ 				msecs_to_jiffies(P9221_NOTIFIER_DELAY_MS))) {
+@@ -6949,7 +6949,7 @@ static irqreturn_t p9221_irq_det_thread(int irq, void *irq_data)
+ 
+ 	if (debounce_interval >= 0) {
+ 		__pm_stay_awake(charger->det_status_ws);
+-		mod_delayed_work(system_wq, &charger->change_det_status_work, debounce_interval);
++		mod_delayed_work(system_percpu_wq, &charger->change_det_status_work, debounce_interval);
+ 	}
+ 
+ 	/* If we are already online, just ignore the interrupt. */
 @@ -6970,7 +6970,7 @@ static irqreturn_t p9221_irq_det_thread(int irq, void *irq_data)
  			      align_status_str[charger->align]);
  	}
@@ -783,9 +1157,27 @@ index e378298..6025f48 100644
  	device_init_wakeup(charger->dev, false);
  	cancel_delayed_work_sync(&charger->notifier_work);
 diff --git a/google-modules/bms/p9221_chip.c b/google-modules/bms/p9221_chip.c
-index 31c5865..7dd1593 100644
+index 31c5865..d6aac4b 100644
 --- a/google-modules/bms/p9221_chip.c
 +++ b/google-modules/bms/p9221_chip.c
+@@ -1145,7 +1145,7 @@ static int p9412_chip_tx_mode(struct p9221_charger_data *chgr, bool enable)
+ 		logbuffer_log(chgr->rtx_log, "fail to set RTxFOD threshold, ret=%d\n", ret);
+ 
+ 	if (chgr->pdata->apbst_en && !chgr->pdata->hw_ocp_det)
+-		mod_delayed_work(system_wq, &chgr->chk_rtx_ocp_work, 0);
++		mod_delayed_work(system_percpu_wq, &chgr->chk_rtx_ocp_work, 0);
+ 
+ 	return 0;
+ }
+@@ -1227,7 +1227,7 @@ static int ra9530_chip_tx_mode(struct p9221_charger_data *chgr, bool enable)
+ 
+ 	/* TODO: b/289877860 check if this is needed in RA9530 */
+ 	//if (chgr->pdata->apbst_en && !chgr->pdata->hw_ocp_det)
+-	//	mod_delayed_work(system_wq, &chgr->chk_rtx_ocp_work, 0);
++	//	mod_delayed_work(system_percpu_wq, &chgr->chk_rtx_ocp_work, 0);
+ 
+ 	logbuffer_log(chgr->rtx_log, "rtx mode=1");
+ 
 @@ -3110,7 +3110,7 @@ static int p9xxx_gpio_get(struct gpio_chip *chip, unsigned int offset)
  
  #define P9412_BPP_VOUT_DFLT	5000
@@ -804,6 +1196,15 @@ index 31c5865..7dd1593 100644
  		break;
  	case P9XXX_GPIO_DC_SW_EN:
  		ret = p9xxx_gpio_set_value(charger, charger->pdata->dc_switch_gpio, value);
+@@ -3172,7 +3172,7 @@ static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int valu
+ 			/* Prevent device removal while spoofing is enabled */
+ 			if (charger->det_status == 1) {
+ 				__pm_stay_awake(charger->det_status_ws);
+-				mod_delayed_work(system_wq, &charger->change_det_status_work,
++				mod_delayed_work(system_percpu_wq, &charger->change_det_status_work,
+ 						 msecs_to_jiffies(DET_READY_DEBOUNCE_MS));
+ 			}
+ 		}
 @@ -3232,6 +3232,7 @@ static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int valu
  	if (ret < 0)
  		dev_err(&charger->client->dev, "GPIO%d: value=%d ret:%d\n",

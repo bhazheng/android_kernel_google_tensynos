@@ -359,7 +359,7 @@ index 7fba630..efd2a5c 100644
 +MODULE_IMPORT_NS("DMA_BUF");
 +MODULE_IMPORT_NS("DMA_BUF_HEAP");
 diff --git a/google-modules/aoc/aoc_uwb_platform_drv.c b/google-modules/aoc/aoc_uwb_platform_drv.c
-index 5d05efd..d6fbb20 100644
+index 5d05efd..06b1dc9 100644
 --- a/google-modules/aoc/aoc_uwb_platform_drv.c
 +++ b/google-modules/aoc/aoc_uwb_platform_drv.c
 @@ -32,13 +32,13 @@ static int value_get(struct gpio_chip *gc, unsigned offset)
@@ -395,7 +395,15 @@ index 5d05efd..d6fbb20 100644
  }
  
  static int aoc_uwb_reset_set_direction(struct gpio_chip *gc, bool output)
-@@ -105,7 +106,7 @@ static int uwb_pdrv_pin_init(struct platform_device *pdev)
+@@ -87,6 +88,7 @@ static struct gpio_chip chip = {
+ 	.direction_input = direction_input,
+ 	.direction_output = direction_output,
+ 	.base = -1,
++	.can_sleep = true,
+ };
+ 
+ static int uwb_pdrv_pin_init(struct platform_device *pdev)
+@@ -105,7 +107,7 @@ static int uwb_pdrv_pin_init(struct platform_device *pdev)
  
  	chip.label = node->name;
  	chip.parent = dev;
