@@ -1834,12 +1834,6 @@ static void __exit lwis_driver_exit(void)
 		lwis_device_debugfs_cleanup(lwis_dev);
 		/* Disable lwis device events */
 		lwis_device_event_enable(lwis_dev, LWIS_EVENT_ID_HEARTBEAT, false);
-		if (lwis_dev->type == DEVICE_TYPE_I2C) {
-			struct lwis_i2c_device *i2c_dev;
-
-			i2c_dev = container_of(lwis_dev, struct lwis_i2c_device, base_dev);
-			i2c_unregister_device(i2c_dev->client);
-		}
 		/* Relase each client registered with dev */
 		list_for_each_entry_safe(client, client_temp, &lwis_dev->clients, node) {
 			release_client(client);

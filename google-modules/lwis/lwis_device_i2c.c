@@ -155,6 +155,48 @@ static int i2c_addr_matcher(struct device *dev, const void *data)
 	return 1;
 }
 
+static void lwis_put_i2c_client(void *data)
+{
+	put_device(data);
+}
+
+static void lwis_unregister_i2c_client(void *data)
+{
+	i2c_unregister_device(data);
+}
+
+static int lwis_acquire_i2c_client(struct lwis_i2c_device *i2c_dev,
+				   struct i2c_board_info *info)
+{
+	struct device *owner = i2c_dev->base_dev.k_dev;
+	struct device *parent = &i2c_dev->adapter->dev;
+	struct i2c_client *client;
+	struct device *existing;
+
+	/* Camera endpoints can share a bus address. Only the creator owns
+	 * registration. Other users own the reference from device_find_child().
+	 */
+	existing = device_find_child(parent, &i2c_dev->address, i2c_addr_matcher);
+	if (!existing) {
+		client = i2c_new_client_device(i2c_dev->adapter, info);
+		if (!IS_ERR(client)) {
+			i2c_dev->client = client;
+			return devm_add_action_or_reset(owner, lwis_unregister_i2c_client,
+							client);
+		}
+		if (PTR_ERR(client) != -EBUSY)
+			return PTR_ERR(client);
+
+		/* A concurrent probe may have won the registration race. */
+		existing = device_find_child(parent, &i2c_dev->address, i2c_addr_matcher);
+		if (!existing)
+			return -EBUSY;
+	}
+
+	i2c_dev->client = to_i2c_client(existing);
+	return devm_add_action_or_reset(owner, lwis_put_i2c_client, existing);
+}
+
 static int i2c_device_setup(struct lwis_i2c_device *i2c_dev)
 {
 	int ret;
@@ -178,25 +220,10 @@ static int i2c_device_setup(struct lwis_i2c_device *i2c_dev)
 	i2c_dev->group_i2c_lock = &group_i2c_lock[i2c_dev->i2c_lock_group_id];
 	info.addr = i2c_dev->address;
 
-	i2c_dev->client = i2c_new_client_device(i2c_dev->adapter, &info);
-
-	/* New device creation failed, possibly because client with the same
-	 * address is defined, try to find the client instance in the adapter
-	 * and use it here
-	 */
-	if (IS_ERR_OR_NULL(i2c_dev->client)) {
-		struct device *idev;
-
-		idev = device_find_child(&i2c_dev->adapter->dev, &i2c_dev->address,
-					 i2c_addr_matcher);
-		i2c_dev->client = i2c_verify_client(idev);
-	}
-
-	/* Still getting error in obtaining client, return error */
-	if (IS_ERR_OR_NULL(i2c_dev->client)) {
-		dev_err(i2c_dev->base_dev.dev, "Failed to create or find i2c device\n");
-		return -EINVAL;
-	}
+	ret = lwis_acquire_i2c_client(i2c_dev, &info);
+	if (ret)
+		return dev_err_probe(i2c_dev->base_dev.k_dev, ret,
+				     "Failed to acquire I2C client at %#x\n", info.addr);
 
 	dev = &i2c_dev->client->dev;
 
