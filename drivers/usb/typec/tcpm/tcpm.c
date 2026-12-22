@@ -8093,6 +8093,24 @@ void tcpm_tcpc_reset(struct tcpm_port *port)
 }
 EXPORT_SYMBOL_GPL(tcpm_tcpc_reset);
 
+int tcpm_get_partner_source_caps(struct tcpm_port *port, u32 *pdo, unsigned int max)
+{
+	unsigned int cnt = 0;
+
+	if (!port || !pdo)
+		return -EINVAL;
+
+	mutex_lock(&port->lock);
+	if (port->attached) {
+		cnt = min(port->nr_source_caps, max);
+		memcpy(pdo, port->source_caps, cnt * sizeof(*pdo));
+	}
+	mutex_unlock(&port->lock);
+
+	return cnt;
+}
+EXPORT_SYMBOL_GPL(tcpm_get_partner_source_caps);
+
 static void tcpm_port_unregister_pd(struct tcpm_port *port)
 {
 	int i;
