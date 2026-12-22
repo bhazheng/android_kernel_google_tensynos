@@ -37,12 +37,12 @@ jobs:
             /google-modules/
             /arch/arm64/configs/gs201_defconfig
             /build_config/
-      - name: Fetch pinned KernelSU-Next
+      - name: Fetch pinned KernelSU-Next (pershoot dev-susfs)
         if: ${{ !inputs.upstream74 }}
         uses: actions/checkout@v4
         with:
-          repository: KernelSU-Next/KernelSU-Next
-          ref: 637c18ba359ea6e63bb7d32e1876853513dc447c
+          repository: pershoot/KernelSU-Next
+          ref: ca03c0f9b08dbf74694f3f5480bb39c9df3c43f2
           fetch-depth: 0
           path: ksu
           persist-credentials: false
@@ -87,6 +87,12 @@ jobs:
             bash panther74/apply-ack73.sh linux
             cp -a ksu linux/KernelSU-Next
             ln -s ../KernelSU-Next/kernel linux/drivers/kernelsu
+            for hf in linux/KernelSU-Next/kernel/compat/samsung_kdp.c \
+                      linux/KernelSU-Next/kernel/sulog/event.c \
+                      linux/KernelSU-Next/kernel/include/ksu_samsung_kdp.h \
+                      linux/KernelSU-Next/kernel/include/klog.h; do
+              [[ -f "$hf" ]] && sed -i '1i#include <linux/pid.h>' "$hf"
+            done
             sed -i 's|^KSU_KERNEL_DIR := \$(srctree)/\$(src)\r\?$|KSU_KERNEL_DIR := $(abspath $(src))|' \
               linux/KernelSU-Next/kernel/Kbuild
             grep -Fq 'KSU_KERNEL_DIR := $(abspath $(src))' linux/KernelSU-Next/kernel/Kbuild

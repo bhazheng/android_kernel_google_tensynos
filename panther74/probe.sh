@@ -56,7 +56,8 @@ case "$1" in
         -d RUST -d ANDROID_BINDER_IPC_RUST -e ANDROID_BINDER_IPC \
         -d VH_SCHED -d PIXEL_EM -d RVH_SCHED_LIB -d VH_PRIO_INHERITANCE
       if [[ -d drivers/kernelsu ]]; then
-        scripts/config --file out/.config -e KSU -e KPROBES -e OVERLAY_FS -e EXT4_FS
+        scripts/config --file out/.config -e KSU -e KPROBES -e OVERLAY_FS -e EXT4_FS \
+          -d KSU_SUSFS -d KSU_SAMSUNG_KDP -d KSU_SAMSUNG_RKP -d KSU_SAMSUNG_DEFEX -d KSU_SAMSUNG_NO_PATCH_TEXT
       fi
     else
       scripts/config --file out/.config --set-str LOCALVERSION '-panther74-dev'
