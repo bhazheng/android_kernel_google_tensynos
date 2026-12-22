@@ -15,6 +15,10 @@ git -C linux am --whitespace=error "${series[@]/#/../panther74/ack73/}"
 
 Push to panther-ack73-compile for compile-only checks. The panther-7.4-bringup branch also builds Image and links the modules.
 
+## Android compiler
+
+CI uses [Android Clang r639965](https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+/f1968cd2a867012b7c64ed58bd8c5d7a2372ecc3/clang-r639965/AndroidVersion.txt), version 24.0.1. This overrides [ACK?s r596125 pin](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/bazel/constants.scl). The earlier warning-free builds used Ubuntu Clang 18.1.3. Inspect logs/toolchain.txt and logs/resolved.config for each new run.
+
 ## What changed for ACK 7.3.2
 
 | CI evidence | Interpretation |
@@ -78,6 +82,8 @@ The [workflow](../.github/workflows/panther74.yml) defaults to ACK on push to pa
 set -euo pipefail
 ack=9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0
 mkdir -p logs
+bash panther74/android-clang.sh toolchain | tee logs/toolchain.txt
+export PATH="$PWD/toolchain/clang-r639965/bin:$PATH"
 git init linux
 git -C linux fetch --depth=1 --no-tags https://android.googlesource.com/kernel/common "$ack"
 git -C linux checkout --detach "$ack"

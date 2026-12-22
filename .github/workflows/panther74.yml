@@ -65,7 +65,7 @@ jobs:
       - name: Prepare GS201 sources
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang llvm lld flex bison bc libelf-dev libdw-dev libzstd-dev libssl-dev dwarves device-tree-compiler ccache
+          sudo apt-get install -y flex bison bc libelf-dev libdw-dev libzstd-dev libssl-dev dwarves device-tree-compiler ccache
           mkdir logs
           cp -a donor/google-modules linux/
           ln -s . linux/private
@@ -80,6 +80,21 @@ jobs:
           fi
           test "$(make -s -C linux kernelversion)" = "$version"
           git -C linux rev-parse HEAD > logs/base.txt
+      - uses: actions/cache/restore@v4
+        id: llvm
+        with:
+          path: toolchain/clang-r639965
+          key: android-llvm-${{ hashFiles('panther74/android-clang.sh') }}
+      - name: Select Android Clang r639965
+        shell: bash
+        run: |
+          bash panther74/android-clang.sh toolchain | tee logs/toolchain.txt
+          echo "$PWD/toolchain/clang-r639965/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache/save@v4
+        if: steps.llvm.outputs.cache-hit != 'true'
+        with:
+          path: toolchain/clang-r639965
+          key: android-llvm-${{ hashFiles('panther74/android-clang.sh') }}
       - name: Check production Panther overlay
         id: dt
         continue-on-error: true
@@ -89,14 +104,16 @@ jobs:
         id: compiler-cache
         with:
           path: .ccache
-          key: clang-${{ env.ACK }}-${{ github.sha }}
-          restore-keys: clang-${{ env.ACK }}-
+          key: r639965-${{ env.ACK }}-${{ github.sha }}
+          restore-keys: r639965-${{ env.ACK }}-
       - name: Compile GS201 drivers and ACK changes
         id: compile
         shell: bash
         run: |
           echo /usr/lib/ccache >> "$GITHUB_PATH"
           PATH="/usr/lib/ccache:$PATH" bash panther74/probe.sh soc 2>&1 | tee logs/build.log
+          grep -Fx 'CONFIG_CLANG_VERSION=240001' logs/resolved.config
+          grep -Fx 'CONFIG_LLD_VERSION=240001' logs/resolved.config
       - name: Compile all Google modules
         id: modules
         shell: bash
@@ -161,7 +178,7 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome != 'skipped' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         with:
           path: .ccache
-          key: clang-${{ env.ACK }}-${{ github.sha }}
+          key: r639965-${{ env.ACK }}-${{ github.sha }}
       - name: Require overlay checks
         if: always() && steps.dt.outcome == 'failure'
         run: exit 1
