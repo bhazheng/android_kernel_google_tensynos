@@ -24,6 +24,7 @@
 #include <linux/clk.h>
 #include <linux/console.h>
 #include <linux/errno.h>
+#include <linux/hex.h>
 #include <linux/gpio/consumer.h>
 #include <linux/irq.h>
 #include <linux/of_address.h>
@@ -139,7 +140,7 @@ inline void dsim_trace_msleep(u32 delay_ms)
 EXPORT_SYMBOL_GPL(dsim_trace_msleep);
 
 static struct drm_crtc *drm_encoder_get_new_crtc(struct drm_encoder *encoder,
-						 struct drm_atomic_state *state)
+						 struct drm_atomic_commit *state)
 {
 	struct drm_connector *connector;
 	const struct drm_connector_state *conn_state;
@@ -156,7 +157,7 @@ static struct drm_crtc *drm_encoder_get_new_crtc(struct drm_encoder *encoder,
 }
 
 static struct drm_crtc *drm_encoder_get_old_crtc(struct drm_encoder *encoder,
-						 struct drm_atomic_state *state)
+						 struct drm_atomic_commit *state)
 {
 	struct drm_connector *connector;
 	const struct drm_connector_state *conn_state;
@@ -359,7 +360,7 @@ static void _dsim_enable(struct dsim_device *dsim)
 	}
 }
 
-static void dsim_encoder_enable(struct drm_encoder *encoder, struct drm_atomic_state *state)
+static void dsim_encoder_enable(struct drm_encoder *encoder, struct drm_atomic_commit *state)
 {
 	struct dsim_device *dsim = encoder_to_dsim(encoder);
 	struct drm_crtc *crtc = drm_encoder_get_new_crtc(encoder, state);
@@ -546,7 +547,7 @@ static void _dsim_disable(struct dsim_device *dsim)
 	dsim_debug(dsim, "-\n");
 }
 
-static void dsim_encoder_disable(struct drm_encoder *encoder, struct drm_atomic_state *state)
+static void dsim_encoder_disable(struct drm_encoder *encoder, struct drm_atomic_commit *state)
 {
 	struct dsim_device *dsim = encoder_to_dsim(encoder);
 	struct drm_crtc *crtc = drm_encoder_get_old_crtc(encoder, state);
@@ -2502,7 +2503,7 @@ static int dsim_write_data_locked(struct dsim_device *dsim, const struct mipi_ds
 #if IS_ENABLED(CONFIG_QUEUE_DDIC_CMD_CALL_BACK)
 	const struct drm_bridge *bridge = dsim->panel_bridge;
 	struct exynos_panel *panel = bridge ?
-		container_of((bridge), struct exynos_panel, bridge) : NULL;
+		container_of((bridge), struct exynos_panel_bridge, bridge)->panel : NULL;
 	const struct exynos_panel_funcs *funcs = (panel && panel->desc) ?
 		panel->desc->exynos_panel_func : NULL;
 #endif
