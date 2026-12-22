@@ -5,6 +5,7 @@
 
 #define pr_fmt(fmt) "sysmmu: " fmt
 
+#include <linux/err.h>
 #include <linux/kmemleak.h>
 #include <linux/module.h>
 #include <linux/of_iommu.h>
@@ -239,16 +240,9 @@ static bool samsung_sysmmu_capable(struct device *dev, enum iommu_cap cap)
 	return cap == IOMMU_CAP_CACHE_COHERENCY;
 }
 
-static struct iommu_domain *samsung_sysmmu_domain_alloc(unsigned int type)
+static struct iommu_domain *samsung_sysmmu_domain_alloc_paging(struct device *dev)
 {
 	struct samsung_sysmmu_domain *domain;
-
-	if (type != IOMMU_DOMAIN_UNMANAGED &&
-	    type != IOMMU_DOMAIN_DMA &&
-	    type != IOMMU_DOMAIN_IDENTITY) {
-		pr_err("invalid domain type %u\n", type);
-		return NULL;
-	}
 
 	domain = kzalloc(sizeof(*domain), GFP_KERNEL);
 	if (!domain)
@@ -268,6 +262,7 @@ static struct iommu_domain *samsung_sysmmu_domain_alloc(unsigned int type)
 	pgtable_flush(domain->page_table, domain->page_table + NUM_LV1ENTRIES);
 
 	spin_lock_init(&domain->pgtablelock);
+	domain->domain.pgsize_bitmap = SECT_SIZE | LPAGE_SIZE | SPAGE_SIZE;
 
 	return &domain->domain;
 
@@ -408,7 +403,8 @@ static struct samsung_sysmmu_domain *attach_helper(struct iommu_domain *dom, str
 }
 
 static int samsung_sysmmu_attach_dev(struct iommu_domain *dom,
-				     struct device *dev)
+				     struct device *dev,
+				     struct iommu_domain *old)
 {
 	struct sysmmu_clientdata *client;
 	struct samsung_sysmmu_domain *domain;
@@ -918,12 +914,19 @@ static struct iommu_group *samsung_sysmmu_device_group(struct device *dev)
 
 	if (need_unmanaged_domain) {
 		int ret;
-		struct iommu_domain *domain =
-				iommu_domain_alloc(&platform_bus_type);
+		struct iommu_domain *domain = iommu_paging_domain_alloc(dev);
+
+		if (IS_ERR(domain)) {
+			dev_err(dev, "can't alloc iommu domain\n");
+			iommu_group_put(group);
+			return ERR_CAST(domain);
+		}
 
 		ret = iommu_attach_group(domain, group);
 		if (ret) {
 			dev_err(dev, "failed to attach group, ret:%d\n", ret);
+			iommu_domain_free(domain);
+			iommu_group_put(group);
 			return ERR_PTR(ret);
 		}
 	}
@@ -982,7 +985,7 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
 }
 
 static int samsung_sysmmu_set_dev_pasid(struct iommu_domain *dom, struct device *dev,
-					ioasid_t pasid)
+					ioasid_t pasid, struct iommu_domain *old)
 {
 	struct sysmmu_clientdata *client;
 	struct samsung_sysmmu_domain *domain;
@@ -1194,16 +1197,58 @@ static void samsung_sysmmu_get_resv_regions(struct device *dev, struct list_head
 	}
 }
 
+static int blocked_domain_attach_dev(struct iommu_domain *dom,
+				     struct device *dev,
+				     struct iommu_domain *old)
+{
+	struct sysmmu_clientdata *client = dev_iommu_priv_get(dev);
+	struct iommu_group *group = dev->iommu_group;
+	struct sysmmu_groupdata *groupdata;
+	unsigned long flags;
+	int i;
+
+	if (!old || old == dom || !client || !group)
+		return 0;
+
+	groupdata = iommu_group_get_iommudata(group);
+	if (!groupdata)
+		return 0;
+
+	spin_lock_irqsave(&groupdata->sysmmu_list_lock[0], flags);
+	for (i = 0; i < (int)client->sysmmu_count; i++) {
+		if (client->sysmmus[i]->attached_count[0] > 0)
+			samsung_sysmmu_detach_drvdata(client->sysmmus[i]);
+	}
+	spin_unlock_irqrestore(&groupdata->sysmmu_list_lock[0], flags);
+
+	return 0;
+}
+
+static int blocked_domain_set_dev_pasid(struct iommu_domain *domain,
+					struct device *dev, ioasid_t pasid,
+					struct iommu_domain *old)
+{
+	samsung_sysmmu_remove_dev_pasid(dev, pasid, old);
+	return 0;
+}
+
+static struct iommu_domain samsung_sysmmu_blocked_domain = {
+	.type	= IOMMU_DOMAIN_BLOCKED,
+	.ops	= &(const struct iommu_domain_ops) {
+		.attach_dev = blocked_domain_attach_dev,
+		.set_dev_pasid = blocked_domain_set_dev_pasid,
+	}
+};
+
 static struct iommu_ops samsung_sysmmu_ops = {
+	.blocked_domain		= &samsung_sysmmu_blocked_domain,
 	.capable		= samsung_sysmmu_capable,
-	.domain_alloc		= samsung_sysmmu_domain_alloc,
+	.domain_alloc_paging	= samsung_sysmmu_domain_alloc_paging,
 	.probe_device		= samsung_sysmmu_probe_device,
 	.release_device		= samsung_sysmmu_release_device,
 	.device_group		= samsung_sysmmu_device_group,
 	.of_xlate		= samsung_sysmmu_of_xlate,
 	.get_resv_regions	= samsung_sysmmu_get_resv_regions,
-	.remove_dev_pasid	= samsung_sysmmu_remove_dev_pasid,
-	.pgsize_bitmap		= SECT_SIZE | LPAGE_SIZE | SPAGE_SIZE,
 	.owner						= THIS_MODULE,
 	.default_domain_ops	= &(const struct iommu_domain_ops) {
 		.attach_dev		= samsung_sysmmu_attach_dev,
