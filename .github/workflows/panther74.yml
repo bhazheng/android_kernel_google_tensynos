@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [panther-7.4-bringup]
+    branches: [panther-7.4-bringup, panther-ack73-compile]
 permissions:
   contents: read
 jobs:
@@ -118,9 +118,11 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Build Image and link modules
+        if: github.ref_name != 'panther-ack73-compile'
         shell: bash
         run: bash panther74/probe.sh image 2>&1 | tee logs/image.log
       - name: Collect kernel and compare donor module lists
+        if: github.ref_name != 'panther-ack73-compile'
         shell: bash
         run: |
           mkdir dist
@@ -138,6 +140,7 @@ jobs:
               sort -u | comm -23 - logs/built-modules.txt > "logs/$list-missing.txt"
           done
       - uses: actions/upload-artifact@v4
+        if: github.ref_name != 'panther-ack73-compile'
         with:
           name: panther-kernel-build
           include-hidden-files: true
