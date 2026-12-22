@@ -221,6 +221,7 @@ static int __mfc_init_dec_ctx(struct mfc_ctx *ctx)
 	ctx->vq_src.ops = &mfc_dec_qops;
 	ctx->vq_src.mem_ops = mfc_mem_ops();
 	ctx->vq_src.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+	ctx->vq_src.lock = &ctx->dev->mfc_mutex;
 	ret = vb2_queue_init(&ctx->vq_src);
 	if (ret) {
 		mfc_ctx_err("Failed to initialize videobuf2 queue(output)\n");
@@ -234,6 +235,7 @@ static int __mfc_init_dec_ctx(struct mfc_ctx *ctx)
 	ctx->vq_dst.ops = &mfc_dec_qops;
 	ctx->vq_dst.mem_ops = mfc_mem_ops();
 	ctx->vq_dst.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+	ctx->vq_dst.lock = &ctx->dev->mfc_mutex;
 	ret = vb2_queue_init(&ctx->vq_dst);
 	if (ret) {
 		mfc_ctx_err("Failed to initialize videobuf2 queue(capture)\n");
@@ -329,6 +331,7 @@ static int __mfc_init_enc_ctx(struct mfc_ctx *ctx)
 	ctx->vq_src.ops = &mfc_enc_qops;
 	ctx->vq_src.mem_ops = mfc_mem_ops();
 	ctx->vq_src.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+	ctx->vq_src.lock = &ctx->dev->mfc_mutex;
 	ret = vb2_queue_init(&ctx->vq_src);
 	if (ret) {
 		mfc_ctx_err("Failed to initialize videobuf2 queue(output)\n");
@@ -343,6 +346,7 @@ static int __mfc_init_enc_ctx(struct mfc_ctx *ctx)
 	ctx->vq_dst.ops = &mfc_enc_qops;
 	ctx->vq_dst.mem_ops = mfc_mem_ops();
 	ctx->vq_dst.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+	ctx->vq_dst.lock = &ctx->dev->mfc_mutex;
 	ret = vb2_queue_init(&ctx->vq_dst);
 	if (ret) {
 		mfc_ctx_err("Failed to initialize videobuf2 queue(capture)\n");
@@ -420,8 +424,7 @@ static int mfc_open(struct file *file)
 		goto err_vdev;
 
 	v4l2_fh_init(&ctx->fh, vdev);
-	file->private_data = &ctx->fh;
-	v4l2_fh_add(&ctx->fh);
+	v4l2_fh_add(&ctx->fh, file);
 
 	ctx->dev = dev;
 
@@ -539,7 +542,7 @@ err_ctx_init:
 	dev->ctx[ctx->num] = 0;
 
 err_ctx_num:
-	v4l2_fh_del(&ctx->fh);
+	v4l2_fh_del(&ctx->fh, file);
 	v4l2_fh_exit(&ctx->fh);
 
 err_vdev:
@@ -576,7 +579,7 @@ static int mfc_release(struct file *file)
 	MFC_TRACE_CTX_LT("[INFO] release is called (ctx:%d, total:%d)\n", ctx->num, dev->num_inst);
 
 	/* Free resources */
-	v4l2_fh_del(&ctx->fh);
+	v4l2_fh_del(&ctx->fh, file);
 	v4l2_fh_exit(&ctx->fh);
 
 	/*
@@ -982,7 +985,7 @@ static struct video_device *__mfc_video_device_register(struct mfc_dev *dev,
 		v4l2_err(&dev->v4l2_dev, "Failed to allocate video device\n");
 		return NULL;
 	}
-	strncpy(vfd->name, name, sizeof(vfd->name) - 1);
+	strscpy_pad(vfd->name, name, sizeof(vfd->name));
 	vfd->fops = &mfc_fops;
 	vfd->minor = -1;
 	vfd->release = video_device_release;
@@ -1142,7 +1145,7 @@ static int mfc_probe(struct platform_device *pdev)
 	g_mfc_dev = dev;
 
 	mfc_init_debugfs(dev);
-	__platform_driver_register(&mfc_core_driver, THIS_MODULE);
+	platform_driver_register(&mfc_core_driver);
 	of_platform_populate(np, NULL, NULL, device);
 
 	dev_info(&pdev->dev, "%s is completed\n", __func__);
@@ -1366,4 +1369,4 @@ MODULE_SOFTDEP("pre: samsung_dma_heap");
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Kamil Debski <k.debski@samsung.com>");
-MODULE_IMPORT_NS(DMA_BUF);
+MODULE_IMPORT_NS("DMA_BUF");

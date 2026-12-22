@@ -66,7 +66,6 @@ static void bigo_sscd_release(struct device *dev)
 
 static struct platform_device bigo_sscd_dev = {
 	.name            = BIGO_CHRDEV_NAME,
-	.driver_override = SSCD_NAME,
 	.id              = -1,
 	.dev             = {
 		.platform_data = &bigo_sscd_platdata,
@@ -834,8 +833,12 @@ static int bigo_probe(struct platform_device *pdev)
 		rc = 0;
 	}
 
-	if(platform_device_register(&bigo_sscd_dev))
+	device_initialize(&bigo_sscd_dev.dev);
+	if (device_set_driver_override(&bigo_sscd_dev.dev, SSCD_NAME) ||
+	    platform_device_add(&bigo_sscd_dev)) {
+		put_device(&bigo_sscd_dev.dev);
 		pr_warn("Failed to register bigo_sscd_dev.\n");
+	}
 
 	bigo_init_debugfs(core);
 
@@ -895,4 +898,4 @@ module_platform_driver(bigo_driver);
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Vinay Kalia <vinaykalia@google.com>");
 MODULE_DESCRIPTION("BigWave driver");
-MODULE_IMPORT_NS(DMA_BUF);
+MODULE_IMPORT_NS("DMA_BUF");

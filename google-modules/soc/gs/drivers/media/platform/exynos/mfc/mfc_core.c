@@ -69,7 +69,6 @@ static void mfc_core_sscd_release(struct device *dev)
 
 static struct platform_device mfc_core_sscd_dev = {
 	.name            = MFC_CORE_NAME,
-	.driver_override = SSCD_NAME,
 	.id              = -1,
 	.dev             = {
 		.platform_data = &mfc_core_sscd_platdata,
@@ -738,7 +737,10 @@ static int mfc_core_probe(struct platform_device *pdev)
 #endif
 
 #ifdef CONFIG_MFC_USE_COREDUMP
-	if (platform_device_register(&mfc_core_sscd_dev)) {
+	device_initialize(&mfc_core_sscd_dev.dev);
+	if (device_set_driver_override(&mfc_core_sscd_dev.dev, SSCD_NAME) ||
+	    platform_device_add(&mfc_core_sscd_dev)) {
+		put_device(&mfc_core_sscd_dev.dev);
 		dev_err(&pdev->dev, "failed to register sscd_dev\n");
 	} else {
 		core->sscd_dev = &mfc_core_sscd_dev;
@@ -760,12 +762,10 @@ err_alloc_debug:
 #endif
 	destroy_workqueue(core->butler_wq);
 err_butler_wq:
-	if (timer_pending(&core->mfc_idle_timer))
-		del_timer(&core->mfc_idle_timer);
+	timer_delete_sync(&core->mfc_idle_timer);
 	destroy_workqueue(core->mfc_idle_wq);
 err_wq_idle:
-	if (timer_pending(&core->meerkat_timer))
-		del_timer(&core->meerkat_timer);
+	timer_delete_sync(&core->meerkat_timer);
 	destroy_workqueue(core->meerkat_wq);
 err_wq_meerkat:
 	mfc_core_deinit_memlog(core);
@@ -806,12 +806,10 @@ static void mfc_core_remove(struct platform_device *pdev)
 #ifdef CONFIG_MFC_USE_COREDUMP
 	platform_device_unregister(&mfc_core_sscd_dev);
 #endif
-	if (timer_pending(&core->meerkat_timer))
-		del_timer(&core->meerkat_timer);
+	timer_delete_sync(&core->meerkat_timer);
 	flush_workqueue(core->meerkat_wq);
 	destroy_workqueue(core->meerkat_wq);
-	if (timer_pending(&core->mfc_idle_timer))
-		del_timer(&core->mfc_idle_timer);
+	timer_delete_sync(&core->mfc_idle_timer);
 	flush_workqueue(core->mfc_idle_wq);
 	destroy_workqueue(core->mfc_idle_wq);
 	flush_workqueue(core->butler_wq);

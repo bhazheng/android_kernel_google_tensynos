@@ -473,8 +473,8 @@ static int smfc_v4l2_querycap(struct file *filp, void *fh, struct v4l2_capabilit
 {
 	struct smfc_dev *smfc = v4l2_fh_to_smfc_ctx(fh)->smfc;
 
-	strncpy(cap->driver, MODULE_NAME, sizeof(cap->driver));
-	strncpy(cap->bus_info, dev_name(smfc->dev), sizeof(cap->bus_info));
+	strscpy_pad(cap->driver, MODULE_NAME, sizeof(cap->driver));
+	strscpy_pad(cap->bus_info, dev_name(smfc->dev), sizeof(cap->bus_info));
 	scnprintf(cap->card, sizeof(cap->card), "Still MFC %02x.%02x.%04x",
 		  (smfc->hwver >> 24) & 0xFF, (smfc->hwver >> 16) & 0xFF, smfc->hwver & 0xFFFF);
 
@@ -496,7 +496,7 @@ static int smfc_v4l2_enum_fmt(struct file *filp, void *fh, struct v4l2_fmtdesc *
 		return -EINVAL;
 
 	fmt = &smfc_image_formats[f->index];
-	strncpy(f->description, fmt->description, sizeof(f->description));
+	strscpy_pad(f->description, fmt->description, sizeof(f->description));
 	f->description[sizeof(f->description) - 1] = '\0';
 	f->pixelformat = fmt->v4l2_pixfmt;
 	if (fmt->bpp_buf[0] == 0)
