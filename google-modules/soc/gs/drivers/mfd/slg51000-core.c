@@ -718,12 +718,16 @@ static int slg51000_i2c_probe(struct i2c_client *client)
 	if (ret)
 		dev_err(&client->dev, "Failed to create attribute group: %d\n", ret);
 
-	return devm_mfd_add_devices(slg51000->dev, -1, slg51000_devs,
+	ret = devm_mfd_add_devices(slg51000->dev, -1, slg51000_devs,
 			ARRAY_SIZE(slg51000_devs), NULL, 0, NULL);
+	if (!ret)
+		return 0;
+	sysfs_remove_group(&slg51000->dev->kobj, &attr_group);
 
 out:
+	timer_shutdown_sync(&slg51000->timer);
+	cancel_work_sync(&slg51000->timeout_work);
 	mutex_destroy(&slg51000->pwr_lock);
-	timer_delete_sync(&slg51000->timer);
 	return ret;
 }
 
@@ -736,8 +740,9 @@ static void slg51000_i2c_remove(struct i2c_client *client)
 	sysfs_remove_group(&slg51000->dev->kobj, &attr_group);
 
 	mfd_remove_devices(slg51000->dev);
+	timer_shutdown_sync(&slg51000->timer);
+	cancel_work_sync(&slg51000->timeout_work);
 	mutex_destroy(&slg51000->pwr_lock);
-	timer_delete_sync(&slg51000->timer);
 
 	if (gpio_is_valid(slg51000->chip_pu_pin)) {
 		desc = gpio_to_desc(slg51000->chip_pu_pin);

@@ -752,12 +752,15 @@ static int slg51002_i2c_probe(struct i2c_client *client)
 
 	slg51002->gpio_op_on_sw_test_mode = !(slg51002->chip_id == REVISION_AB);
 
-	return devm_mfd_add_devices(slg51002->dev, -1, slg51002_devs,
+	ret = devm_mfd_add_devices(slg51002->dev, -1, slg51002_devs,
 			ARRAY_SIZE(slg51002_devs), NULL, 0, NULL);
+	if (!ret)
+		return 0;
 
 out:
+	timer_shutdown_sync(&slg51002->timer);
+	cancel_work_sync(&slg51002->timeout_work);
 	mutex_destroy(&slg51002->pwr_lock);
-	timer_delete_sync(&slg51002->timer);
 	return ret;
 }
 
@@ -768,8 +771,9 @@ static void slg51002_i2c_remove(struct i2c_client *client)
 	int ret = 0;
 
 	mfd_remove_devices(slg51002->dev);
+	timer_shutdown_sync(&slg51002->timer);
+	cancel_work_sync(&slg51002->timeout_work);
 	mutex_destroy(&slg51002->pwr_lock);
-	timer_delete_sync(&slg51002->timer);
 
 	if (gpio_is_valid(slg51002->chip_pu_pin)) {
 		desc = gpio_to_desc(slg51002->chip_pu_pin);
