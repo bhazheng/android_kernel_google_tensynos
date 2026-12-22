@@ -396,7 +396,7 @@ static int gcip_thermal_cooling_register(struct gcip_thermal *thermal, const cha
 		dev_warn(thermal->dev, "Failed to find thermal cooling node: %s\n",
 			 node_name ? node_name : "");
 
-	thermal->cdev = thermal_of_cooling_device_register(node, type, thermal, &gcip_thermal_ops);
+	thermal->cdev = thermal_of_cooling_device_register(node, 0, type, thermal, &gcip_thermal_ops);
 	/* OK to call it even if @node is NULL. */
 	of_node_put(node);
 	if (IS_ERR(thermal->cdev))

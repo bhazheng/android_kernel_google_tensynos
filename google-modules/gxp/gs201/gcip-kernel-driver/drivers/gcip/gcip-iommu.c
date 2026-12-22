@@ -1369,5 +1369,5 @@ EXPORT_SYMBOL(gcip_iommu_free_iova);
 EXPORT_SYMBOL(gcip_iommu_map);
 EXPORT_SYMBOL(gcip_iommu_unmap);
 
-MODULE_IMPORT_NS(DMA_BUF);
+MODULE_IMPORT_NS("DMA_BUF");
 MODULE_LICENSE("GPL v2");
