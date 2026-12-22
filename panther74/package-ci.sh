@@ -418,68 +418,18 @@ cp "$vdlkm_stage/lib/modules"/*.ko "$union_mod/extra/"
 : > "$union_mod/modules.order"
 cp "$kout/modules.builtin" "$union_mod/modules.builtin" 2>/dev/null || : > "$union_mod/modules.builtin"
 cp "$kout/modules.builtin.modinfo" "$union_mod/modules.builtin.modinfo" 2>/dev/null || : > "$union_mod/modules.builtin.modinfo"
-depmod_err=$(depmod -e -b "$union_root" -F "$kout/System.map" "$krel" 2>&1 || true)
+if ! depmod_err=$(depmod -e -b "$union_root" -F "$kout/System.map" "$krel" 2>&1); then
+  echo "Union depmod failed: $depmod_err" >&2
+  exit 1
+fi
 if grep -q "needs unknown symbol" <<< "$depmod_err"; then
   echo "ERROR: Unknown symbols found in staged modules:" >&2
   echo "$depmod_err" >&2
   exit 1
 fi
-python3 - "$union_mod/modules.dep" "$vkb_stage/lib/modules" "$sdlkm_stage/lib/modules" "$vdlkm_stage/lib/modules" "$vdlkm_stage/etc" <<'PY'
-import pathlib, re, sys
-dep_file = pathlib.Path(sys.argv[1])
-vkb_dir, sdlkm_dir, vdlkm_dir, vdlkm_etc = [pathlib.Path(p) for p in sys.argv[2:6]]
-deps = {}
-for line in dep_file.read_text().splitlines():
-    if ":" not in line:
-        continue
-    lhs, rhs = line.split(":", 1)
-    deps[pathlib.Path(lhs.strip()).name] = [pathlib.Path(x).name for x in rhs.split() if x.strip()]
-
-parts = [
-    ("vendor_kernel_boot", vkb_dir),
-    ("system_dlkm", sdlkm_dir),
-    ("vendor_dlkm", vdlkm_dir),
-]
-avail = set()
-errors = []
-for pname, pdir in parts:
-    p_kos = {p.name for p in pdir.glob("*.ko")}
-    avail |= p_kos
-    load = [l.strip() for l in (pdir / "modules.load").read_text().splitlines() if l.strip()]
-    idx = {m: i for i, m in enumerate(load)}
-    # Physical Panther has no KVM guest clock. Keep the optional driver
-    # packaged but out of mandatory boot paths, including indirect loads.
-    if "ptp_kvm.ko" in idx or any("ptp_kvm.ko" in deps.get(m, ()) for m in load):
-        errors.append(f"[{pname}] KVM guest PTP must not be autoloaded on Panther")
-    # Check intra-partition ordering
-    for m in load:
-        for d in deps.get(m, ()):
-            if d not in avail:
-                errors.append(f"[{pname}] {m} missing dep {d} (not in {pname} or earlier partition)")
-            if d in idx and idx[d] > idx[m]:
-                errors.append(f"[{pname}] out-of-order: {m} (idx {idx[m]}) before dep {d} (idx {idx[d]})")
-    # Check all .ko files in partition have transitive deps available
-    for m in sorted(p_kos):
-        for d in deps.get(m, ()):
-            if d not in avail:
-                errors.append(f"[{pname}] staged module {m} missing dep {d}")
-
-# Check Panther init.insmod.*.cfg modules exist in avail
-for cfg in sorted(vdlkm_etc.glob("init.insmod.*.cfg")):
-    for m in re.findall(r"modprobe\|([^\s]+)", cfg.read_text()):
-        bn = pathlib.Path(m).name
-        if bn in avail:
-            for d in deps.get(bn, ()):
-                if d not in avail:
-                    errors.append(f"[{cfg.name}] {bn} missing dep {d}")
-
-if errors:
-    print("Cross-partition dependency closure errors:", file=sys.stderr)
-    for e in errors[:50]:
-        print(" ", e, file=sys.stderr)
-    sys.exit(1)
-print(f"Cross-partition depmod closure PASSED ({len(avail)} unique .ko files, 0 missing deps, 0 ordering violations)")
-PY
+python3 "$root/panther74/check_modules.py" "$union_mod/modules.dep" \
+  "$vkb_stage/lib/modules" "$sdlkm_stage/lib/modules" "$vdlkm_stage/lib/modules" \
+  "$vdlkm_stage/etc" "$kout/google-modules" "$root/logs"
 
 # 8. Write manifest.json with hashes and metadata
 python3 - "$out" "$krel" "$vermagic" <<'PY'

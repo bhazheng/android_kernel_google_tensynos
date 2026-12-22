@@ -10,6 +10,20 @@ while IFS= read -r name || [[ -n $name ]]; do
   patches+=("$dir/$name")
 done < "$dir/series"
 (( ${#patches[@]} > 0 ))
-git -c core.autocrlf=false -C "$tree" apply --whitespace=error --check "${patches[@]}"
+# Later commits can modify lines introduced by earlier ones. A single
+# --check reads the original files for every patch, so replay the series
+# on a disposable copy of just the affected files before touching the tree.
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+(
+  cd "$tree"
+  git apply --numstat -z "${patches[@]}" |
+    while IFS=$'\t' read -r -d '' added removed path; do
+      if [[ -f $path && ! -e $scratch/$path ]]; then
+        cp --parents -- "$path" "$scratch/"
+      fi
+    done
+)
+git -c core.autocrlf=false -C "$scratch" apply --whitespace=error "${patches[@]}"
 git -c core.autocrlf=false -C "$tree" apply --whitespace=error "${patches[@]}"
 echo "Applied ${#patches[@]} ACK 7.3 patches"

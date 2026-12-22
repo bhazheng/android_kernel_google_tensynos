@@ -182,16 +182,6 @@ jobs:
         id: modules
         shell: bash
         run: bash panther74/probe.sh modules 2>&1 | tee logs/modules.log
-      - name: Count compile warnings by stage
-        if: always() && steps.compile.outcome != 'skipped'
-        shell: bash
-        run: |
-          for stage in build modules; do
-            [[ -f logs/$stage.log ]] || continue
-            awk 'tolower($0) ~ /warning:|warning \(|^warn(ing)? /' "logs/$stage.log" > "logs/$stage-warnings.txt"
-            sort "logs/$stage-warnings.txt" | uniq -c | sort -rn > "logs/$stage-warning-counts.txt"
-            echo "$stage.log emitted $(wc -l < "logs/$stage-warnings.txt") warnings across $(wc -l < "logs/$stage-warning-counts.txt") distinct diagnostics." >> "$GITHUB_STEP_SUMMARY"
-          done
       - name: Summarize Google module diagnostics
         if: always() && steps.modules.outcome != 'skipped'
         shell: bash
@@ -211,6 +201,16 @@ jobs:
         if: github.ref_name != 'panther-ack73-compile'
         shell: bash
         run: bash panther74/probe.sh image 2>&1 | tee logs/image.log
+      - name: Count compile and link warnings by stage
+        if: always() && steps.compile.outcome != 'skipped'
+        shell: bash
+        run: |
+          for stage in build modules image; do
+            [[ -f logs/$stage.log ]] || continue
+            awk 'tolower($0) ~ /warning:|warning \(|^warn(ing)? /' "logs/$stage.log" > "logs/$stage-warnings.txt"
+            sort "logs/$stage-warnings.txt" | uniq -c | sort -rn > "logs/$stage-warning-counts.txt"
+            echo "$stage.log emitted $(wc -l < "logs/$stage-warnings.txt") warnings across $(wc -l < "logs/$stage-warning-counts.txt") distinct diagnostics." >> "$GITHUB_STEP_SUMMARY"
+          done
       - name: Collect kernel and compare donor module lists
         if: github.ref_name != 'panther-ack73-compile'
         shell: bash

@@ -2,9 +2,26 @@
 
 **Build status**  [Run 50979406387](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50979406387) **passed end-to-end** on ACK `7.3.2` with **Neutron Clang `06092026`** (`24.0.0git`), **`pahole v1.29`**, and all restored ACK 7.3 GKI netfilter/autosleep/cgroup gates (`NETFILTER_XTABLES_LEGACY`, `IP_NF_*`, `IP6_NF_*`, `PM_USERSPACE_AUTOSLEEP`, `CGROUP_PIDS`, `IPV6_SUBTREES`, `CFG80211_REG_CELLULAR_HINTS`): 0 warnings in both compile stages, 0 `modpost` errors, `vmlinux` + split-module BTF generated, `Image` + DTBs + `panther.dtbo` + **361 `.ko` modules** (including all 228 Google modules) linked and uploaded as `panther-kernel-build` (`172.5 MB`). Hardware boot and runtime validation on Panther are still pending—do not flash blindly without a backup slot and serial/pstore recovery.
 
+## Panther recovery and YAAP compatibility
+
+The [recovery audit build](https://github.com/bhazheng/panther-ack73-ci/actions/runs/51138952126) reached recovery on slot A. The sweep found 184/184 ramdisk, 90/91 system and 55/56 vendor load entries live, with 327 distinct modules across overlapping sets. Wi-Fi was skipped after an earlier panic. The guest PTP clock returned EOPNOTSUPP. Recovery alone cannot confirm an Android boot.
+
+* [YAAP board configuration](https://github.com/yaap/device_google_pantah/blob/4e72655c6237e90b84039c91cce999a3b88cf812/BoardConfigCommon.mk#L205-L242) and the [Panther init list](https://github.com/yaap/device_google_pantah-kernel/blob/a3b32a27f7a2e78bb16106b3dcbcd3b80d29a342/init.insmod.panther.cfg) define the reference module placement and device requests. Check Wi-Fi association, touch, speakers and haptics under Android.
+* The [6.12 system list](https://github.com/yaap/device_google_pantah-kernel/blob/a3b32a27f7a2e78bb16106b3dcbcd3b80d29a342/system_dlkm.modules.load) includes ptp_kvm. On physical Panther the [ACK guest clock](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/drivers/ptp/ptp_kvm_arm.c) is unavailable. Keep the module packaged and off modules.load. The packaging check also rejects depmod dependencies on it from load-list entries.
+* Camera EEPROM probing succeeded after a duplicate I2C registration attempt at 1-0024. Patch 0039 reuses the existing client and balances its reference. Check both camera sensors, EEPROM reads and repeated camera opens on the new build.
+* Recovery had AoC firmware autoload disabled and no sound cards. [YAAP starts aocd in late_start](https://github.com/yaap/vendor_google_panther/blob/b385fedceeab5671536ba0ffcfd5fbb7ce795128/proprietary/vendor/etc/init/aocd.rc). Check AoC firmware, deferred GPIO and audio probes, and sound cards after Android starts. Verify regulatory data and inspect pstore for Wi-Fi failures before declaring boot stable.
+
+### ACK 7.3 runtime audit
+
+[Build 51194901064](https://github.com/bhazheng/panther-ack73-ci/actions/runs/51194901064) linked 335 modules, including 228 Google targets. The final payload contained 329 distinct modules and 90 system load entries. The previous recovery inventory accounted for 227 Google modules in the payload. DRV2624 is an alternate haptics driver outside the Panther list. The phone uses CS40L26.
+
+The compile-stage report missed 35 module descriptions and seven symbol version diagnostics during linking. The workflow now collects image warnings separately. The packaging report in `logs/google-modules.tsv` records every Google Kbuild target, whether it linked, its staged partitions and explicit load requests. These requests include blocklisted drivers that Android selects later through device-specific init. Presence in this report does not prove successful hardware probing.
+
+Retest normal Android boot and Wi-Fi first. Check modem traffic after airplane-mode toggles, USB audio across suspend and resume, camera open and close cycles, accelerator fence completion and haptics. Capture pstore on restart and compare deferred probes after vendor firmware is available.
+
 ## ACK 7.3 patch series
 
-The [ordered series](ack73/series) contains 38 Git format-patch messages. Each represents one porting commit on the combined ACK and Google driver tree. The new subjects group the ACK adaptations by subsystem. The 406 donor commits have their own ledger below. The separate upstream 7.4 comparison still uses gs201.patch.
+The [ordered series](ack73/series) contains 58 Git format-patch messages. Each represents one porting commit on the combined ACK and Google driver tree. The new subjects group the ACK adaptations by subsystem. The 406 donor commits have their own ledger below. The separate upstream 7.4 comparison still uses gs201.patch.
 
 Use [apply-ack73.sh](apply-ack73.sh) for an unpacked build tree. It checks the complete series before applying any changes. To import the patches as individual commits, start from a clean Git checkout of the pinned ACK with the donor google-modules tree already committed at its root. From the workspace containing panther74 and linux, run the following in Bash instead of apply-ack73.sh.
 
