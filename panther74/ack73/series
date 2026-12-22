@@ -36,3 +36,4 @@
 0036-wifi-bcmdhd-update-cfg80211-callbacks-and-receive-ad.patch
 0037-trusty-update-driver-interfaces-for-ACK-7.3.patch
 0038-gps-broadcom-keep-local-SPI-and-BBD-helpers-private.patch
+0039-media-lwis-share-camera-i2c-clients.patch

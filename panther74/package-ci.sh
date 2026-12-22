@@ -447,6 +447,10 @@ for pname, pdir in parts:
     avail |= p_kos
     load = [l.strip() for l in (pdir / "modules.load").read_text().splitlines() if l.strip()]
     idx = {m: i for i, m in enumerate(load)}
+    # Physical Panther has no KVM guest clock. Keep the optional driver
+    # packaged but out of mandatory boot paths, including indirect loads.
+    if "ptp_kvm.ko" in idx or any("ptp_kvm.ko" in deps.get(m, ()) for m in load):
+        errors.append(f"[{pname}] KVM guest PTP must not be autoloaded on Panther")
     # Check intra-partition ordering
     for m in load:
         for d in deps.get(m, ()):

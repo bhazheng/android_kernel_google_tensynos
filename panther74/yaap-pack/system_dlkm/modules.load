@@ -78,7 +78,6 @@ pretimeout_dump.ko
 pstore_blk.ko
 pstore_zone.ko
 ptp.ko
-ptp_kvm.ko
 pwrseq-core.ko
 rust_binder.ko
 scsi_debug.ko
