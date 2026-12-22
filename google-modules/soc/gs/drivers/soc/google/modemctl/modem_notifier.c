@@ -69,4 +69,5 @@ int modem_force_crash_exit_ext(const char *buf)
 }
 EXPORT_SYMBOL(modem_force_crash_exit_ext);
 
+MODULE_DESCRIPTION("Google modem control notifications");
 MODULE_LICENSE("GPL");

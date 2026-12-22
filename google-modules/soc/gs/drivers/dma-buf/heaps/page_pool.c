@@ -302,4 +302,5 @@ static void __exit dmabuf_page_pool_exit_shrinker(void)
 
 module_init(dmabuf_page_pool_init_shrinker);
 module_exit(dmabuf_page_pool_exit_shrinker);
+MODULE_DESCRIPTION("DMA-BUF heap page pool");
 MODULE_LICENSE("GPL v2");

@@ -1609,4 +1609,5 @@ static struct platform_driver samsung_sysmmu_driver = {
 };
 module_platform_driver(samsung_sysmmu_driver);
 MODULE_SOFTDEP("pre: samsung-iommu-group");
+MODULE_DESCRIPTION("Samsung IOMMU driver");
 MODULE_LICENSE("GPL v2");

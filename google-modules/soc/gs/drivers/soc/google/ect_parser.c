@@ -2780,4 +2780,5 @@ static void __exit exynos_ect_exit(void)
 postcore_initcall(exynos_ect_init);
 module_exit(exynos_ect_exit);
 
+MODULE_DESCRIPTION("Exynos configuration table parser");
 MODULE_LICENSE("GPL");

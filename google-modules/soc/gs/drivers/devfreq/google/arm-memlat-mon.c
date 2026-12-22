@@ -952,4 +952,5 @@ static struct platform_driver arm_memlat_mon_driver = {
 };
 
 module_platform_driver(arm_memlat_mon_driver);
+MODULE_DESCRIPTION("Arm memory latency monitor");
 MODULE_LICENSE("GPL v2");

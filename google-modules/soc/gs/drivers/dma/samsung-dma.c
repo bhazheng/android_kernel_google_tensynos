@@ -157,4 +157,5 @@ void *samsung_dmadev_get_ops(void)
 }
 EXPORT_SYMBOL(samsung_dmadev_get_ops);
 
+MODULE_DESCRIPTION("Samsung DMA controller support");
 MODULE_LICENSE("GPL");

@@ -1367,6 +1367,7 @@ static struct platform_driver mfc_driver = {
 module_platform_driver(mfc_driver);
 MODULE_SOFTDEP("pre: samsung_dma_heap");
 
+MODULE_DESCRIPTION("Exynos multi-format video codec");
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Kamil Debski <k.debski@samsung.com>");
 MODULE_IMPORT_NS("DMA_BUF");

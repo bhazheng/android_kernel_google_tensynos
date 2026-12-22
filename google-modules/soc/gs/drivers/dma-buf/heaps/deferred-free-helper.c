@@ -150,5 +150,6 @@ static void __exit deferred_freelist_exit(void)
 
 module_init(deferred_freelist_init);
 module_exit(deferred_freelist_exit);
+MODULE_DESCRIPTION("DMA-BUF heap deferred freeing");
 MODULE_LICENSE("GPL v2");
 

@@ -1701,4 +1701,5 @@ void samsung_register_vclk(struct samsung_clk_provider *ctx,
 	}
 }
 
+MODULE_DESCRIPTION("Google GS SoC clock controller");
 MODULE_LICENSE("GPL");

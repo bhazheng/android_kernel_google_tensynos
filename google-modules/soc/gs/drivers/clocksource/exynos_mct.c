@@ -638,4 +638,5 @@ module_platform_driver(exynos4_mct_driver);
 TIMER_OF_DECLARE(exynos4210, "samsung,exynos4210-mct", mct_init_spi);
 TIMER_OF_DECLARE(exynos4412, "samsung,exynos4412-mct", mct_init_ppi);
 #endif
+MODULE_DESCRIPTION("Exynos multi-core timer");
 MODULE_LICENSE("GPL v2");

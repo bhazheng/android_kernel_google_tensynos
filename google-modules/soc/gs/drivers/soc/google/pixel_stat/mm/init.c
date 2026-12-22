@@ -63,4 +63,5 @@ static int pixel_stat_mm_init(void)
 
 module_init(pixel_stat_mm_init);
 MODULE_SOFTDEP("pre: pixel_stat_sysfs");
+MODULE_DESCRIPTION("Pixel memory statistics");
 MODULE_LICENSE("GPL v2");

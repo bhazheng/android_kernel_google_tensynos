@@ -731,4 +731,5 @@ static void exynos_pm_exit(void)
 }
 module_exit(exynos_pm_exit);
 
+MODULE_DESCRIPTION("Exynos system power management");
 MODULE_LICENSE("GPL");

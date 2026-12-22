@@ -403,4 +403,5 @@ static void exynos_acpm_exit(void)
 }
 module_exit(exynos_acpm_exit);
 
+MODULE_DESCRIPTION("Google GS always-on power manager interface");
 MODULE_LICENSE("GPL");

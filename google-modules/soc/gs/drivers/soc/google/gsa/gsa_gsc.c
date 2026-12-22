@@ -464,4 +464,5 @@ static void __exit gsa_gsc_driver_exit(void)
 module_init(gsa_gsc_driver_init);
 module_exit(gsa_gsc_driver_exit);
 
+MODULE_DESCRIPTION("Google Security Accelerator GSC interface");
 MODULE_LICENSE("GPL v2");
