@@ -32,13 +32,13 @@ static int value_get(struct gpio_chip *gc, unsigned offset)
 		goto err_exit;
 	}
 
-	return cmd.gpio_value;
+	return !!cmd.gpio_value;
 
 err_exit:
 	return ret;
 }
 
-static void value_set(struct gpio_chip *gc, unsigned offset, int value)
+static int value_set(struct gpio_chip *gc, unsigned offset, int value)
 {
 	struct CMD_UWB_SET_RESET_GPIO cmd = { 0 };
 	int ret;
@@ -46,7 +46,7 @@ static void value_set(struct gpio_chip *gc, unsigned offset, int value)
 	dev_dbg(gc->parent, "value=%d\n", value);
 	if (offset) {
 		dev_err(gc->parent, "wrong offset\n");
-		return;
+		return -EINVAL;
 	}
 
 	AocCmdHdrSet(&cmd.parent, CMD_UWB_SET_RESET_GPIO_ID, sizeof(cmd));
@@ -54,6 +54,7 @@ static void value_set(struct gpio_chip *gc, unsigned offset, int value)
 	ret = aoc_uwb_service_send(&cmd, sizeof(cmd));
 	if (ret < 0)
 		dev_err(gc->parent, "error sending pin set to aoc ret=%d\n", ret);
+	return ret < 0 ? ret : 0;
 }
 
 static int aoc_uwb_reset_set_direction(struct gpio_chip *gc, bool output)
@@ -87,6 +88,7 @@ static struct gpio_chip chip = {
 	.direction_input = direction_input,
 	.direction_output = direction_output,
 	.base = -1,
+	.can_sleep = true,
 };
 
 static int uwb_pdrv_pin_init(struct platform_device *pdev)
@@ -105,7 +107,7 @@ static int uwb_pdrv_pin_init(struct platform_device *pdev)
 
 	chip.label = node->name;
 	chip.parent = dev;
-	chip.fwnode = of_node_to_fwnode(node);
+	chip.fwnode = of_fwnode_handle(node);
 	chip.ngpio = ngpio;
 	return devm_gpiochip_add_data(dev, &chip, NULL);
 }
