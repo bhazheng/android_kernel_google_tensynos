@@ -10,6 +10,7 @@
 #include <linux/cma.h>
 #include <linux/kobject.h>
 #include <linux/slab.h>
+#include "cma.h"
 
 #define DEF_LATENCY_MID_BOUND_MS 1500
 #define DEF_LATENCY_LOW_BOUND_MS 500
