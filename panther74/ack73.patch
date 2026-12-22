@@ -3288,6 +3288,36 @@
  static const struct dev_pm_ops xhci_exynos_pm_ops = {
 --- a/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.c
 +++ b/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.c
+@@ -258,17 +258,17 @@
+ 	dwc3_exynos_writel(dwc->regs, DWC3_GUSB3PIPECTL(0), reg);
+ 
+ 	if (DWC3_VER_IS(DWC31, 170A)) {
+-		reg = dwc3_exynos_readl(dwc->regs, DWC3_LLUCTL);
++		reg = dwc3_exynos_readl(dwc->regs, EXYNOS_DWC3_LLUCTL);
+ 		reg |= (DWC3_PENDING_HP_TIMER_US(0xb) | DWC3_EN_US_HP_TIMER);
+ 		reg |= DWC3_FORCE_GEN1;
+-		dwc3_exynos_writel(dwc->regs, DWC3_LLUCTL, reg);
++		dwc3_exynos_writel(dwc->regs, EXYNOS_DWC3_LLUCTL, reg);
+ 
+ 		reg = dwc3_exynos_readl(dwc->regs, DWC3_LSKIPFREQ);
+ 		reg |= (DWC3_PM_ENTRY_TIMER_US(0x9) |
+ 			DWC3_PM_LC_TIMER_US(0x5) | DWC3_EN_PM_TIMER_US);
+ 		dwc3_exynos_writel(dwc->regs, DWC3_LSKIPFREQ, reg);
+ 	} else if (DWC3_VER_IS(DWC31, 180A)) {
+-		reg = dwc3_exynos_readl(dwc->regs, DWC3_LLUCTL);
++		reg = dwc3_exynos_readl(dwc->regs, EXYNOS_DWC3_LLUCTL);
+ 		reg &= ~(DWC3_LLUCTL_TX_TS1_CNT_MASK);
+ 		reg |= (DWC3_PENDING_HP_TIMER_US(0xb) | DWC3_EN_US_HP_TIMER) |
+ 		    (DWC3_LLUCTL_PIPE_RESET) | (DWC3_LLUCTL_LTSSM_TIMER_OVRRD) |
+@@ -277,7 +277,7 @@
+ 		if (exynos->config.force_gen1)
+ 			reg |= DWC3_FORCE_GEN1;
+ 
+-		dwc3_exynos_writel(dwc->regs, DWC3_LLUCTL, reg);
++		dwc3_exynos_writel(dwc->regs, EXYNOS_DWC3_LLUCTL, reg);
+ 
+ 		reg = dwc3_exynos_readl(dwc->regs, DWC3_LSKIPFREQ);
+ 		reg &= ~(DWC3_PM_LC_TIMER_US_MASK |
 @@ -1224,7 +1224,7 @@
  	/* set the initial value */
  	exynos->usb_data_enabled = true;
@@ -3909,6 +3939,24 @@
  
 --- a/google-modules/aoc/aoc.c
 +++ b/google-modules/aoc/aoc.c
+@@ -83,7 +83,6 @@
+ static struct sscd_info sscd_info;
+ static struct sscd_platform_data sscd_pdata;
+ static struct platform_device sscd_dev = { .name = "aoc",
+-					   .driver_override = SSCD_NAME,
+ 					   .id = -1,
+ 					   .dev = {
+ 						   .platform_data = &sscd_pdata,
+@@ -2761,7 +2760,8 @@
+ 		goto err_aoc_driver;
+ 	}
+ 
+-	if (platform_device_register(&sscd_dev) != 0) {
++	if (device_set_driver_override(&sscd_dev.dev, SSCD_NAME) ||
++	    platform_device_register(&sscd_dev) != 0) {
+ 		pr_err("failed to register AoC coredump device\n");
+ 		goto err_aoc_coredump;
+ 	}
 @@ -2789,4 +2789,4 @@
  module_exit(aoc_exit);
  
@@ -4037,9 +4085,36 @@
  }
  
  static void google_dock_notifier_check_dc(struct dock_drv *dock)
+@@ -623,7 +623,7 @@
+ 	platform_set_drvdata(pdev, dock);
+ 
+ 	psy_cfg.drv_data = dock;
+-	psy_cfg.of_node = pdev->dev.of_node;
++	psy_cfg.fwnode = of_fwnode_handle(pdev->dev.of_node);
+ 
+ 	if (of_property_read_bool(pdev->dev.of_node, "google,psy-type-unknown"))
+ 		dock_psy_desc.type = POWER_SUPPLY_TYPE_UNKNOWN;
 --- a/google-modules/bms/ln8411_driver.c
 +++ b/google-modules/bms/ln8411_driver.c
-@@ -5597,7 +5597,7 @@
+@@ -4783,7 +4783,7 @@
+ 	return ret;
+ }
+ 
+-static void ln8411_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
++static int ln8411_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+ {
+ 	struct ln8411_charger *ln8411 = gpiochip_get_data(chip);
+ 	int ret = 0;
+@@ -4809,6 +4809,8 @@
+ 
+ 	if (ret < 0)
+ 		dev_err(&ln8411->client->dev, "GPIO%d: value=%d ret:%d\n", offset, value, ret);
++
++	return ret;
+ }
+ 
+ static void ln8411_gpio_init(struct ln8411_charger *ln8411)
+@@ -5597,7 +5599,7 @@
  				  ln8411_charger->gpio.label);
  	if (!dn)
  		dev_err(&client->dev, "Failed to find %s DT node\n", ln8411_charger->gpio.label);
@@ -4050,7 +4125,34 @@
  	dev_info(&client->dev, "%d GPIOs registered ret: %d\n", ln8411_charger->gpio.ngpio, ret);
 --- a/google-modules/bms/max77759_charger.c
 +++ b/google-modules/bms/max77759_charger.c
-@@ -3365,7 +3365,7 @@
+@@ -1731,7 +1731,7 @@
+ 	return 0;
+ }
+ 
+-static void max77759_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
++static int max77759_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+ {
+ 	struct max77759_chgr_data *data = gpiochip_get_data(chip);
+ 	int ret = 0;
+@@ -1751,6 +1751,8 @@
+ 		dev_err(data->dev, "GPIO %d: value=%d ret:%d\n", offset, value, ret);
+ 	else
+ 		dev_dbg(data->dev, "GPIO %d: value=%d ret:%d\n", offset, value, ret);
++
++	return ret;
+ }
+ 
+ static void max77759_gpio_init(struct max77759_chgr_data *data)
+@@ -2045,7 +2047,7 @@
+ 	int ret;
+ 
+ 	wcin_cfg.drv_data = data;
+-	wcin_cfg.of_node = dev->of_node;
++	wcin_cfg.fwnode = of_fwnode_handle(dev->of_node);
+ 
+ 	if (of_property_read_bool(dev->of_node, "max77759,dc-psy-type-wireless"))
+ 		max77759_wcin_psy_desc.psy_dsc.type = POWER_SUPPLY_TYPE_WIRELESS;
+@@ -3365,7 +3367,7 @@
  	dn = of_find_node_by_name(client->dev.of_node, data->gpio.label);
  	if (!dn)
  		dev_err(&client->dev, "Failed to find %s DT node\n", data->gpio.label);
@@ -4061,7 +4163,34 @@
  	dev_info(&client->dev, "%d GPIOs registered ret: %d\n", data->gpio.ngpio, ret);
 --- a/google-modules/bms/max77779_charger.c
 +++ b/google-modules/bms/max77779_charger.c
-@@ -3737,7 +3737,7 @@
+@@ -1832,7 +1832,7 @@
+ 	return 0;
+ }
+ 
+-static void max77779_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
++static int max77779_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+ {
+ 	struct max77779_chgr_data *data = gpiochip_get_data(chip);
+ 	int ret = 0;
+@@ -1852,6 +1852,8 @@
+ 
+ 	if (ret < 0)
+ 		dev_warn(data->dev, "GPIO%d: value=%d ret:%d\n", offset, value, ret);
++
++	return ret;
+ }
+ 
+ static void max77779_gpio_init(struct max77779_chgr_data *data)
+@@ -2161,7 +2163,7 @@
+ 	int ret;
+ 
+ 	wcin_cfg.drv_data = data;
+-	wcin_cfg.of_node = dev->of_node;
++	wcin_cfg.fwnode = of_fwnode_handle(dev->of_node);
+ 
+ 	if (of_property_read_bool(dev->of_node, "max77779,dc-psy-type-wireless"))
+ 		max77779_wcin_psy_desc.psy_dsc.type = POWER_SUPPLY_TYPE_WIRELESS;
+@@ -3737,7 +3739,7 @@
  	dn = of_find_node_by_name(dev->of_node, data->gpio.label);
  	if (!dn)
  		dev_warn(dev, "Failed to find %s DT node\n", data->gpio.label);
@@ -4236,6 +4365,15 @@
  
  	/*
  	 * This interrupt will wake the device if it's suspended,
+@@ -8182,7 +8182,7 @@
+ 	charger->cust_id = 5;
+ 
+ 	psy_cfg.drv_data = charger;
+-	psy_cfg.of_node = charger->dev->of_node;
++	psy_cfg.fwnode = of_fwnode_handle(charger->dev->of_node);
+ 	charger->wc_psy = devm_power_supply_register(charger->dev,
+ 						     &p9221_psy_desc.psy_dsc,
+ 						     &psy_cfg);
 @@ -8477,8 +8477,8 @@
  	cancel_delayed_work_sync(&charger->power_mitigation_work);
  	alarm_try_to_cancel(&charger->icl_ramp_alarm);
@@ -4249,7 +4387,34 @@
  	cancel_delayed_work_sync(&charger->notifier_work);
 --- a/google-modules/bms/rt9471_charger.c
 +++ b/google-modules/bms/rt9471_charger.c
-@@ -2102,7 +2102,7 @@
+@@ -1760,7 +1760,7 @@
+ 	return 0;
+ }
+ 
+-static void rt9471_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
++static int rt9471_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+ {
+ 	struct rt9471_chip *data = gpiochip_get_data(chip);
+ 	int ret;
+@@ -1779,6 +1779,8 @@
+ 
+ 	if (ret < 0)
+ 		dev_err(data->dev, "GPIO%d: value=%d ret:%d\n", offset, value, ret);
++
++	return ret;
+ }
+ 
+ static void rt9471_gpio_init(struct rt9471_chip *chip)
+@@ -2009,7 +2011,7 @@
+ 	chip->psy_desc.set_property = rt9471_psy_set_property;
+ 	chip->psy_desc.get_property = rt9471_psy_get_property;
+ 	chip->psy_desc.property_is_writeable = rt9471_psy_is_writeable;
+-	chip->psy_cfg.of_node = chip->dev->of_node;
++	chip->psy_cfg.fwnode = of_fwnode_handle(chip->dev->of_node);
+ 	chip->psy_cfg.drv_data = chip;
+ 	chip->psy = devm_power_supply_register(chip->dev, &chip->psy_desc,
+ 					       &chip->psy_cfg);
+@@ -2102,7 +2104,7 @@
  		if (!dn)
  			dev_warn(chip->dev, "Failed to find %s DT node\n",
  				 chip->gpio.label);
@@ -4260,7 +4425,253 @@
  		dev_info(chip->dev, "%d GPIOs registered ret:%d\n",
 --- a/google-modules/display/samsung/exynos_drm_drv.c
 +++ b/google-modules/display/samsung/exynos_drm_drv.c
-@@ -1399,5 +1399,5 @@
+@@ -48,7 +48,6 @@
+ 
+ #define DRIVER_NAME	"exynos"
+ #define DRIVER_DESC	"Samsung SoC DRM"
+-#define DRIVER_DATE	"20110530"
+ #define DRIVER_MAJOR	1
+ #define DRIVER_MINOR	0
+ 
+@@ -138,7 +137,7 @@
+ }
+ EXPORT_SYMBOL_GPL(exynos_drm_drv_get_lhbm_gray_level);
+ 
+-static struct exynos_drm_priv_state *exynos_drm_get_priv_state(struct drm_atomic_state *state)
++static struct exynos_drm_priv_state *exynos_drm_get_priv_state(struct drm_atomic_commit *state)
+ {
+ 	struct exynos_drm_private *priv = drm_to_exynos_dev(state->dev);
+ 
+@@ -183,7 +182,7 @@
+ 	return num_planes ? : 1;
+ }
+ 
+-static int exynos_atomic_check_windows(struct drm_device *dev, struct drm_atomic_state *state)
++static int exynos_atomic_check_windows(struct drm_device *dev, struct drm_atomic_commit *state)
+ {
+ 	struct drm_crtc *crtc;
+ 	struct drm_crtc_state *old_crtc_state, *new_crtc_state;
+@@ -301,7 +300,7 @@
+ 	return 0;
+ }
+ 
+-static void exynos_atomic_prepare_partial_update(struct drm_atomic_state *state)
++static void exynos_atomic_prepare_partial_update(struct drm_atomic_commit *state)
+ {
+ 	struct drm_crtc *crtc;
+ 	struct drm_crtc_state *old_crtc_state, *new_crtc_state;
+@@ -354,7 +353,7 @@
+ 	}
+ }
+ 
+-static void exynos_check_updated_planes(struct drm_device *dev, struct drm_atomic_state *state)
++static void exynos_check_updated_planes(struct drm_device *dev, struct drm_atomic_commit *state)
+ {
+ 	struct drm_plane *plane;
+ 	struct drm_plane_state *plane_state;
+@@ -376,7 +375,7 @@
+ 	}
+ }
+ 
+-static int exynos_add_relevant_connectors(struct drm_atomic_state *state)
++static int exynos_add_relevant_connectors(struct drm_atomic_commit *state)
+ {
+ 	struct drm_crtc *crtc;
+ 	struct drm_crtc_state *crtc_state;
+@@ -437,7 +436,7 @@
+ }
+ 
+ int exynos_atomic_check(struct drm_device *dev,
+-			struct drm_atomic_state *state)
++			struct drm_atomic_commit *state)
+ {
+ 	const struct exynos_drm_private *private = drm_to_exynos_dev(dev);
+ 	int ret;
+@@ -476,6 +475,20 @@
+ 	return 0;
+ }
+ 
++static struct drm_private_state *exynos_atomic_create_priv_state(struct drm_private_obj *obj)
++{
++	struct exynos_drm_priv_state *priv_state;
++
++	priv_state = kzalloc(sizeof(*priv_state), GFP_KERNEL);
++	if (!priv_state)
++		return ERR_PTR(-ENOMEM);
++
++	priv_state->available_win_mask = BIT(MAX_WIN_PER_DECON) - 1;
++	__drm_atomic_helper_private_obj_create_state(obj, &priv_state->base);
++
++	return &priv_state->base;
++}
++
+ static struct drm_private_state *exynos_atomic_duplicate_priv_state(struct drm_private_obj *obj)
+ {
+ 	const struct exynos_drm_priv_state *old_state = to_exynos_priv_state(obj->state);
+@@ -499,6 +512,7 @@
+ }
+ 
+ static const struct drm_private_state_funcs exynos_priv_state_funcs = {
++	.atomic_create_state = exynos_atomic_create_priv_state,
+ 	.atomic_duplicate_state = exynos_atomic_duplicate_priv_state,
+ 	.atomic_destroy_state = exynos_atomic_destroy_priv_state,
+ };
+@@ -515,7 +529,7 @@
+ }
+ 
+ static int exynos_atomic_helper_wait_for_fences(struct drm_device *dev,
+-				      struct drm_atomic_state *state,
++				      struct drm_atomic_commit *state,
+ 				      bool pre_swap)
+ {
+ 	struct drm_plane *plane;
+@@ -586,7 +600,7 @@
+ 	return err;
+ }
+ 
+-static void commit_tail(struct drm_atomic_state *old_state)
++static void commit_tail(struct drm_atomic_commit *old_state)
+ {
+ 	int i;
+ 	const struct drm_mode_config_helper_funcs *funcs;
+@@ -627,14 +641,14 @@
+ 
+ 	drm_atomic_helper_commit_cleanup_done(old_state);
+ 
+-	drm_atomic_state_put(old_state);
++	drm_atomic_commit_put(old_state);
+ }
+ 
+ static void commit_kthread_work(struct kthread_work *work)
+ {
+ 	struct exynos_drm_crtc_state *old_exynos_crtc_state =
+ 		container_of(work, struct exynos_drm_crtc_state, commit_work);
+-	struct drm_atomic_state *old_state = old_exynos_crtc_state->base.state;
++	struct drm_atomic_commit *old_state = old_exynos_crtc_state->base.state;
+ 
+ 	BUG_ON(!old_state);
+ 	commit_tail(old_state);
+@@ -642,13 +656,13 @@
+ 
+ static void commit_work(struct work_struct *work)
+ {
+-	struct drm_atomic_state *old_state =
+-		container_of(work, struct drm_atomic_state, commit_work);
++	struct drm_atomic_commit *old_state =
++		container_of(work, struct drm_atomic_commit, commit_work);
+ 
+ 	commit_tail(old_state);
+ }
+ 
+-static void exynos_atomic_queue_work(struct drm_atomic_state *old_state)
++static void exynos_atomic_queue_work(struct drm_atomic_commit *old_state)
+ {
+ 	struct drm_crtc *crtc;
+ 	struct drm_crtc_state *old_crtc_state;
+@@ -680,7 +694,7 @@
+ 	queue_work(system_highpri_wq, &old_state->commit_work);
+ }
+ 
+-int exynos_atomic_commit(struct drm_device *dev, struct drm_atomic_state *state, bool nonblock)
++int exynos_atomic_commit(struct drm_device *dev, struct drm_atomic_commit *state, bool nonblock)
+ {
+ 	struct drm_crtc *crtc;
+ 	struct drm_crtc_state *old_crtc_state;
+@@ -747,7 +761,7 @@
+ 	 * make sure work items don't artificially stall on each another.
+ 	 */
+ 
+-	drm_atomic_state_get(state);
++	drm_atomic_commit_get(state);
+ 	if (!nonblock)
+ 		commit_tail(state);
+ 	else
+@@ -774,7 +788,7 @@
+ 	int i, ret = 0;
+ 	struct decon_device *decon = get_decon_drvdata(0);
+ 	struct drm_device *dev = decon->drm_dev;
+-	struct drm_atomic_state *state;
++	struct drm_atomic_commit *state;
+ 	struct drm_mode_config *mode_config = &dev->mode_config;
+ 	struct drm_modeset_acquire_ctx ctx;
+ 	struct drm_plane_state *plane_state;
+@@ -811,7 +825,7 @@
+ 
+ 	mode_config->suspend_state = state;
+ 
+-	state = drm_atomic_state_alloc(dev);
++	state = drm_atomic_commit_alloc(dev);
+ 	if (!state) {
+ 		ret = -ENOMEM;
+ 		goto err_state_alloc;
+@@ -894,11 +908,11 @@
+ 	}
+ 
+ err:
+-	drm_atomic_state_put(state);
++	drm_atomic_commit_put(state);
+ 
+ err_state_alloc:
+ 	if (ret) {
+-		drm_atomic_state_put(mode_config->suspend_state);
++		drm_atomic_commit_put(mode_config->suspend_state);
+ 		mode_config->suspend_state = NULL;
+ 	}
+ err_dup:
+@@ -924,7 +938,7 @@
+ 	int ret;
+ 	struct decon_device *decon = get_decon_drvdata(0);
+ 	struct drm_device *dev = decon->drm_dev;
+-	struct drm_atomic_state *state;
++	struct drm_atomic_commit *state;
+ 	struct drm_mode_config *mode_config = &dev->mode_config;
+ 	struct drm_modeset_acquire_ctx ctx;
+ 	struct exynos_drm_private *private = drm_to_exynos_dev(dev);
+@@ -967,7 +981,7 @@
+ 
+ 	DRM_MODESET_LOCK_ALL_END(dev, ctx, ret);
+ 	if (!ret)
+-		drm_atomic_state_put(state);
++		drm_atomic_commit_put(state);
+ 	mutex_unlock(&private->dp_tui_lock);
+ 
+ 	pr_debug("%s -\n", __func__);
+@@ -1029,7 +1043,6 @@
+ 	.fops			   = &exynos_drm_driver_fops,
+ 	.name			   = DRIVER_NAME,
+ 	.desc			   = DRIVER_DESC,
+-	.date			   = DRIVER_DATE,
+ 	.major			   = DRIVER_MAJOR,
+ 	.minor			   = DRIVER_MINOR,
+ };
+@@ -1116,7 +1129,6 @@
+ 	struct exynos_drm_private *private;
+ 	struct drm_encoder *encoder;
+ 	struct drm_device *drm;
+-	struct exynos_drm_priv_state *priv_state;
+ 	u32 wb_mask = 0;
+ 	u32 encoder_mask = 0;
+ 	int ret;
+@@ -1147,14 +1159,10 @@
+ 	/* create properties ahead of binding to make them available to all drivers */
+ 	exynos_drm_connector_create_properties(drm);
+ 
+-	priv_state = kzalloc(sizeof(*priv_state), GFP_KERNEL);
+-	if (!priv_state)
+-		return -ENOMEM;
+-
+-	priv_state->available_win_mask = BIT(MAX_WIN_PER_DECON) - 1;
+-
+-	drm_atomic_private_obj_init(drm, &private->obj, &priv_state->base,
+-				    &exynos_priv_state_funcs);
++	ret = drm_atomic_private_obj_init(drm, &private->obj,
++					  &exynos_priv_state_funcs);
++	if (ret)
++		return ret;
+ 
+ 	/* Try to bind all sub drivers. */
+ 	ret = component_bind_all(dev, drm);
+@@ -1399,5 +1407,5 @@
  MODULE_AUTHOR("Joonyoung Shim <jy0922.shim@samsung.com>");
  MODULE_AUTHOR("Seung-Woo Kim <sw0312.kim@samsung.com>");
  MODULE_DESCRIPTION("Samsung SoC DRM Driver");
@@ -4269,7 +4680,30 @@
  MODULE_LICENSE("GPL");
 --- a/google-modules/edgetpu/janeiro/drivers/edgetpu/edgetpu-dmabuf.c
 +++ b/google-modules/edgetpu/janeiro/drivers/edgetpu/edgetpu-dmabuf.c
-@@ -1088,5 +1088,5 @@
+@@ -966,7 +966,7 @@
+ {
+ 	int ret;
+ 
+-	spin_lock_irq(fence->lock);
++	spin_lock_irq(dma_fence_spinlock(fence));
+ 	/* don't signal fence twice */
+ 	if (unlikely(test_bit(DMA_FENCE_FLAG_SIGNALED_BIT, &fence->flags))) {
+ 		ret = ignore_signaled ? 0 : -EINVAL;
+@@ -978,10 +978,11 @@
+ 		 fence->seqno, errno);
+ 	if (errno)
+ 		dma_fence_set_error(fence, errno);
+-	ret = dma_fence_signal_locked(fence);
++	dma_fence_signal_locked(fence);
++	ret = 0;
+ 
+ out_unlock:
+-	spin_unlock_irq(fence->lock);
++	spin_unlock_irq(dma_fence_spinlock(fence));
+ 	return ret;
+ }
+ 
+@@ -1088,5 +1089,5 @@
  }
  
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(5,16,0)
@@ -4358,7 +4792,15 @@
  	kbase_pm_metrics_start(kbdev);
 --- a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_kcpu.c
 +++ b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_kcpu.c
-@@ -1390,7 +1390,7 @@
+@@ -36,7 +36,6 @@
+ #include "mali_kbase_fence.h"
+ #include "mali_kbase_sync.h"
+ 
+-static DEFINE_SPINLOCK(kbase_csf_fence_lock);
+ #endif
+ 
+ #define FENCE_WAIT_TIMEOUT_MS 3000
+@@ -1390,7 +1389,7 @@
  
  #ifdef CONFIG_MALI_FENCE_DEBUG
  	/* Fence gets signaled. Deactivate the timer for fence-wait timeout */
@@ -4367,7 +4809,7 @@
  #endif
  
  	KBASE_KTRACE_ADD_CSF_KCPU(kctx->kbdev, KCPU_FENCE_WAIT_END, kcpu_queue, fence->context,
-@@ -1418,7 +1418,7 @@
+@@ -1418,7 +1417,7 @@
  		 * the timer would already have been deactivated inside
  		 * kbase_csf_fence_wait_callback().
  		 */
@@ -4376,7 +4818,23 @@
  #endif
  		if (removed)
  			KBASE_KTRACE_ADD_CSF_KCPU(kctx->kbdev, KCPU_FENCE_WAIT_END, kcpu_queue,
-@@ -1720,11 +1720,11 @@
+@@ -1641,12 +1640,9 @@
+ 	if (WARN_ON(!fence_info->fence))
+ 		return -EINVAL;
+ 
+-	ret = dma_fence_signal(fence_info->fence);
+-	if (unlikely(ret < 0)) {
+-		dev_warn(kctx->kbdev->dev, "dma_fence(%d) has been signalled already\n", ret);
+-		/* Treated as a success */
+-		ret = 0;
+-	}
++	if (unlikely(dma_fence_check_and_signal(fence_info->fence)))
++		dev_warn(kctx->kbdev->dev, "dma_fence has been signalled already\n");
++	ret = 0;
+ 
+ 	KBASE_KTRACE_ADD_CSF_KCPU(kctx->kbdev, KCPU_FENCE_SIGNAL, kcpu_queue,
+ 				  fence_info->fence->context, fence_info->fence->seqno);
+@@ -1720,11 +1716,11 @@
  	 */
  	atomic_set(&kcpu_queue->fence_signal_pending_cnt, 0);
  #ifdef CONFIG_MALI_FENCE_DEBUG
@@ -4390,7 +4848,24 @@
  #endif
  }
  
-@@ -1799,13 +1799,13 @@
+@@ -1779,13 +1775,9 @@
+ 	if (WARN_ON(!fence_info->fence))
+ 		return -EINVAL;
+ 
+-	ret = dma_fence_signal(fence_info->fence);
+-
+-	if (unlikely(ret < 0)) {
+-		dev_warn(kctx->kbdev->dev, "dma_fence(%d) has been signalled already\n", ret);
+-		/* Treated as a success */
+-		ret = 0;
+-	}
++	if (unlikely(dma_fence_check_and_signal(fence_info->fence)))
++		dev_warn(kctx->kbdev->dev, "dma_fence has been signalled already\n");
++	ret = 0;
+ 
+ 	KBASE_KTRACE_ADD_CSF_KCPU(kctx->kbdev, KCPU_FENCE_SIGNAL, kcpu_queue,
+ 				  fence_info->fence->context, fence_info->fence->seqno);
+@@ -1799,13 +1791,13 @@
  #endif
  	} else {
  #ifdef CONFIG_MALI_FENCE_DEBUG
@@ -4406,7 +4881,16 @@
  #endif
  	}
  
-@@ -2901,7 +2901,7 @@
+@@ -1839,7 +1831,7 @@
+ 
+ 	fence_out = (struct dma_fence *)kcpu_fence;
+ 
+-	dma_fence_init(fence_out, &kbase_fence_ops, &kbase_csf_fence_lock,
++	dma_fence_init(fence_out, &kbase_fence_ops, NULL,
+ 		       kcpu_queue->fence_context, ++kcpu_queue->fence_seqno);
+ 
+ #if (KERNEL_VERSION(4, 9, 67) >= LINUX_VERSION_CODE)
+@@ -2901,7 +2893,7 @@
  			mutex_lock(&kcpu_queue->lock);
  
  			if (atomic_read(&kcpu_queue->fence_signal_pending_cnt)) {
@@ -4415,7 +4899,7 @@
  
  				dev_dbg(kbdev->dev,
  					"Fence signal timeout on KCPU queue(%lu), kctx (%d_%d) was %s on suspend",
-@@ -2911,7 +2911,7 @@
+@@ -2911,7 +2903,7 @@
  
  #ifdef CONFIG_MALI_FENCE_DEBUG
  			if (kcpu_queue->fence_wait_processed) {
@@ -4642,6 +5126,15 @@
  
 --- a/google-modules/power/mitigation/google_bcl_core.c
 +++ b/google-modules/power/mitigation/google_bcl_core.c
+@@ -97,7 +97,7 @@
+ 	int err = 0;
+ 
+ 	batt_psy = NULL;
+-	err = power_supply_get_by_phandle_array(bcl_dev->device->of_node, str,
++	err = power_supply_get_by_reference_array(dev_fwnode(bcl_dev->device), str,
+ 						psy, ARRAY_SIZE(psy));
+ 	if (err > 0)
+ 		batt_psy = psy[0];
 @@ -2362,8 +2362,7 @@
  
  static void google_bcl_setup_timer(struct bcl_device *bcl_dev)
@@ -4652,8 +5145,35 @@
  }
  
  static int google_bcl_probe(struct platform_device *pdev)
+@@ -2372,7 +2371,7 @@
+ 	struct bcl_device *bcl_dev;
+ 	struct power_supply *batt_psy;
+ 
+-	batt_psy = power_supply_get_by_phandle(pdev->dev.of_node, PSY_NAME);
++	batt_psy = power_supply_get_by_reference(dev_fwnode(&pdev->dev), PSY_NAME);
+ 	if (IS_ERR_OR_NULL(batt_psy))
+ 		return -EPROBE_DEFER;
+ 
 --- a/google-modules/trusty/drivers/trusty/trusty-ipc.c
 +++ b/google-modules/trusty/drivers/trusty/trusty-ipc.c
+@@ -828,7 +828,7 @@
+ 	msg->type = TIPC_CTRL_MSGTYPE_CONN_REQ;
+ 	msg->body_len  = sizeof(*body);
+ 
+-	strncpy(body->name, name, sizeof(body->name));
++	strscpy_pad(body->name, name, sizeof(body->name));
+ 	body->name[sizeof(body->name)-1] = '\0';
+ 
+ 	mutex_lock(&chan->lock);
+@@ -2180,7 +2180,7 @@
+ 	vdev->config->get(vdev, 0, &config, sizeof(config));
+ 
+ 	/* copy dev name */
+-	strncpy(vds->cdev_name, config.dev_name, sizeof(vds->cdev_name));
++	strscpy_pad(vds->cdev_name, config.dev_name, sizeof(vds->cdev_name));
+ 	vds->cdev_name[sizeof(vds->cdev_name)-1] = '\0';
+ 
+ 	/* find tx virtqueues (rx and tx and in this order) */
 @@ -2331,5 +2331,5 @@
  
  MODULE_DEVICE_TABLE(tipc, tipc_virtio_id_table);
@@ -4706,6 +5226,24 @@
  module_init(fake_init);
 --- a/google-modules/video/gchips/bigo.c
 +++ b/google-modules/video/gchips/bigo.c
+@@ -66,7 +66,6 @@
+ 
+ static struct platform_device bigo_sscd_dev = {
+ 	.name            = BIGO_CHRDEV_NAME,
+-	.driver_override = SSCD_NAME,
+ 	.id              = -1,
+ 	.dev             = {
+ 		.platform_data = &bigo_sscd_platdata,
+@@ -834,7 +833,8 @@
+ 		rc = 0;
+ 	}
+ 
+-	if(platform_device_register(&bigo_sscd_dev))
++	if(device_set_driver_override(&bigo_sscd_dev.dev, SSCD_NAME) ||
++	    platform_device_register(&bigo_sscd_dev))
+ 		pr_warn("Failed to register bigo_sscd_dev.\n");
+ 
+ 	bigo_init_debugfs(core);
 @@ -895,4 +895,4 @@
  MODULE_LICENSE("GPL");
  MODULE_AUTHOR("Vinay Kalia <vinaykalia@google.com>");
@@ -5109,6 +5647,2151 @@
  
  	wl_clr_p2p_status(cfg, LISTEN_EXPIRED);
  
+--- a/google-modules/bms/google_battery.c
++++ b/google-modules/bms/google_battery.c
+@@ -12683,7 +12683,7 @@
+ 	platform_set_drvdata(pdev, batt_drv);
+ 
+ 	psy_cfg.drv_data = batt_drv;
+-	psy_cfg.of_node = pdev->dev.of_node;
++	psy_cfg.fwnode = of_fwnode_handle(pdev->dev.of_node);
+ 
+ 	batt_drv->psy = devm_power_supply_register(batt_drv->device,
+ 						   &gbatt_psy_desc.psy_dsc, &psy_cfg);
+--- a/google-modules/bms/google_ccd.c
++++ b/google-modules/bms/google_ccd.c
+@@ -646,7 +646,7 @@
+ 	platform_set_drvdata(pdev, gccd);
+ 
+ 	psy_cfg.drv_data = gccd;
+-	psy_cfg.of_node = pdev->dev.of_node;
++	psy_cfg.fwnode = of_fwnode_handle(pdev->dev.of_node);
+ 
+ 	gccd->psy = devm_power_supply_register(gccd->device,
+ 					       &gccd_psy_desc.psy_dsc, &psy_cfg);
+--- a/google-modules/bms/google_cpm.c
++++ b/google-modules/bms/google_cpm.c
+@@ -4681,7 +4681,7 @@
+ 	platform_set_drvdata(pdev, gcpm);
+ 
+ 	psy_cfg.drv_data = gcpm;
+-	psy_cfg.of_node = pdev->dev.of_node;
++	psy_cfg.fwnode = of_fwnode_handle(pdev->dev.of_node);
+ 	gcpm->psy = devm_power_supply_register(gcpm->device,
+ 					       &gcpm_psy_desc.psy_dsc,
+ 					       &psy_cfg);
+@@ -4703,7 +4703,7 @@
+ 
+ 	/* gcpm_pps_psy_cfg.of_node is used to find out the snk_pdos */
+ 	gcpm_pps_psy_cfg.drv_data = gcpm;
+-	gcpm_pps_psy_cfg.of_node = pdev->dev.of_node;
++	gcpm_pps_psy_cfg.fwnode = of_fwnode_handle(pdev->dev.of_node);
+ 	gcpm->pps_psy = devm_power_supply_register(gcpm->device,
+ 						   &gcpm_pps_psy_desc,
+ 						   &gcpm_pps_psy_cfg);
+--- a/google-modules/bms/google_dual_batt_gauge.c
++++ b/google-modules/bms/google_dual_batt_gauge.c
+@@ -1256,7 +1256,7 @@
+ 	platform_set_drvdata(pdev, dual_fg_drv);
+ 
+ 	psy_cfg.drv_data = dual_fg_drv;
+-	psy_cfg.of_node = pdev->dev.of_node;
++	psy_cfg.fwnode = of_fwnode_handle(pdev->dev.of_node);
+ 
+ 	if (of_property_read_bool(pdev->dev.of_node, "google,psy-type-unknown"))
+ 		gdbatt_psy_desc.psy_dsc.type = POWER_SUPPLY_TYPE_UNKNOWN;
+--- a/google-modules/bms/max1720x_battery.c
++++ b/google-modules/bms/max1720x_battery.c
+@@ -5817,8 +5817,9 @@
+ 	else
+ 		ret = gbms_storage_read(GBMS_TAG_SNUM, buff, sizeof(chip->serial_number));
+ 
+-	if (ret >= 0)
+-		strncpy(chip->serial_number, buff, ret);
++	if (ret > 0)
++		strscpy_pad(chip->serial_number, buff,
++			    min_t(size_t, sizeof(chip->serial_number), sizeof(buff)));
+ 	else
+ 		chip->serial_number[0] = '\0';
+ }
+@@ -6149,7 +6150,7 @@
+ 						       "maxim,zero-irq");
+ 
+ 	psy_cfg.drv_data = chip;
+-	psy_cfg.of_node = chip->dev->of_node;
++	psy_cfg.fwnode = of_fwnode_handle(chip->dev->of_node);
+ 
+ 	ret = of_property_read_string(dev->of_node,
+ 				      "maxim,dual-battery", &psy_name);
+--- a/google-modules/bms/max20339.c
++++ b/google-modules/bms/max20339.c
+@@ -297,8 +297,8 @@
+ 	return (val & mask) >> shift;
+ }
+ 
+-static void max20339_gpio_set(struct gpio_chip *chip,
+-			      unsigned int offset, int value)
++static int max20339_gpio_set(struct gpio_chip *chip,
++			     unsigned int offset, int value)
+ {
+ 	int ret;
+ 	unsigned int tmp;
+@@ -339,9 +339,9 @@
+ 					 tmp);
+ 		if (ret < 0)
+ 			dev_err(&ovp->client->dev, "OVLOSEL update error: ret %d\n", ret);
+-		return;
++		return ret;
+ 	default:
+-		return;
++		return -EINVAL;
+ 	}
+ 
+ 	ret = regmap_update_bits_base(ovp->regmap, sw_cntl_reg, mask,  tmp,
+@@ -357,6 +357,7 @@
+ 		mdelay(20);
+ 	}
+ 
++	return ret;
+ }
+ #endif
+ 
+--- a/google-modules/bms/max77729_pmic.c
++++ b/google-modules/bms/max77729_pmic.c
+@@ -918,7 +918,7 @@
+ }
+ 
+ /* offset is gpionum - 1 */
+-static void max77759_gpio_set(struct gpio_chip *chip,
++static int max77759_gpio_set(struct gpio_chip *chip,
+ 			      unsigned int offset, int value)
+ {
+ 	struct max77729_pmic_data *data = gpiochip_get_data(chip);
+@@ -928,19 +928,19 @@
+ 	uint8_t dir;
+ 
+ 	if ((offset < MAX77759_MIN_GPIO_OFF) || (offset > MAX77759_MAX_GPIO_OFF))
+-		return;
++		return -EINVAL;
+ 
+ 	rc = maxq_gpio_control_read(data->maxq, &val);
+ 	if (rc < 0) {
+ 		dev_err(data->dev, "opcode read 0x23 failed\n");
+-		return;
++		return rc;
+ 	}
+ 
+ 	if (offset == MAX77759_GPIO5_OFF) {
+ 		dir = val & MAX77759_GPIO5_DIR_MASK;
+ 		if (dir != MAX77759_GPIO5_DIR(MAX77759_GPIO_DIR_OUT))  {
+ 			dev_err(data->dev, "not output\n");
+-			return;
++			return -EINVAL;
+ 		}
+ 		new_val = val & ~MAX77759_GPIO5_VAL_MASK;
+ 		new_val |= MAX77759_GPIO5_VAL(value);
+@@ -948,7 +948,7 @@
+ 		dir = val & MAX77759_GPIO6_DIR_MASK;
+ 		if (dir != MAX77759_GPIO6_DIR(MAX77759_GPIO_DIR_OUT))  {
+ 			dev_err(data->dev, "not output\n");
+-			return;
++			return -EINVAL;
+ 		}
+ 		new_val = val & ~MAX77759_GPIO6_VAL_MASK;
+ 		new_val |= MAX77759_GPIO6_VAL(value);
+@@ -958,9 +958,11 @@
+ 		rc = maxq_gpio_control_write(data->maxq, new_val);
+ 		if (rc < 0) {
+ 			dev_err(data->dev, "opcode write 0x24 failed\n");
+-			return;
++			return rc;
+ 		}
+ 	}
++
++	return rc;
+ }
+ 
+ /* offset is gpionum - 1 */
+--- a/google-modules/bms/max77779_fg.c
++++ b/google-modules/bms/max77779_fg.c
+@@ -3613,8 +3613,9 @@
+ 	char buff[32] = {0};
+ 	int ret = gbms_storage_read(GBMS_TAG_MINF, buff, GBMS_MINF_LEN);
+ 
+-	if (ret >= 0)
+-		strncpy(chip->serial_number, buff, ret);
++	if (ret > 0)
++		strscpy_pad(chip->serial_number, buff,
++			    min_t(size_t, sizeof(chip->serial_number), sizeof(buff)));
+ 	else
+ 		chip->serial_number[0] = '\0';
+ }
+@@ -3905,7 +3906,7 @@
+ 		dev_warn(chip->dev, "Unable to mask all interrupts (%d)\n", ret);
+ 
+ 	psy_cfg.drv_data = chip;
+-	psy_cfg.of_node = chip->dev->of_node;
++	psy_cfg.fwnode = of_fwnode_handle(chip->dev->of_node);
+ 
+ 	ret = of_property_read_string(dev->of_node, "max77779,dual-battery", &psy_name);
+ 	if (ret == 0)
+--- a/google-modules/bms/max77779_pmic_sgpio.c
++++ b/google-modules/bms/max77779_pmic_sgpio.c
+@@ -137,7 +137,7 @@
+ 	return val;
+ }
+ 
+-static void max77779_pmic_sgpio_set(struct gpio_chip *gc,
++static int max77779_pmic_sgpio_set(struct gpio_chip *gc,
+ 		unsigned int offset, int value)
+ {
+ 	struct max77779_pmic_sgpio_info *info = gpiochip_get_data(gc);
+@@ -147,10 +147,10 @@
+ 	uint8_t val;
+ 
+ 	if (offset >= gc->ngpio)
+-		return;
++		return -EINVAL;
+ 
+ 	val = !!value << MAX77779_PMIC_GPIO_SGPIO_CNFG0_DATA_SHIFT;
+-	max77779_external_pmic_reg_update(core, reg, mask, val);
++	return max77779_external_pmic_reg_update(core, reg, mask, val);
+ }
+ 
+ static void max77779_pmic_sgpio_set_irq_valid_mask(struct gpio_chip *gc,
+--- a/google-modules/bms/p9221_chip.c
++++ b/google-modules/bms/p9221_chip.c
+@@ -3110,7 +3110,7 @@
+ 
+ #define P9412_BPP_VOUT_DFLT	5000
+ #define P9412_BPP_WLC_OTG_VOUT	5200
+-static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
++static int p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+ {
+ 	struct p9221_charger_data *charger = gpiochip_get_data(chip);
+ 	int ret = 0, vout_mv;
+@@ -3148,7 +3148,7 @@
+ 		if (charger->pdata->wlc_en < 0)
+ 			break;
+ 		value = (!!value) ^ charger->pdata->wlc_en_act_low;
+-		gpio_direction_output(charger->pdata->wlc_en, value);
++		ret = gpio_direction_output(charger->pdata->wlc_en, value);
+ 		break;
+ 	case P9XXX_GPIO_DC_SW_EN:
+ 		ret = p9xxx_gpio_set_value(charger, charger->pdata->dc_switch_gpio, value);
+@@ -3232,6 +3232,7 @@
+ 	if (ret < 0)
+ 		dev_err(&charger->client->dev, "GPIO%d: value=%d ret:%d\n",
+ 			offset, value, ret);
++	return ret;
+ }
+ 
+ void p9xxx_gpio_init(struct p9221_charger_data *charger)
+--- a/google-modules/soc/gs/drivers/usb/dwc3/core-exynos.h
++++ b/google-modules/soc/gs/drivers/usb/dwc3/core-exynos.h
+@@ -14,7 +14,7 @@
+ 
+ /* LINK Registers */
+ #define DWC3_LSKIPFREQ		0xd020
+-#define DWC3_LLUCTL		0xd024
++#define EXYNOS_DWC3_LLUCTL		0xd024
+ 
+ /* Bit fields */
+ /* Link Register - LLUCTL */
+--- a/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.h
++++ b/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.h
+@@ -28,7 +28,7 @@
+ /* LINK Registers */
+ #define DWC3_LU3LFPSRXTIM	0xd010
+ #define DWC3_LSKIPFREQ		0xd020
+-#define DWC3_LLUCTL		0xd024
++#define EXYNOS_DWC3_LLUCTL		0xd024
+ #define DWC3_BU31RHBDBG		0xd800
+ 
+ /* Link Register - LLUCTL */
+--- a/google-modules/soc/gs/drivers/soc/google/exynos-seclog.c
++++ b/google-modules/soc/gs/drivers/soc/google/exynos-seclog.c
+@@ -198,20 +198,6 @@
+ 	return IRQ_HANDLED;
+ }
+ 
+-#ifdef CONFIG_OF_RESERVED_MEM
+-static int __init exynos_seclog_reserved_mem_setup(struct reserved_mem *remem)
+-{
+-	ldata.phys_addr = remem->base;
+-	ldata.size = remem->size;
+-
+-	pr_info("%s: Reserved memory for seclog: addr=%pap, size=%lx\n",
+-	       __func__, &ldata.phys_addr, ldata.size);
+-
+-	return 0;
+-}
+-
+-RESERVEDMEM_OF_DECLARE(seclog_mem, "exynos,seclog", exynos_seclog_reserved_mem_setup);
+-#endif	/* CONFIG_OF_RESERVED_MEM */
+ 
+ static int exynos_seclog_probe(struct platform_device *pdev)
+ {
+--- a/google-modules/gxp/gs201/gxp-common-platform.c
++++ b/google-modules/gxp/gs201/gxp-common-platform.c
+@@ -97,7 +97,6 @@
+ 
+ static struct platform_device gxp_sscd_dev = {
+ 	.name = GXP_DRIVER_NAME,
+-	.driver_override = SSCD_NAME,
+ 	.id = -1,
+ 	.dev = {
+ 		.platform_data = &gxp_sscd_pdata,
+@@ -109,7 +108,8 @@
+ {
+ 	/* Registers SSCD platform device */
+ 	if (gxp_debug_dump_is_enabled()) {
+-		if (platform_device_register(&gxp_sscd_dev))
++		if (device_set_driver_override(&gxp_sscd_dev.dev, SSCD_NAME) ||
++	    platform_device_register(&gxp_sscd_dev))
+ 			pr_err("Unable to register SSCD platform device\n");
+ 	}
+ }
+--- a/google-modules/gps/broadcom/bcm47765/bcm_gps_spi.c
++++ b/google-modules/gps/broadcom/bcm47765/bcm_gps_spi.c
+@@ -1481,7 +1481,6 @@
+ 	/* Register ssrdump platform */
+ 	priv->sscd_dev = (struct platform_device){
+ 		.name            = DEVICE_NAME,
+-		.driver_override = SSCD_NAME,
+ 		.id              = -1,
+ 		.dev             = {
+ 			.platform_data = &priv->sscd_pdata,
+@@ -1489,7 +1488,9 @@
+ 			},
+ 	};
+ 
+-	platform_device_register(&priv->sscd_dev);
++	if (device_set_driver_override(&priv->sscd_dev.dev, SSCD_NAME) ||
++	    platform_device_register(&priv->sscd_dev))
++		dev_warn(&spi->dev, "Failed to register GPS coredump device\n");
+ 
+ 	if (device_create_file(&spi->dev, &dev_attr_coredump))
+ 		dev_err(&spi->dev, "Unable to create sysfs coredump entry");
+--- a/google-modules/touch/common/goog_touch_interface.c
++++ b/google-modules/touch/common/goog_touch_interface.c
+@@ -2177,7 +2177,8 @@
+ 	return 0;
+ }
+ 
+-static int panel_bridge_attach(struct drm_bridge *bridge, enum drm_bridge_attach_flags flags)
++static int panel_bridge_attach(struct drm_bridge *bridge, struct drm_encoder *encoder,
++			       enum drm_bridge_attach_flags flags)
+ {
+ 	struct goog_touch_interface *gti =
+ 		container_of(bridge, struct goog_touch_interface, panel_bridge);
+@@ -2223,7 +2224,7 @@
+ 	}
+ }
+ 
+-static void panel_bridge_enable(struct drm_bridge *bridge)
++static void panel_bridge_enable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
+ {
+ 	struct goog_touch_interface *gti =
+ 		container_of(bridge, struct goog_touch_interface, panel_bridge);
+@@ -2236,7 +2237,7 @@
+ 	goog_set_display_state(gti, GTI_DISPLAY_STATE_ON);
+ }
+ 
+-static void panel_bridge_disable(struct drm_bridge *bridge)
++static void panel_bridge_disable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
+ {
+ 	struct goog_touch_interface *gti =
+ 		container_of(bridge, struct goog_touch_interface, panel_bridge);
+@@ -2318,8 +2319,8 @@
+ static const struct drm_bridge_funcs panel_bridge_funcs = {
+ 	.attach = panel_bridge_attach,
+ 	.detach = panel_bridge_detach,
+-	.enable = panel_bridge_enable,
+-	.disable = panel_bridge_disable,
++	.atomic_enable = panel_bridge_enable,
++	.atomic_disable = panel_bridge_disable,
+ 	.mode_set = panel_bridge_mode_set,
+ };
+ 
+@@ -2516,7 +2517,7 @@
+ 
+ 	err = of_property_read_string_index(node, "goog,config_names", id, &config_name);
+ 	if (err == 0) {
+-		strncpy(name, config_name, size);
++		strscpy(name, config_name, size);
+ 		pr_info("%s: found config name: %s\n", __func__, name);
+ 	} else {
+ 		pr_warn("%s: Fail to find config name!\n", __func__);
+@@ -2532,7 +2533,7 @@
+ 
+ 	err = of_property_read_string_index(node, "goog,test_limits_names", id, &limits_name);
+ 	if (err == 0) {
+-		strncpy(name, limits_name, size);
++		strscpy(name, limits_name, size);
+ 		pr_info("%s: found test limits name: %s\n", __func__, name);
+ 	} else {
+ 		pr_warn("%s: Fail to find test limits name!\n", __func__);
+--- a/google-modules/touch/synaptics/syna_c10/syna_tcm2_runtime.h
++++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2_runtime.h
+@@ -676,7 +676,7 @@
+ 		return -1;
+ 	}
+ 
+-	strncpy(dest, src, num);
++	memcpy_and_pad(dest, num, src, strnlen(src, num), 0);
+ 
+ 	return 0;
+ }
+--- a/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_spi.c
++++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_spi.c
+@@ -134,7 +134,8 @@
+ 			return retval;
+ 		}
+ #ifdef DEV_MANAGED_API
+-		retval = devm_gpio_request(dev, gpio, label);
++		retval = devm_gpio_request_one(dev, gpio, !dir ? GPIOF_IN :
++			(state ? GPIOF_OUT_INIT_HIGH : GPIOF_OUT_INIT_LOW), label);
+ #else /* Legacy API */
+ 		retval = gpio_request(gpio, label);
+ #endif
+--- a/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_i2c.c
++++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_i2c.c
+@@ -126,7 +126,8 @@
+ 			return retval;
+ 		}
+ #ifdef DEV_MANAGED_API
+-		retval = devm_gpio_request(dev, gpio, label);
++		retval = devm_gpio_request_one(dev, gpio, !dir ? GPIOF_IN :
++			(state ? GPIOF_OUT_INIT_HIGH : GPIOF_OUT_INIT_LOW), label);
+ #else /* Legacy API */
+ 		retval = gpio_request(gpio, label);
+ #endif
+--- a/google-modules/amplifiers/drv2624/drv2624.c
++++ b/google-modules/amplifiers/drv2624/drv2624.c
+@@ -1713,9 +1713,9 @@
+ 	}
+ 
+ 	if (gpio_is_valid(drv2624->plat_data.gpio_nrst)) {
+-		err = devm_gpio_request(&client->dev,
++		err = devm_gpio_request_one(&client->dev,
+ 					drv2624->plat_data.gpio_nrst,
+-					"DRV2624-NRST");
++					GPIOF_OUT_INIT_LOW, "DRV2624-NRST");
+ 		if (err < 0) {
+ 			dev_err(drv2624->dev,
+ 				"%s: GPIO %d request NRST error\n",
+@@ -1747,9 +1747,9 @@
+ 	dev_init_platform_data(drv2624);
+ 
+ 	if (gpio_is_valid(drv2624->plat_data.gpio_int)) {
+-		err = devm_gpio_request(&client->dev,
++		err = devm_gpio_request_one(&client->dev,
+ 					drv2624->plat_data.gpio_int,
+-					"DRV2624-IRQ");
++					GPIOF_IN, "DRV2624-IRQ");
+ 		if (err < 0) {
+ 			dev_err(drv2624->dev,
+ 				"%s: GPIO %d request INT error\n",
+--- a/google-modules/display/common/gs_panel/drm_bridge_funcs.c
++++ b/google-modules/display/common/gs_panel/drm_bridge_funcs.c
+@@ -22,7 +22,7 @@
+ #include "gs_panel/gs_panel.h"
+ #include "trace/panel_trace.h"
+ 
+-#define bridge_to_gs_panel(b) container_of((b), struct gs_panel, bridge)
++#define bridge_to_gs_panel(b) (container_of((b), struct gs_panel_bridge, bridge)->ctx)
+ 
+ #ifndef DISPLAY_PANEL_INDEX_PRIMARY
+ #define DISPLAY_PANEL_INDEX_PRIMARY 0
+@@ -123,7 +123,7 @@
+ 	/* debugfs entries */
+ 	gs_panel_create_debugfs_entries(ctx, connector->debugfs_entry);
+ 
+-	bridge = &ctx->bridge;
++	bridge = ctx->bridge;
+ 	sysfs_name = gs_panel_get_sysfs_name(ctx);
+ 
+ 	ret = sysfs_create_link(&bridge->dev->dev->kobj, &ctx->dev->kobj, sysfs_name);
+@@ -133,7 +133,8 @@
+ 		dev_dbg(ctx->dev, "succeed to link %s sysfs\n", sysfs_name);
+ }
+ 
+-static int gs_panel_bridge_attach(struct drm_bridge *bridge, enum drm_bridge_attach_flags flags)
++static int gs_panel_bridge_attach(struct drm_bridge *bridge, struct drm_encoder *encoder,
++				  enum drm_bridge_attach_flags flags)
+ {
+ 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
+ 	struct device *dev = ctx->dev;
+@@ -181,7 +182,7 @@
+ }
+ 
+ static void gs_panel_bridge_enable(struct drm_bridge *bridge,
+-				   struct drm_bridge_state *old_bridge_state)
++				   struct drm_atomic_commit *state)
+ {
+ 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
+ 	const struct drm_connector_state *conn_state = ctx->gs_connector->base.state;
+@@ -752,7 +753,7 @@
+ }
+ 
+ static void gs_panel_bridge_disable(struct drm_bridge *bridge,
+-				    struct drm_bridge_state *old_bridge_state)
++				    struct drm_atomic_commit *state)
+ {
+ 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
+ 	struct device *dev = ctx->dev;
+@@ -802,7 +803,7 @@
+ }
+ 
+ static void gs_panel_bridge_pre_enable(struct drm_bridge *bridge,
+-				       struct drm_bridge_state *old_bridge_state)
++				       struct drm_atomic_commit *state)
+ {
+ 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
+ 
+@@ -891,7 +892,7 @@
+ 					struct drm_connector_state *conn_state)
+ {
+ 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
+-	struct drm_atomic_state *state = new_crtc_state->state;
++	struct drm_atomic_commit *state = new_crtc_state->state;
+ 	const struct drm_display_mode *current_mode = &ctx->current_mode->mode;
+ 	int ret;
+ 
+@@ -1029,7 +1030,7 @@
+ }
+ 
+ static void gs_panel_bridge_post_disable(struct drm_bridge *bridge,
+-					 struct drm_bridge_state *old_bridge_state)
++					 struct drm_atomic_commit *state)
+ {
+ 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
+ 
+@@ -1050,7 +1051,7 @@
+ 	.atomic_post_disable = gs_panel_bridge_post_disable,
+ 	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+ 	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+-	.atomic_reset = drm_atomic_helper_bridge_reset,
++	.atomic_create_state = drm_atomic_helper_bridge_create_state,
+ 	.mode_set = gs_panel_bridge_mode_set,
+ };
+ 
+--- a/google-modules/display/common/gs_panel/gs_panel.c
++++ b/google-modules/display/common/gs_panel/gs_panel.c
+@@ -1451,7 +1451,7 @@
+ 			      msecs_to_jiffies(ctx->normal_mode_work_delay_ms));
+ }
+ 
+-void gs_panel_update_lhbm_hist_data_helper(struct gs_panel *ctx, struct drm_atomic_state *state,
++void gs_panel_update_lhbm_hist_data_helper(struct gs_panel *ctx, struct drm_atomic_commit *state,
+ 					   bool enabled,
+ 					   enum gs_drm_connector_lhbm_hist_roi_type roi_type,
+ 					   int circle_d, int circle_r)
+@@ -1762,6 +1762,7 @@
+ int gs_dsi_panel_common_init(struct mipi_dsi_device *dsi, struct gs_panel *ctx)
+ {
+ 	struct device *dev = &dsi->dev;
++	struct gs_panel_bridge *pbridge;
+ 	int ret = 0;
+ 
+ 	dev_dbg(dev, "%s +\n", __func__);
+@@ -1871,17 +1872,22 @@
+ 	mutex_init(&ctx->bl_state_lock);
+ 	mutex_init(&ctx->lp_state_lock);
+ 
+-	/* Initialize panel */
+-	drm_panel_init(&ctx->base, dev, ctx->desc->panel_func, DRM_MODE_CONNECTOR_DSI);
+-
+ 	/* Add the panel officially */
+ 	drm_panel_add(&ctx->base);
+ 
+ 	/* Register connector as bridge */
++	pbridge = devm_drm_bridge_alloc(dev, struct gs_panel_bridge, bridge,
++					get_panel_drm_bridge_funcs());
++	if (IS_ERR(pbridge)) {
++		ret = PTR_ERR(pbridge);
++		goto err_panel;
++	}
++	pbridge->ctx = ctx;
++	ctx->bridge = &pbridge->bridge;
+ #if IS_ENABLED(CONFIG_OF)
+-	ctx->bridge.of_node = ctx->gs_connector->kdev->of_node;
++	ctx->bridge->of_node = ctx->gs_connector->kdev->of_node;
+ #endif
+-	devm_drm_bridge_add(dev, &ctx->bridge);
++	devm_drm_bridge_add(dev, ctx->bridge);
+ 
+ 	/* Parse device tree - Backlight */
+ 	ret = gs_panel_of_parse_backlight(ctx);
+@@ -1889,9 +1895,6 @@
+ 		dev_err(dev, "failed to register devtree backlight (%d)\n", ret);
+ 		goto err_panel;
+ 	}
+-
+-	/* Attach bridge funcs */
+-	ctx->bridge.funcs = get_panel_drm_bridge_funcs();
+ 	ctx->sw_status.te.option = TEX_OPT_CHANGEABLE;
+ 	ctx->sw_status.te.rate_hz = 60;
+ 
+@@ -1931,11 +1934,17 @@
+ 
+ int gs_dsi_panel_common_probe(struct mipi_dsi_device *dsi)
+ {
++	const struct gs_panel_desc *desc;
+ 	struct gs_panel *ctx;
+ 
+-	ctx = devm_kzalloc(&dsi->dev, sizeof(*ctx), GFP_KERNEL);
+-	if (!ctx)
+-		return -ENOMEM;
++	desc = of_device_get_match_data(&dsi->dev);
++	if (!desc)
++		return -EINVAL;
++
++	ctx = devm_drm_panel_alloc(&dsi->dev, struct gs_panel, base,
++				   desc->panel_func, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(ctx))
++		return PTR_ERR(ctx);
+ 
+ 	return gs_dsi_panel_common_init(dsi, ctx);
+ }
+--- a/google-modules/display/common/gs_panel/gs_panel_connector_funcs.c
++++ b/google-modules/display/common/gs_panel/gs_panel_connector_funcs.c
+@@ -53,7 +53,7 @@
+ 	if (!bridge)
+ 		return;
+ 
+-	drm_bridge_attach(encoder, bridge, &ctx->bridge, 0);
++	drm_bridge_attach(encoder, bridge, ctx->bridge, 0);
+ 	dev_info(ctx->dev, "attach bridge %p to encoder %p after %u tries\n", bridge, encoder,
+ 		 ctx->touch_bridge_data.retry_count);
+ 	ctx->touch_bridge_data.attached = true;
+@@ -64,7 +64,7 @@
+  * connector state (without adjusted mode), or to decide if modeset may be required
+  */
+ static int gs_panel_connector_atomic_check(struct drm_connector *connector,
+-					   struct drm_atomic_state *state)
++					   struct drm_atomic_commit *state)
+ {
+ 	struct gs_drm_connector *gs_connector = to_gs_connector(connector);
+ 	struct gs_panel *ctx = gs_connector_to_panel(gs_connector);
+--- a/google-modules/display/common/gs_panel/gs_panel_sysfs.c
++++ b/google-modules/display/common/gs_panel/gs_panel_sysfs.c
+@@ -833,14 +833,14 @@
+ 		return ret;
+ 	}
+ 
+-	drm_modeset_lock(&ctx->bridge.base.lock, NULL);
++	drm_modeset_lock(&ctx->bridge->base.lock, NULL);
+ 	if (force_on && ctx->panel_state == GPANEL_STATE_OFF) {
+ 		drm_panel_prepare(&ctx->base);
+ 		ctx->panel_state = GPANEL_STATE_BLANK;
+ 	}
+ 
+ 	ctx->force_power_on = force_on;
+-	drm_modeset_unlock(&ctx->bridge.base.lock);
++	drm_modeset_unlock(&ctx->bridge->base.lock);
+ 
+ 	return count;
+ }
+--- a/google-modules/display/common/include/gs_drm/gs_drm_connector.h
++++ b/google-modules/display/common/include/gs_drm/gs_drm_connector.h
+@@ -308,7 +308,7 @@
+ gs_drm_connector_get_properties(struct gs_drm_connector *gs_conector);
+ 
+ static inline struct gs_drm_connector_state *
+-crtc_get_new_gs_connector_state(const struct drm_atomic_state *state,
++crtc_get_new_gs_connector_state(const struct drm_atomic_commit *state,
+ 				const struct drm_crtc_state *crtc_state)
+ {
+ 	const struct drm_connector *conn;
+@@ -327,7 +327,7 @@
+ }
+ 
+ static inline struct gs_drm_connector_state *
+-crtc_get_old_gs_connector_state(const struct drm_atomic_state *state,
++crtc_get_old_gs_connector_state(const struct drm_atomic_commit *state,
+ 				const struct drm_crtc_state *crtc_state)
+ {
+ 	const struct drm_connector *conn;
+--- a/google-modules/display/common/include/gs_panel/gs_panel.h
++++ b/google-modules/display/common/include/gs_panel/gs_panel.h
+@@ -403,7 +403,7 @@
+ 	 *
+ 	 * TODO(b/279520499): implementation
+ 	 */
+-	int (*atomic_check)(struct gs_panel *gs_panel, struct drm_atomic_state *state);
++	int (*atomic_check)(struct gs_panel *gs_panel, struct drm_atomic_commit *state);
+ 
+ 	/**
+ 	 * @commit_done
+@@ -1209,6 +1209,11 @@
+  * struct gs_panel - data associated with panel driver operation
+  * TODO: better documentation
+  */
++struct gs_panel_bridge {
++	struct drm_bridge bridge;
++	struct gs_panel *ctx;
++};
++
+ struct gs_panel {
+ 	struct device *dev;
+ 	struct drm_panel base;
+@@ -1216,7 +1221,7 @@
+ 	struct gs_panel_gpio gpio;
+ 	struct gs_panel_regulator regulator;
+ 	struct gs_drm_connector *gs_connector;
+-	struct drm_bridge bridge;
++	struct drm_bridge *bridge;
+ 	const struct gs_panel_desc *desc;
+ 	const struct gs_panel_mode *current_mode;
+ 	bool initialized;
+@@ -1672,7 +1677,7 @@
+  *
+  * This is meant to be called by panel drivers during the `atomic_check` operation
+  */
+-void gs_panel_update_lhbm_hist_data_helper(struct gs_panel *ctx, struct drm_atomic_state *state,
++void gs_panel_update_lhbm_hist_data_helper(struct gs_panel *ctx, struct drm_atomic_commit *state,
+ 					   bool enabled,
+ 					   enum gs_drm_connector_lhbm_hist_roi_type roi_type, int d,
+ 					   int r);
+--- a/google-modules/display/samsung/exynos_drm_connector.h
++++ b/google-modules/display/samsung/exynos_drm_connector.h
+@@ -287,7 +287,7 @@
+  *         such connector is present
+  */
+ static inline struct drm_connector_state *
+-crtc_get_phys_connector_state(const struct drm_atomic_state *state,
++crtc_get_phys_connector_state(const struct drm_atomic_commit *state,
+ 			      const struct drm_crtc_state *crtc_state)
+ {
+ 	const struct drm_connector *conn;
+--- a/google-modules/display/samsung/exynos_drm_crtc.c
++++ b/google-modules/display/samsung/exynos_drm_crtc.c
+@@ -40,7 +40,7 @@
+ };
+ 
+ static void exynos_drm_crtc_atomic_enable(struct drm_crtc *crtc,
+-					  struct drm_atomic_state *state)
++					  struct drm_atomic_commit *state)
+ {
+ 	struct drm_crtc_state *old_state = drm_atomic_get_old_crtc_state(state, crtc);
+ 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
+@@ -59,7 +59,7 @@
+ }
+ 
+ static void exynos_drm_crtc_atomic_disable(struct drm_crtc *crtc,
+-					   struct drm_atomic_state *state)
++					   struct drm_atomic_commit *state)
+ {
+ 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
+ 	const enum crtc_active_state active_state =
+@@ -154,7 +154,7 @@
+ }
+ 
+ static int exynos_crtc_atomic_check(struct drm_crtc *crtc,
+-				     struct drm_atomic_state *state)
++				     struct drm_atomic_commit *state)
+ {
+ 	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
+ 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
+@@ -270,7 +270,7 @@
+ }
+ 
+ static void exynos_crtc_atomic_begin(struct drm_crtc *crtc,
+-				     struct drm_atomic_state *state)
++				     struct drm_atomic_commit *state)
+ {
+ 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
+ 
+@@ -279,7 +279,7 @@
+ }
+ 
+ static void exynos_crtc_atomic_flush(struct drm_crtc *crtc,
+-				     struct drm_atomic_state *state)
++				     struct drm_atomic_commit *state)
+ {
+ 	struct drm_crtc_state *old_crtc_state = drm_atomic_get_old_crtc_state(state, crtc);
+ 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
+@@ -477,18 +477,18 @@
+ 	return &copy->base;
+ }
+ 
+-struct drm_atomic_state
++struct drm_atomic_commit
+ *exynos_duplicate_active_crtc_state(struct drm_crtc *crtc,
+ 				struct drm_modeset_acquire_ctx *ctx)
+ {
+ 	struct drm_device *dev = crtc->dev;
+-	struct drm_atomic_state *state;
++	struct drm_atomic_commit *state;
+ 	struct drm_crtc_state *crtc_state;
+ 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
+ 	struct decon_device *decon = exynos_crtc->ctx;
+ 	int err;
+ 
+-	state = drm_atomic_state_alloc(dev);
++	state = drm_atomic_commit_alloc(dev);
+ 	if (!state)
+ 		return ERR_PTR(-ENOMEM);
+ 
+@@ -502,7 +502,7 @@
+ 
+ 	if (!crtc_state->active) {
+ 		if (!atomic_read(&decon->recovery.recovering)) {
+-			drm_atomic_state_put(state);
++			drm_atomic_commit_put(state);
+ 			return NULL;
+ 		}
+ 		pr_warn("crtc[%s]: skipping duplication of inactive crtc state\n", crtc->name);
+@@ -523,14 +523,14 @@
+ 
+ free_state:
+ 	if (err < 0) {
+-		drm_atomic_state_put(state);
++		drm_atomic_commit_put(state);
+ 		state = ERR_PTR(err);
+ 	}
+ 
+ 	return state;
+ }
+ 
+-struct drm_atomic_state
++struct drm_atomic_commit
+ *exynos_crtc_suspend(struct drm_crtc *crtc,
+ 			struct drm_modeset_acquire_ctx *ctx)
+ {
+@@ -539,16 +539,16 @@
+ 	struct drm_connector_state *conn_state;
+ 	struct drm_plane *plane;
+ 	struct drm_plane_state *plane_state;
+-	struct drm_atomic_state *state, *suspend_state;
++	struct drm_atomic_commit *state, *suspend_state;
+ 	int ret, i;
+ 
+ 	suspend_state = exynos_duplicate_active_crtc_state(crtc, ctx);
+ 	if (IS_ERR_OR_NULL(suspend_state))
+ 		return suspend_state;
+ 
+-	state = drm_atomic_state_alloc(crtc->dev);
++	state = drm_atomic_commit_alloc(crtc->dev);
+ 	if (!state) {
+-		drm_atomic_state_put(suspend_state);
++		drm_atomic_commit_put(suspend_state);
+ 		return ERR_PTR(-ENOMEM);
+ 	}
+ 	state->acquire_ctx = ctx;
+@@ -590,22 +590,22 @@
+ 	ret = drm_atomic_commit(state);
+ out:
+ 	if (ret == -EDEADLK) {
+-		drm_atomic_state_clear(state);
+-		drm_atomic_state_clear(suspend_state);
++		drm_atomic_commit_clear(state);
++		drm_atomic_commit_clear(suspend_state);
+ 		ret = drm_modeset_backoff(ctx);
+ 		if (!ret)
+ 			goto retry;
+ 	} else if (ret) {
+-		drm_atomic_state_put(suspend_state);
++		drm_atomic_commit_put(suspend_state);
+ 		suspend_state = ERR_PTR(ret);
+ 	}
+ 
+-	drm_atomic_state_put(state);
++	drm_atomic_commit_put(state);
+ 
+ 	return suspend_state;
+ }
+ 
+-int exynos_crtc_resume(struct drm_atomic_state *state,
++int exynos_crtc_resume(struct drm_atomic_commit *state,
+ 				struct drm_modeset_acquire_ctx *ctx)
+ {
+ 	return drm_atomic_helper_commit_duplicated_state(state, ctx);
+@@ -1274,7 +1274,7 @@
+ 		exynos_crtc->ops->te_handler(exynos_crtc);
+ }
+ 
+-void exynos_crtc_wait_for_flip_done(struct drm_atomic_state *old_state)
++void exynos_crtc_wait_for_flip_done(struct drm_atomic_commit *old_state)
+ {
+ 	struct drm_crtc *crtc;
+ 	struct drm_crtc_state *old_crtc_state, *new_crtc_state;
+@@ -1319,7 +1319,7 @@
+ }
+ 
+ void exynos_crtc_set_mode(struct drm_device *dev,
+-			struct drm_atomic_state *old_state)
++			struct drm_atomic_commit *old_state)
+ {
+ 	struct drm_crtc *crtc;
+ 	struct drm_crtc_state *new_crtc_state;
+@@ -1377,5 +1377,6 @@
+ 
+ 		bridge = drm_bridge_chain_get_first_bridge(encoder);
+ 		drm_bridge_chain_mode_set(bridge, mode, adjusted_mode);
+-	}
+-}
++		drm_bridge_put(bridge);
++	}
++}
+--- a/google-modules/display/samsung/exynos_drm_crtc.h
++++ b/google-modules/display/samsung/exynos_drm_crtc.h
+@@ -58,20 +58,20 @@
+ 
+ void exynos_crtc_handle_event(struct exynos_drm_crtc *exynos_crtc);
+ 
+-void exynos_crtc_wait_for_flip_done(struct drm_atomic_state *old_state);
++void exynos_crtc_wait_for_flip_done(struct drm_atomic_commit *old_state);
+ 
+ bool exynos_crtc_needs_disable(struct drm_crtc_state *old_state,
+ 			struct drm_crtc_state *new_state);
+ 
+ void exynos_crtc_set_mode(struct drm_device *dev,
+-			struct drm_atomic_state *old_state);
++			struct drm_atomic_commit *old_state);
+ 
+-struct drm_atomic_state
++struct drm_atomic_commit
+ *exynos_duplicate_active_crtc_state(struct drm_crtc *crtc,
+ 				struct drm_modeset_acquire_ctx *ctx);
+-struct drm_atomic_state
++struct drm_atomic_commit
+ *exynos_crtc_suspend(struct drm_crtc *crtc,
+ 		struct drm_modeset_acquire_ctx *ctx);
+-int exynos_crtc_resume(struct drm_atomic_state *state,
++int exynos_crtc_resume(struct drm_atomic_commit *state,
+ 				struct drm_modeset_acquire_ctx *ctx);
+ #endif
+--- a/google-modules/display/samsung/exynos_drm_decon.c
++++ b/google-modules/display/samsung/exynos_drm_decon.c
+@@ -368,7 +368,7 @@
+ static bool has_writeback_job(struct drm_crtc_state *new_crtc_state)
+ {
+ 	int i;
+-	struct drm_atomic_state *state = new_crtc_state->state;
++	struct drm_atomic_commit *state = new_crtc_state->state;
+ 	struct drm_connector_state *conn_state;
+ 	struct drm_connector *conn;
+ 
+@@ -555,7 +555,7 @@
+ static int decon_check_modeset(struct exynos_drm_crtc *exynos_crtc,
+ 			       struct drm_crtc_state *crtc_state)
+ {
+-	struct drm_atomic_state *state = crtc_state->state;
++	struct drm_atomic_commit *state = crtc_state->state;
+ 	const struct decon_device *decon = exynos_crtc->ctx;
+ 	struct exynos_drm_crtc_state *exynos_crtc_state;
+ 	struct drm_crtc *crtc = &exynos_crtc->base;
+@@ -747,7 +747,7 @@
+ 	*side_len = 2 * half_side_len;
+ }
+ 
+-static int decon_update_lhbm_hist_roi(struct decon_device *decon, struct drm_atomic_state *state)
++static int decon_update_lhbm_hist_roi(struct decon_device *decon, struct drm_atomic_commit *state)
+ {
+ 	struct drm_crtc_state *new_crtc_state;
+ 	struct gs_drm_connector_state *old_gs_connector_state, *new_gs_connector_state;
+@@ -806,7 +806,7 @@
+ }
+ #endif
+ 
+-static void decon_atomic_begin(struct exynos_drm_crtc *crtc, struct drm_atomic_state *state)
++static void decon_atomic_begin(struct exynos_drm_crtc *crtc, struct drm_atomic_commit *state)
+ {
+ 	struct decon_device *decon = crtc->ctx;
+ 
+@@ -1388,7 +1388,7 @@
+ #define DEFAULT_VBLANK_USEC	100
+ 
+ static unsigned int decon_get_vblank_usec(const struct drm_crtc_state *crtc_state,
+-					const struct drm_atomic_state *old_state)
++					const struct drm_atomic_commit *old_state)
+ {
+ 	const struct drm_connector_state *conn_state =
+ 		crtc_get_phys_connector_state(old_state, crtc_state);
+@@ -1414,7 +1414,7 @@
+ 
+ void decon_mode_bts_pre_update(struct decon_device *decon,
+ 				const struct drm_crtc_state *crtc_state,
+-				const struct drm_atomic_state *old_state)
++				const struct drm_atomic_commit *old_state)
+ {
+ 	const struct drm_connector_state *conn_state =
+ 		crtc_get_phys_connector_state(old_state, crtc_state);
+@@ -1472,7 +1472,7 @@
+ 	struct drm_crtc *crtc = &exynos_crtc->base;
+ 	struct decon_device *decon = exynos_crtc->ctx;
+ 	struct drm_crtc_state *crtc_state = crtc->state;
+-	struct drm_atomic_state *old_state = old_crtc_state->state;
++	struct drm_atomic_commit *old_state = old_crtc_state->state;
+ 	struct drm_connector *conn;
+ 	struct drm_connector_state *conn_state;
+ 	struct drm_display_mode *mode, *adjusted_mode;
+@@ -1499,6 +1499,7 @@
+ 
+ 		bridge = drm_bridge_chain_get_first_bridge(encoder);
+ 		drm_bridge_chain_mode_set(bridge, mode, adjusted_mode);
++		drm_bridge_put(bridge);
+ 
+ 		if (funcs && funcs->atomic_mode_set)
+ 			funcs->atomic_mode_set(encoder, crtc_state, conn_state);
+@@ -1621,7 +1622,7 @@
+ 	decon_info(decon, "%s +\n", __func__);
+ 
+ 	if (crtc_state->mode_changed || crtc_state->connectors_changed) {
+-		const struct drm_atomic_state *state = old_crtc_state->state;
++		const struct drm_atomic_commit *state = old_crtc_state->state;
+ 		const struct drm_connector_state *conn_state =
+ 			crtc_get_phys_connector_state(state, crtc_state);
+ 
+@@ -2820,7 +2821,7 @@
+ static int decon_atomic_suspend(struct decon_device *decon)
+ {
+ 	struct drm_modeset_acquire_ctx ctx;
+-	struct drm_atomic_state *suspend_state;
++	struct drm_atomic_commit *suspend_state;
+ 	int ret = 0;
+ 
+ 	if (!decon) {
+@@ -2851,7 +2852,7 @@
+ 	drm_modeset_acquire_init(&ctx, 0);
+ 	if (!IS_ERR_OR_NULL(decon->suspend_state)) {
+ 		ret = exynos_crtc_resume(decon->suspend_state, &ctx);
+-		drm_atomic_state_put(decon->suspend_state);
++		drm_atomic_commit_put(decon->suspend_state);
+ 	}
+ 	decon->suspend_state = NULL;
+ 	drm_modeset_drop_locks(&ctx);
+--- a/google-modules/display/samsung/exynos_drm_decon.h
++++ b/google-modules/display/samsung/exynos_drm_decon.h
+@@ -504,7 +504,7 @@
+ 	struct device			*dev;
+ 	struct drm_device		*drm_dev;
+ 	struct exynos_drm_crtc		*crtc;
+-	struct drm_atomic_state		*suspend_state;
++	struct drm_atomic_commit		*suspend_state;
+ 	/* dpp information saved in dpp channel number order */
+ 	struct dpp_device		*dpp[MAX_WIN_PER_DECON];
+ 	struct dpp_device		*rcd;
+@@ -594,13 +594,13 @@
+ #if IS_ENABLED(CONFIG_EXYNOS_BTS)
+ void decon_mode_bts_pre_update(struct decon_device *decon,
+ 				const struct drm_crtc_state *crtc_state,
+-				const struct drm_atomic_state *state);
++				const struct drm_atomic_commit *state);
+ void decon_mode_bts_op_rate_update(struct decon_device *decon,
+ 				const u32 op_rate);
+ #else
+ static inline void decon_mode_bts_pre_update(struct decon_device *decon,
+ 				const struct drm_crtc_state *crtc_state,
+-				const struct drm_atomic_state *state) { }
++				const struct drm_atomic_commit *state) { }
+ static inline void decon_mode_bts_op_rate_update(struct decon_device *decon,
+ 				const u32 op_rate) { }
+ #endif
+--- a/google-modules/display/samsung/exynos_drm_dqe.c
++++ b/google-modules/display/samsung/exynos_drm_dqe.c
+@@ -1382,14 +1382,14 @@
+ 	struct decon_device *decon = dqe->decon;
+ 	struct drm_crtc *crtc = &decon->crtc->base;
+ 	struct drm_device *drm_dev = decon->drm_dev;
+-	struct drm_atomic_state *state;
++	struct drm_atomic_commit *state;
+ 	struct drm_crtc_state *crtc_state;
+ 	struct drm_modeset_acquire_ctx ctx;
+ 	int ret = 0;
+ 
+ 	dqe->force_atc_config.dirty = true;
+ 
+-	state = drm_atomic_state_alloc(drm_dev);
++	state = drm_atomic_commit_alloc(drm_dev);
+ 	if (!state)
+ 		return -ENOMEM;
+ 	drm_modeset_acquire_init(&ctx, 0);
+@@ -1404,12 +1404,12 @@
+ 	ret = drm_atomic_commit(state);
+ out:
+ 	if (ret == -EDEADLK) {
+-		drm_atomic_state_clear(state);
++		drm_atomic_commit_clear(state);
+ 		ret = drm_modeset_backoff(&ctx);
+ 		if (!ret)
+ 			goto retry;
+ 	}
+-	drm_atomic_state_put(state);
++	drm_atomic_commit_put(state);
+ 	drm_modeset_drop_locks(&ctx);
+ 	drm_modeset_acquire_fini(&ctx);
+ 
+--- a/google-modules/display/samsung/exynos_drm_drv.h
++++ b/google-modules/display/samsung/exynos_drm_drv.h
+@@ -232,7 +232,7 @@
+ 		const struct drm_display_mode *adjusted_mode);
+ 	int (*atomic_check)(struct exynos_drm_crtc *crtc,
+ 			    struct drm_crtc_state *state);
+-	void (*atomic_begin)(struct exynos_drm_crtc *crtc, struct drm_atomic_state *state);
++	void (*atomic_begin)(struct exynos_drm_crtc *crtc, struct drm_atomic_commit *state);
+ 	void (*update_plane)(struct exynos_drm_crtc *crtc,
+ 			     struct exynos_drm_plane *plane);
+ 	void (*disable_plane)(struct exynos_drm_crtc *crtc,
+@@ -393,7 +393,7 @@
+  */
+ struct exynos_drm_private {
+ 	struct drm_device drm;
+-	struct drm_atomic_state *suspend_state;
++	struct drm_atomic_commit *suspend_state;
+ 	struct device *iommu_client;
+ 	void *mapping;
+ 	bool tui_enabled;
+@@ -429,9 +429,9 @@
+ }
+ #endif
+ 
+-int exynos_atomic_commit(struct drm_device *dev, struct drm_atomic_state *state,
++int exynos_atomic_commit(struct drm_device *dev, struct drm_atomic_commit *state,
+ 			 bool nonblock);
+-int exynos_atomic_check(struct drm_device *dev, struct drm_atomic_state *state);
++int exynos_atomic_check(struct drm_device *dev, struct drm_atomic_commit *state);
+ int exynos_atomic_enter_tui(void);
+ int exynos_atomic_exit_tui(void);
+ 
+--- a/google-modules/display/samsung/exynos_drm_dsim.c
++++ b/google-modules/display/samsung/exynos_drm_dsim.c
+@@ -139,7 +139,7 @@
+ EXPORT_SYMBOL_GPL(dsim_trace_msleep);
+ 
+ static struct drm_crtc *drm_encoder_get_new_crtc(struct drm_encoder *encoder,
+-						 struct drm_atomic_state *state)
++						 struct drm_atomic_commit *state)
+ {
+ 	struct drm_connector *connector;
+ 	const struct drm_connector_state *conn_state;
+@@ -156,7 +156,7 @@
+ }
+ 
+ static struct drm_crtc *drm_encoder_get_old_crtc(struct drm_encoder *encoder,
+-						 struct drm_atomic_state *state)
++						 struct drm_atomic_commit *state)
+ {
+ 	struct drm_connector *connector;
+ 	const struct drm_connector_state *conn_state;
+@@ -359,7 +359,7 @@
+ 	}
+ }
+ 
+-static void dsim_encoder_enable(struct drm_encoder *encoder, struct drm_atomic_state *state)
++static void dsim_encoder_enable(struct drm_encoder *encoder, struct drm_atomic_commit *state)
+ {
+ 	struct dsim_device *dsim = encoder_to_dsim(encoder);
+ 	struct drm_crtc *crtc = drm_encoder_get_new_crtc(encoder, state);
+@@ -546,7 +546,7 @@
+ 	dsim_debug(dsim, "-\n");
+ }
+ 
+-static void dsim_encoder_disable(struct drm_encoder *encoder, struct drm_atomic_state *state)
++static void dsim_encoder_disable(struct drm_encoder *encoder, struct drm_atomic_commit *state)
+ {
+ 	struct dsim_device *dsim = encoder_to_dsim(encoder);
+ 	struct drm_crtc *crtc = drm_encoder_get_old_crtc(encoder, state);
+@@ -2502,7 +2502,7 @@
+ #if IS_ENABLED(CONFIG_QUEUE_DDIC_CMD_CALL_BACK)
+ 	const struct drm_bridge *bridge = dsim->panel_bridge;
+ 	struct exynos_panel *panel = bridge ?
+-		container_of((bridge), struct exynos_panel, bridge) : NULL;
++		container_of((bridge), struct exynos_panel_bridge, bridge)->panel : NULL;
+ 	const struct exynos_panel_funcs *funcs = (panel && panel->desc) ?
+ 		panel->desc->exynos_panel_func : NULL;
+ #endif
+--- a/google-modules/display/samsung/exynos_drm_fb.c
++++ b/google-modules/display/samsung/exynos_drm_fb.c
+@@ -53,6 +53,7 @@
+ 
+ static struct drm_framebuffer *
+ exynos_drm_framebuffer_init(struct drm_device *dev,
++			    const struct drm_format_info *info,
+ 			    const struct drm_mode_fb_cmd2 *mode_cmd,
+ 			    struct drm_gem_object **obj,
+ 			    int count)
+@@ -68,7 +69,7 @@
+ 	for (i = 0; i < count; i++)
+ 		fb->obj[i] = obj[i];
+ 
+-	drm_helper_mode_fill_fb_struct(dev, fb, mode_cmd);
++	drm_helper_mode_fill_fb_struct(dev, fb, info, mode_cmd);
+ 
+ 	ret = drm_framebuffer_init(dev, fb, &exynos_drm_fb_funcs);
+ 	if (ret < 0) {
+@@ -126,9 +127,9 @@
+ 
+ static struct drm_framebuffer *
+ exynos_user_fb_create(struct drm_device *dev, struct drm_file *file_priv,
++		      const struct drm_format_info *info,
+ 		      const struct drm_mode_fb_cmd2 *mode_cmd)
+ {
+-	const struct drm_format_info *info = drm_get_format_info(dev, mode_cmd);
+ 	struct drm_gem_object *obj[MAX_FB_BUFFER] = { 0 };
+ 	struct drm_framebuffer *fb;
+ 	size_t size;
+@@ -180,7 +181,7 @@
+ 	DRM_DEBUG("offset(%d), handle(%d), size(%lu)\n", mode_cmd->offsets[0],
+ 			mode_cmd->handles[0], size);
+ 
+-	fb = exynos_drm_framebuffer_init(dev, mode_cmd, obj, i);
++	fb = exynos_drm_framebuffer_init(dev, info, mode_cmd, obj, i);
+ 	if (IS_ERR(fb)) {
+ 		ret = PTR_ERR(fb);
+ 		goto err;
+@@ -197,12 +198,12 @@
+ }
+ 
+ static const struct drm_format_info *
+-exynos_get_format_info(const struct drm_mode_fb_cmd2 *cmd)
++exynos_get_format_info(u32 pixel_format, u64 modifier)
+ {
+ 	const struct drm_format_info *info = NULL;
+ 
+-	if (cmd->modifier[0] == DRM_FORMAT_MOD_SAMSUNG_COLORMAP) {
+-		info = drm_format_info(cmd->pixel_format);
++	if (modifier == DRM_FORMAT_MOD_SAMSUNG_COLORMAP) {
++		info = drm_format_info(pixel_format);
+ 		if (info->format == DRM_FORMAT_BGRA8888)
+ 			return info;
+ 
+@@ -339,7 +340,7 @@
+ }
+ 
+ static void exynos_atomic_bts_pre_update(struct drm_device *dev,
+-					 struct drm_atomic_state *old_state)
++					 struct drm_atomic_commit *old_state)
+ {
+ 	struct decon_device *decon;
+ 	struct drm_crtc *crtc;
+@@ -466,7 +467,7 @@
+ }
+ 
+ static void exynos_atomic_bts_post_update(struct drm_device *dev,
+-					  struct drm_atomic_state *old_state)
++					  struct drm_atomic_commit *old_state)
+ {
+ 	struct decon_device *decon;
+ 	struct drm_crtc *crtc;
+@@ -583,7 +584,7 @@
+ }
+ 
+ static void
+-exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_state *old_state,
++exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_commit *old_state,
+ 			unsigned int *disabling_crtc_mask)
+ {
+ 	struct decon_device *decon;
+@@ -639,6 +640,7 @@
+ 		 */
+ 		bridge = drm_bridge_chain_get_first_bridge(encoder);
+ 		drm_atomic_bridge_chain_disable(bridge, old_state);
++		drm_bridge_put(bridge);
+ 	}
+ 
+ 	for_each_oldnew_crtc_in_state(old_state, crtc, old_crtc_state,
+@@ -752,6 +754,7 @@
+ 		}
+ 
+ 		drm_atomic_bridge_chain_post_disable(bridge, old_state);
++		drm_bridge_put(bridge);
+ 	}
+ }
+ 
+@@ -771,7 +774,7 @@
+  * PM since planes updates then only happen when the CRTC is actually enabled.
+  */
+ static void exynos_drm_atomic_helper_commit_modeset_disables(struct drm_device *dev,
+-			struct drm_atomic_state *old_state, unsigned int *disabling_crtc_mask)
++			struct drm_atomic_commit *old_state, unsigned int *disabling_crtc_mask)
+ {
+ 	exynos_disable_outputs(dev, old_state, disabling_crtc_mask);
+ 
+@@ -781,7 +784,7 @@
+ 	exynos_crtc_set_mode(dev, old_state);
+ }
+ 
+-static void exynos_atomic_commit_tail(struct drm_atomic_state *old_state)
++static void exynos_atomic_commit_tail(struct drm_atomic_commit *old_state)
+ {
+ 	int i;
+ 	struct drm_device *dev = old_state->dev;
+--- a/google-modules/display/samsung/exynos_drm_hibernation.c
++++ b/google-modules/display/samsung/exynos_drm_hibernation.c
+@@ -97,7 +97,7 @@
+ {
+ 	struct drm_device *dev = crtc->dev;
+ 	struct drm_modeset_acquire_ctx ctx;
+-	struct drm_atomic_state *state;
++	struct drm_atomic_commit *state;
+ 	struct drm_connector *conn;
+ 	struct drm_connector_state *conn_state;
+ 	struct drm_crtc_state *crtc_state;
+@@ -106,7 +106,7 @@
+ 
+ 	drm_modeset_acquire_init(&ctx, 0);
+ 
+-	state = drm_atomic_state_alloc(dev);
++	state = drm_atomic_commit_alloc(dev);
+ 	if (!state) {
+ 		ret = -ENOMEM;
+ 		goto out_drop_locks;
+@@ -161,13 +161,13 @@
+ 
+ out:
+ 	if (ret == -EDEADLK) {
+-		drm_atomic_state_clear(state);
++		drm_atomic_commit_clear(state);
+ 		ret = drm_modeset_backoff(&ctx);
+ 		if (!ret)
+ 			goto retry;
+ 	}
+ 
+-	drm_atomic_state_put(state);
++	drm_atomic_commit_put(state);
+ 
+ out_drop_locks:
+ 	drm_modeset_drop_locks(&ctx);
+--- a/google-modules/display/samsung/exynos_drm_plane.c
++++ b/google-modules/display/samsung/exynos_drm_plane.c
+@@ -397,7 +397,7 @@
+ #endif
+ 
+ static int exynos_plane_atomic_check(struct drm_plane *plane,
+-				     struct drm_atomic_state *atomic_state)
++				     struct drm_atomic_commit *atomic_state)
+ {
+ 	struct drm_plane_state *state = drm_atomic_get_new_plane_state(atomic_state, plane);
+ 	struct exynos_drm_plane *exynos_plane = to_exynos_plane(plane);
+@@ -465,7 +465,7 @@
+ }
+ 
+ static void exynos_plane_atomic_update(struct drm_plane *plane,
+-				       struct drm_atomic_state *atomic_state)
++				       struct drm_atomic_commit *atomic_state)
+ {
+ 	struct drm_plane_state *state = plane->state;
+ 	struct exynos_drm_crtc *exynos_crtc;
+@@ -483,7 +483,7 @@
+ }
+ 
+ static void exynos_plane_atomic_disable(struct drm_plane *plane,
+-					struct drm_atomic_state *state)
++					struct drm_atomic_commit *state)
+ {
+ 	struct drm_plane_state *old_state = drm_atomic_get_old_plane_state(state, plane);
+ 
+--- a/google-modules/display/samsung/exynos_drm_recovery.c
++++ b/google-modules/display/samsung/exynos_drm_recovery.c
+@@ -32,7 +32,7 @@
+ 					struct exynos_recovery, work);
+ 	struct decon_device *decon = container_of(recovery, struct decon_device,
+ 					recovery);
+-	struct drm_atomic_state *rcv_state;
++	struct drm_atomic_commit *rcv_state;
+ 	struct drm_modeset_acquire_ctx ctx;
+ 	struct drm_crtc *crtc = &decon->crtc->base;
+ 	int ret;
+@@ -43,7 +43,7 @@
+ 	rcv_state = exynos_crtc_suspend(crtc, &ctx);
+ 	if (!IS_ERR_OR_NULL(rcv_state)) {
+ 		ret = exynos_crtc_resume(rcv_state, &ctx);
+-		drm_atomic_state_put(rcv_state);
++		drm_atomic_commit_put(rcv_state);
+ 	} else {
+ 		ret = -EINVAL;
+ 	}
+--- a/google-modules/display/samsung/exynos_drm_writeback.c
++++ b/google-modules/display/samsung/exynos_drm_writeback.c
+@@ -221,7 +221,7 @@
+ }
+ 
+ static void writeback_atomic_commit(struct drm_connector *connector,
+-		struct drm_atomic_state *atomic_state)
++		struct drm_atomic_commit *atomic_state)
+ {
+ 	struct drm_connector_state *state = drm_atomic_get_new_connector_state(atomic_state, connector);
+ 	struct drm_writeback_connector *wb_conn = conn_to_wb_conn(connector);
+--- a/google-modules/display/samsung/exynos_drm_writeback.h
++++ b/google-modules/display/samsung/exynos_drm_writeback.h
+@@ -95,7 +95,7 @@
+ }
+ 
+ int exynos_drm_atomic_check_writeback(struct drm_device *dev,
+-		struct drm_atomic_state *state);
++		struct drm_atomic_commit *state);
+ void wb_dump(struct drm_printer *p, struct writeback_device *wb);
+ 
+ void writeback_exit_hibernation(struct writeback_device *wb);
+--- a/google-modules/display/samsung/panel/panel-boe-nt37290.c
++++ b/google-modules/display/samsung/panel/panel-boe-nt37290.c
+@@ -744,7 +744,7 @@
+ {
+ 	char event_string[64];
+ 	char *envp[] = { event_string, NULL };
+-	struct drm_device *dev = ctx->bridge.dev;
++	struct drm_device *dev = ctx->bridge->dev;
+ 
+ 	if (vrefresh == idle_te_vrefresh)
+ 		return;
+@@ -1821,11 +1821,17 @@
+ 
+ static int nt37290_panel_probe(struct mipi_dsi_device *dsi)
+ {
++	const struct exynos_panel_desc *desc;
+ 	struct nt37290_panel *spanel;
+ 
+-	spanel = devm_kzalloc(&dsi->dev, sizeof(*spanel), GFP_KERNEL);
+-	if (!spanel)
+-		return -ENOMEM;
++	desc = of_device_get_match_data(&dsi->dev);
++	if (!desc)
++		return -EINVAL;
++
++	spanel = devm_drm_panel_alloc(&dsi->dev, struct nt37290_panel, base.panel,
++				      desc->panel_func, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(spanel))
++		return PTR_ERR(spanel);
+ 
+ 	spanel->hw_vrefresh = 60;
+ 	spanel->hw_idle_vrefresh = 0;
+--- a/google-modules/display/samsung/panel/panel-samsung-drv.c
++++ b/google-modules/display/samsung/panel/panel-samsung-drv.c
+@@ -67,7 +67,7 @@
+ 	container_of((c), struct exynos_panel, exynos_connector)
+ 
+ #define bridge_to_exynos_panel(b) \
+-	container_of((b), struct exynos_panel, bridge)
++	(container_of((b), struct exynos_panel_bridge, bridge)->panel)
+ 
+ static void exynos_panel_set_backlight_state(struct exynos_panel *ctx,
+ 					enum exynos_panel_state panel_state);
+@@ -1837,14 +1837,14 @@
+ 		return ret;
+ 	}
+ 
+-	drm_modeset_lock(&ctx->bridge.base.lock, NULL);
++	drm_modeset_lock(&ctx->bridge->base.lock, NULL);
+ 	if (force_on && ctx->panel_state == PANEL_STATE_OFF) {
+ 		drm_panel_prepare(&ctx->panel);
+ 		ctx->panel_state = PANEL_STATE_BLANK;
+ 	}
+ 
+ 	ctx->force_power_on = force_on;
+-	drm_modeset_unlock(&ctx->bridge.base.lock);
++	drm_modeset_unlock(&ctx->bridge->base.lock);
+ 
+ 	return count;
+ }
+@@ -2860,7 +2860,7 @@
+ 	if (!bridge || bridge->dev)
+ 		return;
+ 
+-	drm_bridge_attach(encoder, bridge, &ctx->bridge, 0);
++	drm_bridge_attach(encoder, bridge, ctx->bridge, 0);
+ 	dev_info(ctx->dev, "attach bridge %p to encoder %p\n", bridge, encoder);
+ }
+ 
+@@ -2937,7 +2937,7 @@
+  * connector state (without adjusted mode), or to decide if modeset may be required
+  */
+ static int exynos_drm_connector_atomic_check(struct drm_connector *connector,
+-					     struct drm_atomic_state *state)
++					     struct drm_atomic_commit *state)
+ {
+ 	struct exynos_drm_connector *exynos_connector = to_exynos_connector(connector);
+ 	struct exynos_panel *ctx = exynos_connector_to_panel(exynos_connector);
+@@ -4107,7 +4107,7 @@
+ 	struct exynos_panel *ctx = exynos_connector_to_panel(exynos_connector);
+ 	struct drm_connector *connector = &exynos_connector->base;
+ 	const char *sysfs_name = exynos_panel_get_sysfs_name(ctx);
+-	struct drm_bridge *bridge = &ctx->bridge;
++	struct drm_bridge *bridge = ctx->bridge;
+ 	int ret;
+ 
+ 	ret = sysfs_create_link(&connector->kdev->kobj, &ctx->dev->kobj,
+@@ -4125,6 +4125,7 @@
+ }
+ 
+ static int exynos_panel_bridge_attach(struct drm_bridge *bridge,
++				      struct drm_encoder *encoder,
+ 				      enum drm_bridge_attach_flags flags)
+ {
+ 	struct drm_device *dev = bridge->dev;
+@@ -4169,7 +4170,7 @@
+ }
+ 
+ static void exynos_panel_bridge_enable(struct drm_bridge *bridge,
+-				       struct drm_bridge_state *old_bridge_state)
++				       struct drm_atomic_commit *state)
+ {
+ 	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
+ 	struct dsim_device *dsim = host_to_dsi(to_mipi_dsi_device(ctx->dev)->host);
+@@ -4257,7 +4258,7 @@
+ 					    struct drm_connector_state *conn_state)
+ {
+ 	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
+-	struct drm_atomic_state *state = new_crtc_state->state;
++	struct drm_atomic_commit *state = new_crtc_state->state;
+ 	struct exynos_drm_connector_state *exynos_conn_state =
+ 						to_exynos_connector_state(conn_state);
+ 	const struct drm_display_mode *current_mode = &ctx->current_mode->mode;
+@@ -4407,7 +4408,7 @@
+ }
+ 
+ static void exynos_panel_bridge_pre_enable(struct drm_bridge *bridge,
+-					   struct drm_bridge_state *old_bridge_state)
++					   struct drm_atomic_commit *state)
+ {
+ 	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
+ 
+@@ -4422,7 +4423,7 @@
+ }
+ 
+ static void exynos_panel_bridge_disable(struct drm_bridge *bridge,
+-					struct drm_bridge_state *old_bridge_state)
++					struct drm_atomic_commit *state)
+ {
+ 	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
+ 	const struct drm_connector_state *conn_state = ctx->exynos_connector.base.state;
+@@ -4486,7 +4487,7 @@
+ }
+ 
+ static void exynos_panel_bridge_post_disable(struct drm_bridge *bridge,
+-					     struct drm_bridge_state *old_bridge_state)
++					     struct drm_atomic_commit *state)
+ {
+ 	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
+ 
+@@ -5320,7 +5321,7 @@
+ 	.atomic_post_disable = exynos_panel_bridge_post_disable,
+ 	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+ 	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+-	.atomic_reset = drm_atomic_helper_bridge_reset,
++	.atomic_create_state = drm_atomic_helper_bridge_create_state,
+ 	.mode_set = exynos_panel_bridge_mode_set,
+ };
+ 
+@@ -5679,6 +5680,7 @@
+ 	int ret = 0;
+ 	char name[32];
+ 	const struct exynos_panel_funcs *exynos_panel_func;
++	struct exynos_panel_bridge *pbridge;
+ 	int i;
+ 	u32 id = host_to_dsi(dsi->host)->panel_id;
+ 
+@@ -5810,8 +5812,6 @@
+ 	mutex_init(&ctx->bl_state_lock);
+ 	mutex_init(&ctx->lp_state_lock);
+ 
+-	drm_panel_init(&ctx->panel, dev, ctx->desc->panel_func, DRM_MODE_CONNECTOR_DSI);
+-
+ 	ret = exynos_panel_of_backlight(ctx);
+ 	if (ret) {
+ 		dev_err(ctx->dev, "failed to register devtree backlight (%d)\n", ret);
+@@ -5820,11 +5820,18 @@
+ 
+ 	drm_panel_add(&ctx->panel);
+ 
+-	ctx->bridge.funcs = &exynos_panel_bridge_funcs;
++	pbridge = devm_drm_bridge_alloc(dev, struct exynos_panel_bridge, bridge,
++					&exynos_panel_bridge_funcs);
++	if (IS_ERR(pbridge)) {
++		drm_panel_remove(&ctx->panel);
++		return PTR_ERR(pbridge);
++	}
++	pbridge->panel = ctx;
++	ctx->bridge = &pbridge->bridge;
+ #ifdef CONFIG_OF
+-	ctx->bridge.of_node = ctx->dev->of_node;
++	ctx->bridge->of_node = ctx->dev->of_node;
+ #endif
+-	drm_bridge_add(&ctx->bridge);
++	drm_bridge_add(ctx->bridge);
+ 
+ 	ret = sysfs_create_files(&dev->kobj, panel_attrs);
+ 	if (ret)
+@@ -5868,7 +5875,7 @@
+ 	return 0;
+ 
+ err_panel:
+-	drm_bridge_remove(&ctx->bridge);
++	drm_bridge_remove(ctx->bridge);
+ 	drm_panel_remove(&ctx->panel);
+ 	dev_err(ctx->dev, "failed to probe samsung panel driver(%d)\n", ret);
+ 
+@@ -5878,11 +5885,17 @@
+ 
+ int exynos_panel_probe(struct mipi_dsi_device *dsi)
+ {
++	const struct exynos_panel_desc *desc;
+ 	struct exynos_panel *ctx;
+ 
+-	ctx = devm_kzalloc(&dsi->dev, sizeof(struct exynos_panel), GFP_KERNEL);
+-	if (!ctx)
+-		return -ENOMEM;
++	desc = of_device_get_match_data(&dsi->dev);
++	if (!desc)
++		return -EINVAL;
++
++	ctx = devm_drm_panel_alloc(&dsi->dev, struct exynos_panel, panel,
++				   desc->panel_func, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(ctx))
++		return PTR_ERR(ctx);
+ 
+ 	return exynos_panel_common_init(dsi, ctx);
+ }
+@@ -5894,7 +5907,7 @@
+ 
+ 	mipi_dsi_detach(dsi);
+ 	drm_panel_remove(&ctx->panel);
+-	drm_bridge_remove(&ctx->bridge);
++	drm_bridge_remove(ctx->bridge);
+ 
+ 	sysfs_remove_groups(&ctx->bl->dev.kobj, bl_device_groups);
+ 	sysfs_remove_file(&ctx->bl->dev.kobj, &dev_attr_cabc_mode.attr);
+--- a/google-modules/display/samsung/panel/panel-samsung-drv.h
++++ b/google-modules/display/samsung/panel/panel-samsung-drv.h
+@@ -474,7 +474,7 @@
+ 	 *
+ 	 * Should return 0 on success (no problems with atomic commit) otherwise negative errno
+ 	 */
+-	int (*atomic_check)(struct exynos_panel *exynos_panel, struct drm_atomic_state *state);
++	int (*atomic_check)(struct exynos_panel *exynos_panel, struct drm_atomic_commit *state);
+ 
+ 	/**
+ 	 * @commit_done
+@@ -824,6 +824,11 @@
+ 	u32 revision;
+ };
+ 
++struct exynos_panel_bridge {
++	struct drm_bridge bridge;
++	struct exynos_panel *panel;
++};
++
+ struct exynos_panel {
+ 	struct device *dev;
+ 	struct drm_panel panel;
+@@ -840,7 +845,7 @@
+ 	u32 vddd_normal_uV;
+ 	u32 vddd_lp_uV;
+ 	struct exynos_drm_connector exynos_connector;
+-	struct drm_bridge bridge;
++	struct drm_bridge *bridge;
+ 	const struct exynos_panel_desc *desc;
+ 	const struct exynos_panel_mode *current_mode;
+ 
+--- a/google-modules/display/samsung/panel/panel-samsung-s6e3fc3-p10.c
++++ b/google-modules/display/samsung/panel/panel-samsung-s6e3fc3-p10.c
+@@ -658,11 +658,17 @@
+ 
+ static int s6e3fc3_p10_panel_probe(struct mipi_dsi_device *dsi)
+ {
++	const struct exynos_panel_desc *desc;
+ 	struct s6e3fc3_p10_panel *spanel;
+ 
+-	spanel = devm_kzalloc(&dsi->dev, sizeof(*spanel), GFP_KERNEL);
+-	if (!spanel)
+-		return -ENOMEM;
++	desc = of_device_get_match_data(&dsi->dev);
++	if (!desc)
++		return -EINVAL;
++
++	spanel = devm_drm_panel_alloc(&dsi->dev, struct s6e3fc3_p10_panel, base.panel,
++				      desc->panel_func, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(spanel))
++		return PTR_ERR(spanel);
+ 
+ 	spanel->base.op_hz = 90;
+ 
+--- a/google-modules/display/samsung/panel/panel-samsung-s6e3hc2.c
++++ b/google-modules/display/samsung/panel/panel-samsung-s6e3hc2.c
+@@ -1045,6 +1045,7 @@
+ 
+ static int s6e3hc2_panel_probe(struct mipi_dsi_device *dsi)
+ {
++	const struct exynos_panel_desc *desc;
+ 	struct s6e3hc2_panel *spanel;
+ 	struct exynos_panel *ctx;
+ 	const struct drm_display_mode *mode;
+@@ -1053,9 +1054,14 @@
+ 		.sched_priority = 16,
+ 	};
+ 
+-	spanel = devm_kzalloc(&dsi->dev, sizeof(*spanel), GFP_KERNEL);
+-	if (!spanel)
+-		return -ENOMEM;
++	desc = of_device_get_match_data(&dsi->dev);
++	if (!desc)
++		return -EINVAL;
++
++	spanel = devm_drm_panel_alloc(&dsi->dev, struct s6e3hc2_panel, base.panel,
++				      desc->panel_func, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(spanel))
++		return PTR_ERR(spanel);
+ 
+ 	ret = exynos_panel_common_init(dsi, &spanel->base);
+ 	if (ret)
+--- a/google-modules/display/samsung/panel/panel-samsung-s6e3hc3-c10.c
++++ b/google-modules/display/samsung/panel/panel-samsung-s6e3hc3-c10.c
+@@ -522,7 +522,7 @@
+ {
+ 	char event_string[64];
+ 	char *envp[] = { event_string, NULL };
+-	struct drm_device *dev = ctx->bridge.dev;
++	struct drm_device *dev = ctx->bridge->dev;
+ 
+ 	if (vrefresh == idle_te_vrefresh)
+ 		return;
+@@ -612,7 +612,7 @@
+ 	return true;
+ }
+ 
+-static int s6e3hc3_c10_atomic_check(struct exynos_panel *ctx, struct drm_atomic_state *state)
++static int s6e3hc3_c10_atomic_check(struct exynos_panel *ctx, struct drm_atomic_commit *state)
+ {
+ 	struct drm_connector *conn = &ctx->exynos_connector.base;
+ 	struct drm_connector_state *new_conn_state = drm_atomic_get_new_connector_state(state, conn);
+@@ -1243,11 +1243,17 @@
+ 
+ static int s6e3hc3_c10_panel_probe(struct mipi_dsi_device *dsi)
+ {
++	const struct exynos_panel_desc *desc;
+ 	struct s6e3hc3_c10_panel *spanel;
+ 
+-	spanel = devm_kzalloc(&dsi->dev, sizeof(*spanel), GFP_KERNEL);
+-	if (!spanel)
+-		return -ENOMEM;
++	desc = of_device_get_match_data(&dsi->dev);
++	if (!desc)
++		return -EINVAL;
++
++	spanel = devm_drm_panel_alloc(&dsi->dev, struct s6e3hc3_c10_panel, base.panel,
++				      desc->panel_func, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(spanel))
++		return PTR_ERR(spanel);
+ 
+ 	spanel->base.op_hz = 120;
+ 	spanel->hw_vrefresh = 60;
+--- a/google-modules/display/samsung/panel/panel-samsung-s6e3hc3.c
++++ b/google-modules/display/samsung/panel/panel-samsung-s6e3hc3.c
+@@ -600,7 +600,7 @@
+ 	return true;
+ }
+ 
+-static int s6e3hc3_atomic_check(struct exynos_panel *ctx, struct drm_atomic_state *state)
++static int s6e3hc3_atomic_check(struct exynos_panel *ctx, struct drm_atomic_commit *state)
+ {
+ 	struct drm_connector *conn = &ctx->exynos_connector.base;
+ 	struct drm_connector_state *new_conn_state = drm_atomic_get_new_connector_state(state, conn);
+@@ -1391,11 +1391,17 @@
+ 
+ static int s6e3hc3_panel_probe(struct mipi_dsi_device *dsi)
+ {
++	const struct exynos_panel_desc *desc;
+ 	struct s6e3hc3_panel *spanel;
+ 
+-	spanel = devm_kzalloc(&dsi->dev, sizeof(*spanel), GFP_KERNEL);
+-	if (!spanel)
+-		return -ENOMEM;
++	desc = of_device_get_match_data(&dsi->dev);
++	if (!desc)
++		return -EINVAL;
++
++	spanel = devm_drm_panel_alloc(&dsi->dev, struct s6e3hc3_panel, base.panel,
++				      desc->panel_func, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(spanel))
++		return PTR_ERR(spanel);
+ 
+ 	return exynos_panel_common_init(dsi, &spanel->base);
+ }
+--- a/google-modules/display/samsung/panel/panel-samsung-s6e3hc4.c
++++ b/google-modules/display/samsung/panel/panel-samsung-s6e3hc4.c
+@@ -579,7 +579,7 @@
+ {
+ 	char event_string[64];
+ 	char *envp[] = { event_string, NULL };
+-	struct drm_device *dev = ctx->bridge.dev;
++	struct drm_device *dev = ctx->bridge->dev;
+ 
+ 	if (vrefresh == idle_te_vrefresh)
+ 		return;
+@@ -673,7 +673,7 @@
+ 	return true;
+ }
+ 
+-static int s6e3hc4_atomic_check(struct exynos_panel *ctx, struct drm_atomic_state *state)
++static int s6e3hc4_atomic_check(struct exynos_panel *ctx, struct drm_atomic_commit *state)
+ {
+ 	struct drm_connector *conn = &ctx->exynos_connector.base;
+ 	struct drm_connector_state *new_conn_state = drm_atomic_get_new_connector_state(state, conn);
+@@ -1585,11 +1585,17 @@
+ 
+ static int s6e3hc4_panel_probe(struct mipi_dsi_device *dsi)
+ {
++	const struct exynos_panel_desc *desc;
+ 	struct s6e3hc4_panel *spanel;
+ 
+-	spanel = devm_kzalloc(&dsi->dev, sizeof(*spanel), GFP_KERNEL);
+-	if (!spanel)
+-		return -ENOMEM;
++	desc = of_device_get_match_data(&dsi->dev);
++	if (!desc)
++		return -EINVAL;
++
++	spanel = devm_drm_panel_alloc(&dsi->dev, struct s6e3hc4_panel, base.panel,
++				      desc->panel_func, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(spanel))
++		return PTR_ERR(spanel);
+ 
+ 	spanel->base.op_hz = 120;
+ 	spanel->hw_vrefresh = 60;
+--- a/google-modules/gpu/common/include/linux/version_compat_defs.h
++++ b/google-modules/gpu/common/include/linux/version_compat_defs.h
+@@ -29,6 +29,7 @@
+ #include <linux/bitmap.h>
+ #include <linux/math64.h>
+ #include <linux/mm.h>
++#include <linux/sched/mm.h>
+ #include <linux/moduleparam.h>
+ #include <linux/of.h>
+ #include <linux/lockdep.h>
+@@ -624,7 +625,8 @@
+ 				  unsigned long len, unsigned long pgoff, unsigned long flags)
+ {
+ #if (KERNEL_VERSION(6, 10, 0) <= LINUX_VERSION_CODE)
+-	return mm_get_unmapped_area(mm, filp, addr, len, pgoff, flags);
++	CSTD_UNUSED(mm);
++	return mm_get_unmapped_area(filp, addr, len, pgoff, flags);
+ #else
+ 	return mm->get_unmapped_area(filp, addr, len, pgoff, flags);
+ #endif
+--- a/google-modules/gpu/mali_kbase/mali_kbase_fence.h
++++ b/google-modules/gpu/mali_kbase/mali_kbase_fence.h
+@@ -82,6 +82,7 @@
+ 	struct kbase_device *kbdev;
+ 	u32 kctx_id;
+ 	char timeline_name[MAX_TIMELINE_NAME];
++	struct rcu_head rcu;
+ };
+ 
+ /**
+@@ -135,7 +136,7 @@
+ 
+ static inline struct kbase_kcpu_dma_fence *kbase_kcpu_dma_fence_get(struct dma_fence *fence)
+ {
+-	if (fence->ops == &kbase_fence_ops)
++	if (rcu_access_pointer(fence->ops) == &kbase_fence_ops)
+ 		return (struct kbase_kcpu_dma_fence *)fence;
+ 
+ 	return NULL;
+@@ -145,7 +146,7 @@
+ {
+ 	if (kbase_refcount_dec_and_test(&metadata->refcount)) {
+ 		atomic_dec(&metadata->kbdev->live_fence_metadata);
+-		kfree(metadata);
++		kfree_rcu(metadata, rcu);
+ 	}
+ }
+ 
+--- a/google-modules/gpu/mali_kbase/mali_kbase_fence_ops.c
++++ b/google-modules/gpu/mali_kbase/mali_kbase_fence_ops.c
+@@ -45,19 +45,6 @@
+ 	return true;
+ }
+ 
+-static void kbase_fence_fence_value_str(struct dma_fence *fence, char *str, int size)
+-{
+-	char *format;
+-
+-	if (KERNEL_VERSION(5, 1, 0) > LINUX_VERSION_CODE)
+-		format = "%u";
+-	else
+-		format = "%llu";
+-
+-	if (unlikely(!scnprintf(str, (size_t)size, format, fence->seqno)))
+-		pr_err("Fail to encode fence seqno to string");
+-}
+-
+ static void kbase_fence_release(struct dma_fence *fence)
+ {
+ 	struct kbase_kcpu_dma_fence *kcpu_fence = (struct kbase_kcpu_dma_fence *)fence;
+@@ -65,7 +52,8 @@
+ 	kbase_kcpu_dma_fence_meta_put(kcpu_fence->metadata);
+ 	if (likely(kcpu_fence->module))
+ 		module_put(kcpu_fence->module);
+-	kfree(kcpu_fence);
++	BUILD_BUG_ON(offsetof(struct kbase_kcpu_dma_fence, base) != 0);
++	dma_fence_free(fence);
+ }
+ 
+ extern const struct dma_fence_ops kbase_fence_ops; /* silence checker warning */
+@@ -73,7 +61,6 @@
+ 					       .get_driver_name = kbase_fence_get_driver_name,
+ 					       .get_timeline_name = kbase_fence_get_timeline_name,
+ 					       .enable_signaling = kbase_fence_enable_signaling,
+-					       .fence_value_str = kbase_fence_fence_value_str,
+ 					       .release = kbase_fence_release };
+ 
+ KBASE_EXPORT_TEST_API(kbase_fence_ops);
+--- a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_sync.c
++++ b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_sync.c
+@@ -114,16 +114,22 @@
+ 		return;
+ 
+ 	kbase_sync_fence_info_get(fence, &info);
+-	timeline_name = fence->ops->get_timeline_name(fence);
+ 	is_signaled = info.status > 0;
+ 
+ 	*length += scnprintf(buffer + *length, CSF_SYNC_DUMP_SIZE - *length,
+ 			     "cmd:%s obj:0x%pK live_value:0x%.8x | ", cmd_name, fence, is_signaled);
+ 
+-	/* Note: fence->seqno was u32 until 5.1 kernel, then u64 */
+-	*length += scnprintf(buffer + *length, CSF_SYNC_DUMP_SIZE - *length,
+-			     "timeline_name:%s timeline_context:0x%.16llx fence_seqno:0x%.16llx",
+-			     timeline_name, fence->context, (u64)fence->seqno);
++	rcu_read_lock();
++	{
++		const char __rcu *tl = dma_fence_timeline_name(fence);
++
++		timeline_name = rcu_dereference(tl);
++		/* Note: fence->seqno was u32 until 5.1 kernel, then u64 */
++		*length += scnprintf(buffer + *length, CSF_SYNC_DUMP_SIZE - *length,
++				     "timeline_name:%s timeline_context:0x%.16llx fence_seqno:0x%.16llx",
++				     timeline_name, fence->context, (u64)fence->seqno);
++	}
++	rcu_read_unlock();
+ 
+ 	kbase_fence_put(fence);
+ }
+--- a/google-modules/gpu/mali_kbase/platform/pixel/pixel_gpu_sscd.c
++++ b/google-modules/gpu/mali_kbase/platform/pixel/pixel_gpu_sscd.c
+@@ -475,7 +475,7 @@
+ 
+ 	fw_core_dump = (struct pixel_fw_core_dump *) seg->addr;
+ 
+-	strncpy(fw_core_dump->magic, "fwcd", 4);
++	strtomem(fw_core_dump->magic, "fwcd");
+ 	memcpy(fw_core_dump->git_sha, fw_git_sha, BUILD_INFO_GIT_SHA_LEN);
+ 
+ 	// Dumping ELF header
+--- a/scripts/Makefile.build
++++ b/scripts/Makefile.build
+@@ -30,12 +30,53 @@
+ subdir-ccflags-y :=
+ subdir-rustflags-y :=
+ 
++# If KBUILD_OPTIONS is set via the make command by the parent Makefile, then
++# this assignment won't override it since it lacks the `override` directive.
++KBUILD_OPTIONS :=
++old-kbuild-options := $(KBUILD_OPTIONS)
++subdir-kbuild-options :=
++
++
+ # Read auto.conf if it exists, otherwise ignore
+ -include $(objtree)/include/config/auto.conf
+ 
+ include $(srctree)/scripts/Kbuild.include
+ include $(srctree)/scripts/Makefile.compiler
++ifneq ($(filter google-modules/%,$(obj)),)
++# Sets has-kbuild-options to y if there's a Makefile that defines KBUILD_OPTIONS
++has-kbuild-options := $(if $(wildcard $(src)/Makefile),$(if $(shell grep -E '^KBUILD_OPTIONS\s*[+:]?=' $(src)/Makefile),y,),)
++ifeq ($(has-kbuild-options),y)
++ifeq ($(kbuild-file),$(src)/Kbuild)
++ifeq ($(KBUILD_OPTIONS),)
++# Makefile takes precedence over Kbuild if it's going to define KBUILD_OPTIONS
++kbuild-file := $(src)/Makefile
++else
++# The Makefile still needs to be included *in addition to* the Kbuild after
++# expansion of KBUILD_OPTIONS. It must be included *before* the Kbuild.
++include $(src)/Makefile
++endif
++endif
++endif
++
++
++endif
+ include $(kbuild-file)
++# Check if this Makefile is the first in the subdir to define KBUILD_OPTIONS
++ifneq ($(old-kbuild-options),$(KBUILD_OPTIONS))
++# Reprocess the current directory with KBUILD_OPTIONS passed to make. This
++# Makefile is thus processed twice. Make sure to preserve the original values of
++# need-builtin and need-modorder for the next make invocation.
++subdir-ym := $(obj)
++ifeq ($(need-builtin),1)
++subdir-builtin := $(subdir-ym)/built-in.a
++endif
++ifeq ($(need-modorder),1)
++subdir-modorder := $(subdir-ym)/modules.order
++endif
++
++# Pass along the KBUILD_OPTIONS to each subdirectory
++subdir-kbuild-options := KBUILD_OPTIONS="$(KBUILD_OPTIONS)"
++else # KBUILD_OPTIONS
+ include $(srctree)/scripts/Makefile.lib
+ 
+ # flags that take effect in current and sub directories
+@@ -519,6 +560,8 @@
+ # %.asn1.o <- %.asn1.[ch] <- %.asn1
+ targets += $(call intermediate_targets, .asn1.o, .asn1.c .asn1.h)
+ 
++endif # KBUILD_OPTIONS
++
+ # Include additional build rules when necessary
+ # ---------------------------------------------------------------------------
+ 
+@@ -549,6 +592,7 @@
+ PHONY += $(subdir-ym)
+ $(subdir-ym):
+ 	$(Q)$(MAKE) $(build)=$@ \
++	$(KBUILD_OPTIONS) $(subdir-kbuild-options) \
+ 	need-builtin=$(if $(filter $@/built-in.a, $(subdir-builtin)),1) \
+ 	need-modorder=$(if $(filter $@/modules.order, $(subdir-modorder)),1) \
+ 	$(filter $@/%, $(single-subdir-goals))
+--- a/google-modules/wlan/bcm4389/Kbuild
++++ b/google-modules/wlan/bcm4389/Kbuild
+@@ -36,6 +36,9 @@
+ # For pixel build, unset SOC related configs which are defined in DHD
+ ifneq ($(CONFIG_SOC_GOOGLE),)
+   # Find configs in DHD code with prefix "CONFIG_ARCH_"
++  ifeq ($(wildcard $(BCMDHD_ROOT)/Kbuild),)
++    $(error Missing BCMDHD_ROOT)
++  endif
+   ARCH_CONFIGS := $(shell grep -rEoh "CONFIG_ARCH_([0-9]|[A-Z]|_)+" $(BCMDHD_ROOT)/* | sort | uniq)
+   # Unset these CONFIG_ARCH_* configs if it is defined in kernel layer
+   $(foreach var, $(ARCH_CONFIGS), $(eval $(var) :=))
+--- a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-thermal.c
++++ b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-thermal.c
+@@ -396,7 +396,7 @@
+ 		dev_warn(thermal->dev, "Failed to find thermal cooling node: %s\n",
+ 			 node_name ? node_name : "");
+ 
+-	thermal->cdev = thermal_of_cooling_device_register(node, type, thermal, &gcip_thermal_ops);
++	thermal->cdev = thermal_of_cooling_device_register(node, 0, type, thermal, &gcip_thermal_ops);
+ 	/* OK to call it even if @node is NULL. */
+ 	of_node_put(node);
+ 	if (IS_ERR(thermal->cdev))
+--- a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-dma-fence.c
++++ b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-dma-fence.c
+@@ -44,15 +44,16 @@
+ 	 * This loop will be executed exactly once for cur == @fence, if @fence is not an array.
+ 	 */
+ 	dma_fence_unwrap_for_each(cur, &iter, fence) {
+-		spin_lock_irqsave(cur->lock, flags);
++		spin_lock_irqsave(dma_fence_spinlock(cur), flags);
+ 		/* don't signal fence twice */
+ 		if (unlikely(test_bit(DMA_FENCE_FLAG_SIGNALED_BIT, &cur->flags)))
+ 			goto cont_unlock;
+ 		if (error)
+ 			dma_fence_set_error(cur, error);
+-		ret = dma_fence_signal_locked(cur);
++		dma_fence_signal_locked(cur);
++		ret = 0;
+ cont_unlock:
+-		spin_unlock_irqrestore(cur->lock, flags);
++		spin_unlock_irqrestore(dma_fence_spinlock(cur), flags);
+ 	}
+ 
+ 	return ret;
+@@ -290,7 +291,7 @@
+ 	if (!dma_fence_is_array(fence))
+ 		return;
+ 
+-	spin_lock_irqsave(fence->lock, flags);
++	spin_lock_irqsave(dma_fence_spinlock(fence), flags);
+ 
+ 	if (!test_bit(DMA_FENCE_FLAG_ENABLE_SIGNAL_BIT, &fence->flags))
+ 		goto out;
+@@ -303,7 +304,7 @@
+ 	clear_bit(DMA_FENCE_FLAG_ENABLE_SIGNAL_BIT, &fence->flags);
+ 
+ out:
+-	spin_unlock_irqrestore(fence->lock, flags);
++	spin_unlock_irqrestore(dma_fence_spinlock(fence), flags);
+ }
+ 
+ EXPORT_SYMBOL(gcip_signal_dma_fence_with_status);
+--- a/google-modules/power/mitigation/google_bcl_sysfs.c
++++ b/google-modules/power/mitigation/google_bcl_sysfs.c
+@@ -4260,7 +4260,7 @@
+ };
+ 
+ static ssize_t br_stats_dump_read(struct file *filp,
+-				  struct kobject *kobj, struct bin_attribute *attr,
++				  struct kobject *kobj, const struct bin_attribute *attr,
+ 				  char *buf, loff_t off, size_t count)
+ {
+ 	struct device *dev = container_of(kobj, struct device, kobj);
+@@ -4283,7 +4283,7 @@
+ 	.size = sizeof(struct brownout_stats),
+ };
+ 
+-static struct bin_attribute *br_stats_bin_attrs[] = {
++static const struct bin_attribute *const br_stats_bin_attrs[] = {
+ 	&br_stats_dump_attr,
+ 	NULL,
+ };
+--- a/google-modules/touch/common/heatmap.c
++++ b/google-modules/touch/common/heatmap.c
+@@ -208,8 +208,6 @@
+ 	.queue_setup        = heatmap_queue_setup,
+ 	.buf_queue          = heatmap_buffer_queue,
+ 	.stop_streaming     = stop_streaming,
+-	.wait_prepare       = vb2_ops_wait_prepare,
+-	.wait_finish        = vb2_ops_wait_finish,
+ };
+ 
+ static const struct vb2_queue heatmap_queue = {
+--- a/google-modules/trusty/drivers/trusty/trusty-virtio.c
++++ b/google-modules/trusty/drivers/trusty/trusty-virtio.c
+@@ -704,13 +704,16 @@
+ 	return ret;
+ }
+ 
+-static dma_addr_t trusty_virtio_dma_map_page(struct device *dev,
+-					     struct page *page,
+-					     unsigned long offset, size_t size,
++static dma_addr_t trusty_virtio_dma_map_phys(struct device *dev,
++					     phys_addr_t phys, size_t size,
+ 					     enum dma_data_direction dir,
+ 					     unsigned long attrs)
+ {
+-	struct tipc_msg_buf *buf = page_to_virt(page) + offset;
++	struct tipc_msg_buf *buf;
++
++	if (attrs & DMA_ATTR_MMIO)
++		return DMA_MAPPING_ERROR;
++	buf = phys_to_virt(phys);
+ 
+ 	return buf->buf_id;
+ }
+@@ -725,8 +728,8 @@
+ }
+ 
+ static const struct dma_map_ops trusty_virtio_dma_map_ops = {
+-	.map_page = trusty_virtio_dma_map_page,
+-	.unmap_page = trusty_virtio_dma_unmap_page,
++	.map_phys = trusty_virtio_dma_map_phys,
++	.unmap_phys = trusty_virtio_dma_unmap_page,
+ };
+ 
+ static int trusty_virtio_probe(struct platform_device *pdev)
+--- a/google-modules/uwb/qorvo/dw3000/kernel/Kbuild
++++ b/google-modules/uwb/qorvo/dw3000/kernel/Kbuild
+@@ -1,7 +1,7 @@
+ obj-m := net/mcps802154/ drivers/net/ieee802154/
+ 
+ subdir-ccflags-y := -I$(src) -I$(src)/include \
+- -Werror -Wall $(DW3000_DEFS)
++ -Werror -Wno-error=missing-prototypes -Wall $(DW3000_DEFS)
+ 
+ ifeq ($(CONFIG_BACKPORT_LINUX),y)
+ NOSTDINC_FLAGS := \
 --- a/Kbuild
 +++ b/Kbuild
 @@ -114,4 +114,5 @@

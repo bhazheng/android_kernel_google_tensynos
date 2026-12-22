@@ -1,6 +1,27 @@
 # Pixel 7 (Panther, GS201) from ACK 7.3 to Linux 7.4
 
-**Status** â€” Experimental build probe. No completed kernel build, boot image, hardware boot or Android validation yet. The checkout remains a 6.12 donor. The workflow assembles a separate Linux tree. Do not flash probe output.
+**Build status** ? [GitHub Actions run 50759372631](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50759372631) passed the Panther MP overlay checks, all three Kbuild DT targets, the selected GS201 driver subtree and the modified ACK core object targets at de308349bc0. The full Google module set, modpost, Image, packaging and hardware boot have separate acceptance criteria. Do not flash build probes.
+
+## What changed for ACK 7.3.2
+
+| CI evidence | Interpretation |
+| --- | --- |
+| [Run 50754727817](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50754727817) | Overlay and resolved-config checks passed. Added libdw-dev for gendwarfksyms. |
+| [Run 50755112817](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50755112817) | Ten UFS errors. Updated timers, trace definitions, request quiescing and wrapped-key field access. |
+| [Run 50755733190](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50755733190) | UFS object linked. Changed GPIO setters to return status and moved suspend callbacks to struct syscore. |
+| [Run 50756192551](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50756192551) | First keep-going SoC build exposed 252 compiler diagnostics across 68 files. |
+| [Run 50757871494](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50757871494) | 60 errors remained after clock, timer, GPIO, thermal, devfreq and other API updates. |
+| [Run 50758858721](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50758858721) | One error remained after PCIe, IOMMU, media, CPIF, CPUFreq and USB changes. Replaced the MFC internal registration call with the public wrapper. |
+
+These counts cover the GS201 compile stage. The later all-module stage also includes Mali, display, BMS, Wi-Fi, AoC and other sibling trees. A compiled object still needs exported symbols at modpost and probe testing on Panther.
+
+### Driver review notes
+
+* PCIe uses physical DMA mapping callbacks and the per-device MSI parent callback. Recheck DMA errors, interrupt affinity, wake and mask behavior on both WLAN and modem after suspend. Compare [ACK DesignWare](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/drivers/pci/controller/dwc/pcie-designware-host.c) with the [GS101 implementation](https://android.googlesource.com/kernel/google-modules/raviole-device/+/17dda29efd643e915559ca0a9c777656e6cdcc8f/drivers/pci/controller/dwc/pcie-exynos-rc.c).
+* Samsung SysMMU now supplies paging domains and a blocked PASID handler. Check domain allocation, detach and fault behavior for each DMA master. The [6.18 reference](https://android.googlesource.com/kernel/google-modules/raviole-device/+/17dda29efd643e915559ca0a9c777656e6cdcc8f/drivers/iommu/samsung-iommu.c) supplies the pattern. The [7.3 allocator](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/mm/page_frag_cache.c) already allocates fragments in ascending order, so the CPIF path uses the returned fragment directly.
+* V4L2 now uses extended controls and explicit queue locks. Test legacy and extended controls, simultaneous encode/decode and stream cancellation. See [ACK ioctl translation](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/drivers/media/v4l2-core/v4l2-ioctl.c) and [file handles](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/drivers/media/v4l2-core/v4l2-fh.c).
+* The patch restores the donor clock-rate event and TCPM partner capability getter. The GS201 firmware lockup diagnostic uses a new restricted trace hook for BRK 0x801 before the normal fatal path in [arm64 debug handling](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/arch/arm64/kernel/debug-monitors.c). These are local ACK changes. Test tracing, charging and crash reporting separately.
+* [Google's GS101 BMS 6.18 tree](https://android.googlesource.com/kernel/google-modules/bms/+/958fc617b0e6d4f69197e9782413b1a41772ada3/) documents how GPIO setters report errors. Keep the donor's GS201 board wiring and power limits when adapting these callbacks.
 
 ## Source pins and scope
 
@@ -15,17 +36,17 @@ The first import sits on [an Android common commit](https://github.com/sidharthi
 
 | Range | Evidence and implication for 7.3 |
 | --- | --- |
-| 1â€“24 | 4bcf4da imported [Google's 6.12 GS101 tree](https://android.googlesource.com/kernel/google-modules/raviole-device/+/a51d41a7af6c7c70de78b7ffdc78a5373b55959e/). Janeiro, GS201 GXP, GPS, fingerprint and touch came from seventeen. Keep Panther data and calibration when adapting shared code from [Google's 6.18 GS101 tree](https://android.googlesource.com/kernel/google-modules/raviole-device/+/17dda29efd643e915559ca0a9c777656e6cdcc8f/). |
-| 25â€“52 | 5a8feec, 7098e8a, 93391be, 39d66dc and 08a6c51 establish the private symlink, prefixes, compiler flag, DT and in-tree Kbuild. a618a6d combines GKI, Cloudripper and Pantah configuration. 6aced1d adapts GS201-only thermal and platform APIs. 6913e10 initially defers several hooks and pKVM integration. |
-| 53â€“119 | Bring up display, GPU, touch, PCIe and helpers together with their headers and Kconfig dependencies. 00cf8cb restores Pantah display settings and 9a5f849 defers DP. Check panel probe before treating a black screen as a kernel panic. 514b396 changes module names and 24d754a adds B0 IPOP. |
-| 120â€“200 | BMS, device trees, Trusty, AoC and Wi-Fi evolve together. Compare charging, audio, camera, CPU topology and domain ordering with the running 6.1 board. |
-| 201â€“275 | NFC, power mitigation, amps, UWB, PL330, GSA, modem and DMA isolation. 39cad1e and 2034778 pair S5300 code with Pantah DT. c9a0d04 describes a Panther test and power-domain problems without pKVM. Do not assume its passthrough policy is appropriate for production. |
-| 276â€“385 | Runtime fixes, tuning, test-module changes, power and storage. Keep hardware fixes separate from scheduling and VM preferences. 40694ec reduces UFS observability. The final list still contains test modules, so regenerate it from actual outputs. |
-| 386â€“406 | BigOcean, S2MPU resume, scheduler, Type-C charging and USB audio. 5d0ccfe changes task and runqueue storage and f9836ac exports a scheduler helper before 6597dd0 and c606320. 7cb4c80 and 83c2c0c form a core/driver pair. c547167, 29008f4 and 0224ca0 belong together. Copying google-modules alone misses core changes. |
+| 1–24 | 4bcf4da imported [Google's 6.12 GS101 tree](https://android.googlesource.com/kernel/google-modules/raviole-device/+/a51d41a7af6c7c70de78b7ffdc78a5373b55959e/). Janeiro, GS201 GXP, GPS, fingerprint and touch came from seventeen. Keep Panther data and calibration when adapting shared code from [Google's 6.18 GS101 tree](https://android.googlesource.com/kernel/google-modules/raviole-device/+/17dda29efd643e915559ca0a9c777656e6cdcc8f/). |
+| 25–52 | 5a8feec, 7098e8a, 93391be, 39d66dc and 08a6c51 establish the private symlink, prefixes, compiler flag, DT and in-tree Kbuild. a618a6d combines GKI, Cloudripper and Pantah configuration. 6aced1d adapts GS201-only thermal and platform APIs. 6913e10 initially defers several hooks and pKVM integration. |
+| 53–119 | Bring up display, GPU, touch, PCIe and helpers together with their headers and Kconfig dependencies. 00cf8cb restores Pantah display settings and 9a5f849 defers DP. Check panel probe before treating a black screen as a kernel panic. 514b396 changes module names and 24d754a adds B0 IPOP. |
+| 120–200 | BMS, device trees, Trusty, AoC and Wi-Fi evolve together. Compare charging, audio, camera, CPU topology and domain ordering with the running 6.1 board. |
+| 201–275 | NFC, power mitigation, amps, UWB, PL330, GSA, modem and DMA isolation. 39cad1e and 2034778 pair S5300 code with Pantah DT. c9a0d04 describes a Panther test and power-domain problems without pKVM. Do not assume its passthrough policy is appropriate for production. |
+| 276–385 | Runtime fixes, tuning, test-module changes, power and storage. Keep hardware fixes separate from scheduling and VM preferences. 40694ec reduces UFS observability. The final list still contains test modules, so regenerate it from actual outputs. |
+| 386–406 | BigOcean, S2MPU resume, scheduler, Type-C charging and USB audio. 5d0ccfe changes task and runqueue storage and f9836ac exports a scheduler helper before 6597dd0 and c606320. 7cb4c80 and 83c2c0c form a core/driver pair. c547167, 29008f4 and 0224ca0 belong together. Copying google-modules alone misses core changes. |
 
 ## Running the ACK probe
 
-The [workflow](../.github/workflows/panther74.yml) defaults to ACK on push to panther-7.4-bringup or manual dispatch. Leave upstream74 unchecked. For a local run use a clean Linux workspace with the donor google-modules directory fully materialized, symlinks intact and the tools listed in the workflow. Start in this repository with no existing linux directory.
+The [workflow](../.github/workflows/panther74.yml) defaults to ACK on push to panther-7.4-bringup or manual dispatch. Leave upstream74 unchecked. For a local run use a clean Linux workspace with the donor google-modules directory fully materialized, symlinks intact and the tools listed in the workflow. For the commands below start in the full donor repository with no existing linux directory. The standalone CI repository checks out the pinned donor into donor/ separately.
 
 ```bash
 set -euo pipefail

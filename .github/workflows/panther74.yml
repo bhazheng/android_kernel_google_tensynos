@@ -36,6 +36,7 @@ jobs:
           sparse-checkout: |
             /google-modules/
             /arch/arm64/configs/gs201_defconfig
+            /build_config/
       - if: inputs.upstream74
         uses: actions/checkout@v4
         with:
@@ -103,6 +104,29 @@ jobs:
       - name: Build Image and link modules
         shell: bash
         run: bash panther74/probe.sh image 2>&1 | tee logs/image.log
+      - name: Collect kernel and compare donor module lists
+        shell: bash
+        run: |
+          mkdir dist
+          cd linux/out
+          test -s arch/arm64/boot/Image
+          test -s Module.symvers
+          cp arch/arm64/boot/Image Module.symvers modules.order .config ../../dist/
+          cp ../panther.dtbo ../../dist/
+          cp google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-{a0,b0,b0_v2-ipop}.dtb ../../dist/
+          find . -name '*.ko' -type f -print0 | tar --null -T - -czf ../../dist/modules.tar.gz
+          find . -name '*.ko' -type f -printf '%f\n' | sort -u > ../../logs/built-modules.txt
+          cd ../..
+          for list in vendor_kernel_boot vendor_dlkm system_dlkm; do
+            sed -n '/\.ko$/s|.*/||p; /^[^/]*\.ko$/p' "donor/build_config/$list.txt" |
+              sort -u | comm -23 - logs/built-modules.txt > "logs/$list-missing.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panther-kernel-build
+          include-hidden-files: true
+          path: dist/
+          retention-days: 7
       - if: always() && steps.compile.outcome != 'skipped'
         run: ccache --show-stats
       - uses: actions/cache/save@v4
