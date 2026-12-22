@@ -26,7 +26,7 @@
 #include <trace/events/power.h>
 
 // Note: this header comes from $KERNEL_SRC/drivers/devfreq
-#include <governor.h>
+#include <linux/devfreq-governor.h>
 #include "governor_memlat.h"
 
 #define CREATE_TRACE_POINTS

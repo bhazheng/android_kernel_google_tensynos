@@ -48,7 +48,7 @@
 #endif
 #include <soc/google/debug-snapshot.h>
 
-#include "governor.h"
+#include <linux/devfreq-governor.h>
 
 #include "gs-ppc.h"
 #include "thermal_core.h"
@@ -1462,8 +1462,7 @@ static int exynos_devfreq_parse_dt(struct device_node *np,
 		data->update_fvp = false;
 	}
 
-	if (of_property_read_u32(np, "dfs_id", &data->dfs_id) &&
-	    of_property_match_string(np, "clock-names", buf))
+	if (of_property_read_u32(np, "dfs_id", &data->dfs_id))
 		return -ENODEV;
 
 	if (!of_property_read_string(np, "use_get_dev", &use_get_dev)) {
@@ -2429,8 +2428,8 @@ static int exynos_devfreq_probe(struct platform_device *pdev)
 		return -ENODEV;
 
 	// Register cooling device
-	data->cooling_dev = devm_thermal_of_cooling_device_register(data->dev,
-			dev_of_node(data->dev), (char *)devfreq_domain_name,
+	data->cooling_dev = devm_thermal_of_cooling_device_register(data->dev, 0,
+			 (char *)devfreq_domain_name,
 			data, &exynos_devfreq_cooling_ops);
 
 	if (IS_ERR(data->cooling_dev)) {

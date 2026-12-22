@@ -30,7 +30,7 @@
 #include <linux/spinlock.h>
 
 // Note: This header comes from $KERNEL_SRC/drivers/devfreq
-#include <governor.h>
+#include <linux/devfreq-governor.h>
 #include "governor_memlat.h"
 
 static DEFINE_PER_CPU(bool, is_idle);
@@ -768,7 +768,7 @@ static int memlat_mon_probe(struct platform_device *pdev)
 
 	if (!memlat_wq)
 		memlat_wq = alloc_workqueue("memlat_wq",
-		  __WQ_LEGACY | WQ_FREEZABLE | WQ_MEM_RECLAIM, 1);
+		  __WQ_LEGACY | WQ_FREEZABLE | WQ_MEM_RECLAIM | WQ_UNBOUND, 1);
 
 	if (!memlat_wq) {
 		dev_err(dev, "Couldn't create memlat workqueue.\n");

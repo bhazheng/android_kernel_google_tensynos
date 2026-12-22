@@ -1023,7 +1023,7 @@ __exynos_cpu_cooling_register(struct device_node *np,
 		goto free_idle_time;
 	}
 
-	ret = ida_simple_get(&cpufreq_ida, 0, 0, GFP_KERNEL);
+	ret = ida_alloc(&cpufreq_ida, GFP_KERNEL);
 	if (ret < 0) {
 		cdev = ERR_PTR(ret);
 		goto free_table;
@@ -1061,7 +1061,7 @@ __exynos_cpu_cooling_register(struct device_node *np,
 		goto remove_ida;
 	}
 
-	cdev = thermal_of_cooling_device_register(np, dev_name, cpufreq_cdev,
+	cdev = thermal_of_cooling_device_register(np, 0, dev_name, cpufreq_cdev,
 						  cooling_ops);
 	if (IS_ERR(cdev))
 		goto remove_qos_req;
@@ -1109,7 +1109,7 @@ __exynos_cpu_cooling_register(struct device_node *np,
 remove_qos_req:
 	freq_qos_remove_request(&cpufreq_cdev->qos_req);
 remove_ida:
-	ida_simple_remove(&cpufreq_ida, cpufreq_cdev->id);
+	ida_free(&cpufreq_ida, cpufreq_cdev->id);
 free_table:
 	kfree(cpufreq_cdev->freq_table);
 free_idle_time:
@@ -1157,7 +1157,7 @@ exynos_cpufreq_cooling_register(struct device_node *np, struct cpufreq_policy *p
 		pr_err("%s: could not find tz-cooling-name\n", __func__);
 		return ERR_PTR(-EINVAL);
 	}
-	strncpy(cooling_name, name, sizeof(cooling_name));
+	strscpy_pad(cooling_name, name, sizeof(cooling_name));
 
 	if (of_property_read_bool(np, "use-em-coeff"))
 		goto regist;

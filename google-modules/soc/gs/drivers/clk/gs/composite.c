@@ -222,6 +222,16 @@ static long samsung_pll_round_rate(struct clk_hw *hw,
 	return rate_table[i - 1].rate;
 }
 
+static int samsung_pll_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
+{
+	long rate = samsung_pll_round_rate(hw, req->rate, &req->best_parent_rate);
+
+	if (rate < 0)
+		return rate;
+	req->rate = rate;
+	return 0;
+}
+
 static int samsung_composite_pll_is_enabled(struct clk_hw *hw)
 {
 	struct samsung_composite_pll *pll = to_comp_pll(hw);
@@ -462,7 +472,7 @@ static int samsung_pll1460x_set_rate(struct clk_hw *hw, unsigned long drate,
 static const struct clk_ops samsung_pll145xx_clk_ops = {
 	.recalc_rate = samsung_pll145xx_recalc_rate,
 	.set_rate = samsung_pll145xx_set_rate,
-	.round_rate = samsung_pll_round_rate,
+	.determine_rate = samsung_pll_determine_rate,
 	.enable = samsung_composite_pll_enable,
 	.disable = samsung_composite_pll_disable,
 	.is_enabled = samsung_composite_pll_is_enabled,
@@ -471,7 +481,7 @@ static const struct clk_ops samsung_pll145xx_clk_ops = {
 static const struct clk_ops samsung_pll1460x_clk_ops = {
 	.recalc_rate = samsung_pll1460x_recalc_rate,
 	.set_rate = samsung_pll1460x_set_rate,
-	.round_rate = samsung_pll_round_rate,
+	.determine_rate = samsung_pll_determine_rate,
 	.enable = samsung_composite_pll_enable,
 	.disable = samsung_composite_pll_disable,
 	.is_enabled = samsung_composite_pll_is_enabled,
@@ -615,7 +625,7 @@ static int samsung_pll255xx_set_rate(struct clk_hw *hw, unsigned long drate,
 static const struct clk_ops samsung_pll255xx_clk_ops = {
 	.recalc_rate = samsung_pll255xx_recalc_rate,
 	.set_rate = samsung_pll255xx_set_rate,
-	.round_rate = samsung_pll_round_rate,
+	.determine_rate = samsung_pll_determine_rate,
 	.enable = samsung_composite_pll_enable_onchange,
 	.disable = samsung_composite_pll_disable_onchange,
 	.is_enabled = samsung_composite_pll_is_enabled,
@@ -717,7 +727,7 @@ static int samsung_pll2650x_set_rate(struct clk_hw *hw, unsigned long drate,
 static const struct clk_ops samsung_pll2650x_clk_ops = {
 	.recalc_rate = samsung_pll2650x_recalc_rate,
 	.set_rate = samsung_pll2650x_set_rate,
-	.round_rate = samsung_pll_round_rate,
+	.determine_rate = samsung_pll_determine_rate,
 	.enable = samsung_composite_pll_enable_onchange,
 	.disable = samsung_composite_pll_disable_onchange,
 	.is_enabled = samsung_composite_pll_is_enabled,
@@ -905,6 +915,16 @@ static long samsung_divider_round_rate(struct clk_hw *hw, unsigned long rate,
 	return *prate / div;
 }
 
+static int samsung_divider_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
+{
+	long rate = samsung_divider_round_rate(hw, req->rate, &req->best_parent_rate);
+
+	if (rate < 0)
+		return rate;
+	req->rate = rate;
+	return 0;
+}
+
 static int samsung_divider_set_rate(struct clk_hw *hw, unsigned long rate,
 				unsigned long parent_rate)
 {
@@ -954,7 +974,7 @@ static int samsung_divider_set_rate(struct clk_hw *hw, unsigned long rate,
 
 static const struct clk_ops samsung_composite_divider_ops = {
 	.recalc_rate = samsung_divider_recalc_rate,
-	.round_rate = samsung_divider_round_rate,
+	.determine_rate = samsung_divider_determine_rate,
 	.set_rate = samsung_divider_set_rate,
 };
 
@@ -1369,6 +1389,16 @@ long cal_vclk_round_rate(struct clk_hw *hw, unsigned long rate,
 	return (long)rate;
 }
 
+static int cal_vclk_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
+{
+	long rate = cal_vclk_round_rate(hw, req->rate, &req->best_parent_rate);
+
+	if (rate < 0)
+		return rate;
+	req->rate = rate;
+	return 0;
+}
+
 int cal_vclk_set_rate(struct clk_hw *hw, unsigned long rate,
 		unsigned long prate)
 {
@@ -1570,19 +1600,19 @@ static const struct clk_ops samsung_vclk_ops = {
 	.disable = cal_vclk_disable,
 	.is_enabled = cal_vclk_is_enabled,
 	.recalc_rate = cal_vclk_recalc_rate,
-	.round_rate = cal_vclk_round_rate,
+	.determine_rate = cal_vclk_determine_rate,
 	.set_rate = cal_vclk_set_rate,
 };
 
 static const struct clk_ops samsung_vclk_dfs_ops = {
 	.recalc_rate = cal_vclk_dfs_recalc_rate,
-	.round_rate = cal_vclk_round_rate,
+	.determine_rate = cal_vclk_determine_rate,
 	.set_rate = cal_vclk_dfs_set_rate,
 };
 
 static const struct clk_ops samsung_vclk_dfs_sw_ops = {
 	.recalc_rate = cal_vclk_dfs_sw_recalc_rate,
-	.round_rate = cal_vclk_round_rate,
+	.determine_rate = cal_vclk_determine_rate,
 	.set_rate = cal_vclk_dfs_set_rate_switch,
 };
 
