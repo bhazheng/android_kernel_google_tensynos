@@ -541,7 +541,7 @@ no_fod:
 		 charger->pdata->fod_hpp_num, charger->pdata->fod_hpp_hv_num, retries);
 done:
 	if (charger->pdata->fod_fsw)
-		mod_delayed_work(system_wq, &charger->chk_fod_work,
+		mod_delayed_work(system_percpu_wq, &charger->chk_fod_work,
 				 msecs_to_jiffies(P9XXX_FOD_CHK_DELAY_MS));
 unlock:
 	mutex_unlock(&charger->fod_lock);
@@ -976,7 +976,7 @@ static int feature_set_dc_icl(struct p9221_charger_data *charger, u32 ilim_ua)
 	dev_info(&charger->client->dev, "ICL ramp set alarm %dms, %dua, ramp=%d\n",
 		 delay, charger->icl_ramp_alt_ua, charger->icl_ramp);
 
-	alarm_start_relative(&charger->icl_ramp_alarm, ms_to_ktime(delay));
+	alarm_start_timer(&charger->icl_ramp_alarm, ms_to_ktime(delay), true);
 	return 0;
 }
 
@@ -1264,7 +1264,7 @@ static void p9221_set_offline(struct p9221_charger_data *charger)
 	schedule_work(&charger->uevent_work);
 
 	p9221_icl_ramp_reset(charger);
-	del_timer(&charger->vrect_timer);
+	timer_delete(&charger->vrect_timer);
 
 	/* clear all session features */
 	if (!charger->wait_for_online) {
@@ -1273,7 +1273,7 @@ static void p9221_set_offline(struct p9221_charger_data *charger)
 
 	p9221_vote_defaults(charger);
 	if (charger->enabled)
-		mod_delayed_work(system_wq, &charger->dcin_pon_work,
+		mod_delayed_work(system_percpu_wq, &charger->dcin_pon_work,
 				 msecs_to_jiffies(P9221_DCIN_PON_DELAY_MS));
 
 	logbuffer_log(charger->log, "offline\n");
@@ -1298,7 +1298,7 @@ static void p9221_tx_work(struct work_struct *work)
 
 static void p9221_vrect_timer_handler(struct timer_list *t)
 {
-	struct p9221_charger_data *charger = from_timer(charger,
+	struct p9221_charger_data *charger = timer_container_of(charger,
 							t, vrect_timer);
 
 	if (charger->align == WLC_ALIGN_CHECKING) {
@@ -1320,7 +1320,7 @@ static void p9221_vrect_timer_handler(struct timer_list *t)
 
 static void p9221_align_timer_handler(struct timer_list *t)
 {
-	struct p9221_charger_data *charger = from_timer(charger,
+	struct p9221_charger_data *charger = timer_container_of(charger,
 							t, align_timer);
 
 	charger->align = WLC_ALIGN_ERROR;
@@ -2946,7 +2946,7 @@ static void p9221_set_capacity(struct p9221_charger_data *charger, int capacity)
 
 	/* p9221_is_online() is true when the device in TX mode. */
 	if (charger->online && charger->last_capacity >= 0 && charger->last_capacity <= 100)
-		mod_delayed_work(system_wq, &charger->charge_stats_hda_work, 0);
+		mod_delayed_work(system_percpu_wq, &charger->charge_stats_hda_work, 0);
 
 	if (charger->pdata->gpp_enhanced && charger->last_capacity > WLC_HPP_SOC_LIMIT)
 		feature_gpp_15w_enable(charger, false);
@@ -3396,7 +3396,7 @@ static int p9221_set_dc_icl(struct p9221_charger_data *charger)
 	return ret;
 }
 
-static enum alarmtimer_restart p9221_auth_dc_icl_alarm_cb(struct alarm *alarm,
+static void p9221_auth_dc_icl_alarm_cb(struct alarm *alarm,
 							  ktime_t now)
 {
 	struct p9221_charger_data *charger =
@@ -3406,7 +3406,7 @@ static enum alarmtimer_restart p9221_auth_dc_icl_alarm_cb(struct alarm *alarm,
 	/* Alarm is in atomic context, schedule work to complete the task */
 	dev_info(&charger->client->dev, "Auth timeout, reset DC_ICL\n");
 	schedule_delayed_work(&charger->auth_dc_icl_work, msecs_to_jiffies(100));
-	return ALARMTIMER_NORESTART;
+	return;
 }
 
 /*
@@ -3497,7 +3497,7 @@ bool is_ping_freq_fixed_at(struct p9221_charger_data *charger, u32 khz)
 	return true;
 }
 
-static enum alarmtimer_restart p9221_icl_ramp_alarm_cb(struct alarm *alarm,
+static void p9221_icl_ramp_alarm_cb(struct alarm *alarm,
 						       ktime_t now)
 {
 	struct p9221_charger_data *charger =
@@ -3506,7 +3506,7 @@ static enum alarmtimer_restart p9221_icl_ramp_alarm_cb(struct alarm *alarm,
 
 	/* should not schedule icl_ramp_work if charge on rtx phone */
 	if (charger->chg_on_rtx)
-		return ALARMTIMER_NORESTART;
+		return;
 
 	dev_info(&charger->client->dev, "ICL ramp alarm, ramp=%d\n",
 		 charger->icl_ramp);
@@ -3515,7 +3515,7 @@ static enum alarmtimer_restart p9221_icl_ramp_alarm_cb(struct alarm *alarm,
 	pm_stay_awake(charger->dev);
 	schedule_delayed_work(&charger->icl_ramp_work, msecs_to_jiffies(100));
 
-	return ALARMTIMER_NORESTART;
+	return;
 }
 
 static void p9221_icl_ramp_work(struct work_struct *work)
@@ -3575,8 +3575,8 @@ static void p9221_icl_ramp_start(struct p9221_charger_data *charger)
 		 charger->pdata->icl_ramp_delay_ms, charger->icl_ramp_ua,
 		 charger->icl_ramp);
 
-	alarm_start_relative(&charger->icl_ramp_alarm,
-			     ms_to_ktime(charger->pdata->icl_ramp_delay_ms));
+	alarm_start_timer(&charger->icl_ramp_alarm,
+			     ms_to_ktime(charger->pdata->icl_ramp_delay_ms), true);
 }
 
 static void p9221_set_online(struct p9221_charger_data *charger)
@@ -3793,7 +3793,7 @@ static void p9221_notifier_check_dc(struct p9221_charger_data *charger)
 	 * will be set by this function.
 	 */
 	cancel_delayed_work(&charger->dcin_work);
-	del_timer(&charger->vrect_timer);
+	timer_delete(&charger->vrect_timer);
 
 	mutex_lock(&charger->irq_det_lock);
 	if (charger->online_spoof && dc_in == 1) {
@@ -3885,7 +3885,7 @@ static bool p9221_notifier_check_det(struct p9221_charger_data *charger)
 {
 	bool relax = true;
 
-	del_timer(&charger->vrect_timer);
+	timer_delete(&charger->vrect_timer);
 
 	if (charger->online && !charger->ben_state)
 		goto done;
@@ -5965,7 +5965,7 @@ static ssize_t authstart_store(struct device *dev,
 	if (ret == 0) {
 		charger->set_auth_icl = true;
 		pm_stay_awake(charger->dev);
-		alarm_start_relative(&charger->auth_dc_icl_alarm, timeout);
+		alarm_start_timer(&charger->auth_dc_icl_alarm, timeout, true);
 		schedule_delayed_work(&charger->auth_dc_icl_work,
 				      msecs_to_jiffies(WLCDC_AUTH_CHECK_INIT_DELAY_MS));
 	} else if (ret < 0) {
@@ -6091,7 +6091,7 @@ static struct attribute *p9221_attributes[] = {
 };
 
 static ssize_t p9221_rxdata_read(struct file *filp, struct kobject *kobj,
-				 struct bin_attribute *bin_attr,
+				 const struct bin_attribute *bin_attr,
 				 char *buf, loff_t pos, size_t size)
 {
 	struct p9221_charger_data *charger;
@@ -6112,7 +6112,7 @@ static struct bin_attribute bin_attr_rxdata = {
 };
 
 static ssize_t p9221_txdata_read(struct file *filp, struct kobject *kobj,
-				 struct bin_attribute *bin_attr,
+				 const struct bin_attribute *bin_attr,
 				 char *buf, loff_t pos, size_t size)
 {
 	struct p9221_charger_data *charger;
@@ -6123,7 +6123,7 @@ static ssize_t p9221_txdata_read(struct file *filp, struct kobject *kobj,
 }
 
 static ssize_t p9221_txdata_write(struct file *filp, struct kobject *kobj,
-				  struct bin_attribute *bin_attr,
+				  const struct bin_attribute *bin_attr,
 				  char *buf, loff_t pos, size_t size)
 {
 	struct p9221_charger_data *charger;
@@ -6143,7 +6143,7 @@ static struct bin_attribute bin_attr_txdata = {
 	.size  = P9221R5_DATA_SEND_BUF_SIZE,
 };
 
-static struct bin_attribute *p9221_bin_attributes[] = {
+static const struct bin_attribute *const p9221_bin_attributes[] = {
 	&bin_attr_txdata,
 	&bin_attr_rxdata,
 	NULL,
@@ -6853,7 +6853,7 @@ static irqreturn_t p9221_irq_thread(int irq, void *irq_data)
 			pm_stay_awake(charger->dev);
 
 			if (charger->pdata->rf_value != -1)
-				mod_delayed_work(system_wq, &charger->set_rf_work,
+				mod_delayed_work(system_percpu_wq, &charger->set_rf_work,
 						 msecs_to_jiffies(P9XXX_SET_RF_DELAY_MS));
 			if (!schedule_delayed_work(&charger->notifier_work,
 				msecs_to_jiffies(P9221_NOTIFIER_DELAY_MS))) {
@@ -6949,7 +6949,7 @@ static irqreturn_t p9221_irq_det_thread(int irq, void *irq_data)
 
 	if (debounce_interval >= 0) {
 		__pm_stay_awake(charger->det_status_ws);
-		mod_delayed_work(system_wq, &charger->change_det_status_work, debounce_interval);
+		mod_delayed_work(system_percpu_wq, &charger->change_det_status_work, debounce_interval);
 	}
 
 	/* If we are already online, just ignore the interrupt. */
@@ -6970,7 +6970,7 @@ static irqreturn_t p9221_irq_det_thread(int irq, void *irq_data)
 			      align_status_str[charger->align]);
 	}
 
-	del_timer(&charger->align_timer);
+	timer_delete(&charger->align_timer);
 
 	/*
 	 * This interrupt will wake the device if it's suspended,
@@ -7962,7 +7962,7 @@ static void p9221_soc_work(struct work_struct *work)
 	if (!charger->batt_psy) {
 		static struct power_supply *psy[2];
 
-		err = power_supply_get_by_phandle_array(charger->dev->of_node,
+		err = power_supply_get_by_reference_array(of_fwnode_handle(charger->dev->of_node),
 							"idt,fuel-gauge",
 							psy, ARRAY_SIZE(psy));
 		if (err < 0 || IS_ERR_OR_NULL(psy[0])) {
@@ -8182,7 +8182,7 @@ static int p9221_charger_probe(struct i2c_client *client)
 	charger->cust_id = 5;
 
 	psy_cfg.drv_data = charger;
-	psy_cfg.of_node = charger->dev->of_node;
+	psy_cfg.fwnode = of_fwnode_handle(charger->dev->of_node);
 	charger->wc_psy = devm_power_supply_register(charger->dev,
 						     &p9221_psy_desc.psy_dsc,
 						     &psy_cfg);
@@ -8477,8 +8477,8 @@ static void p9221_charger_remove(struct i2c_client *client)
 	cancel_delayed_work_sync(&charger->power_mitigation_work);
 	alarm_try_to_cancel(&charger->icl_ramp_alarm);
 	alarm_try_to_cancel(&charger->auth_dc_icl_alarm);
-	del_timer_sync(&charger->vrect_timer);
-	del_timer_sync(&charger->align_timer);
+	timer_delete_sync(&charger->vrect_timer);
+	timer_delete_sync(&charger->align_timer);
 	disable_irq_wake(charger->pdata->irq_int);
 	device_init_wakeup(charger->dev, false);
 	cancel_delayed_work_sync(&charger->notifier_work);

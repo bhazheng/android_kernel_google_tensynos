@@ -1145,7 +1145,7 @@ static int p9412_chip_tx_mode(struct p9221_charger_data *chgr, bool enable)
 		logbuffer_log(chgr->rtx_log, "fail to set RTxFOD threshold, ret=%d\n", ret);
 
 	if (chgr->pdata->apbst_en && !chgr->pdata->hw_ocp_det)
-		mod_delayed_work(system_wq, &chgr->chk_rtx_ocp_work, 0);
+		mod_delayed_work(system_percpu_wq, &chgr->chk_rtx_ocp_work, 0);
 
 	return 0;
 }
@@ -1227,7 +1227,7 @@ static int ra9530_chip_tx_mode(struct p9221_charger_data *chgr, bool enable)
 
 	/* TODO: b/289877860 check if this is needed in RA9530 */
 	//if (chgr->pdata->apbst_en && !chgr->pdata->hw_ocp_det)
-	//	mod_delayed_work(system_wq, &chgr->chk_rtx_ocp_work, 0);
+	//	mod_delayed_work(system_percpu_wq, &chgr->chk_rtx_ocp_work, 0);
 
 	logbuffer_log(chgr->rtx_log, "rtx mode=1");
 
@@ -3110,7 +3110,7 @@ static int p9xxx_gpio_get(struct gpio_chip *chip, unsigned int offset)
 
 #define P9412_BPP_VOUT_DFLT	5000
 #define P9412_BPP_WLC_OTG_VOUT	5200
-static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+static int p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
 {
 	struct p9221_charger_data *charger = gpiochip_get_data(chip);
 	int ret = 0, vout_mv;
@@ -3148,7 +3148,7 @@ static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int valu
 		if (charger->pdata->wlc_en < 0)
 			break;
 		value = (!!value) ^ charger->pdata->wlc_en_act_low;
-		gpio_direction_output(charger->pdata->wlc_en, value);
+		ret = gpio_direction_output(charger->pdata->wlc_en, value);
 		break;
 	case P9XXX_GPIO_DC_SW_EN:
 		ret = p9xxx_gpio_set_value(charger, charger->pdata->dc_switch_gpio, value);
@@ -3172,7 +3172,7 @@ static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int valu
 			/* Prevent device removal while spoofing is enabled */
 			if (charger->det_status == 1) {
 				__pm_stay_awake(charger->det_status_ws);
-				mod_delayed_work(system_wq, &charger->change_det_status_work,
+				mod_delayed_work(system_percpu_wq, &charger->change_det_status_work,
 						 msecs_to_jiffies(DET_READY_DEBOUNCE_MS));
 			}
 		}
@@ -3232,6 +3232,7 @@ static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int valu
 	if (ret < 0)
 		dev_err(&charger->client->dev, "GPIO%d: value=%d ret:%d\n",
 			offset, value, ret);
+	return ret;
 }
 
 void p9xxx_gpio_init(struct p9221_charger_data *charger)

@@ -1731,7 +1731,7 @@ static int max77759_gpio_get(struct gpio_chip *chip, unsigned int offset)
 	return 0;
 }
 
-static void max77759_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+static int max77759_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
 {
 	struct max77759_chgr_data *data = gpiochip_get_data(chip);
 	int ret = 0;
@@ -1751,6 +1751,8 @@ static void max77759_gpio_set(struct gpio_chip *chip, unsigned int offset, int v
 		dev_err(data->dev, "GPIO %d: value=%d ret:%d\n", offset, value, ret);
 	else
 		dev_dbg(data->dev, "GPIO %d: value=%d ret:%d\n", offset, value, ret);
+
+	return ret;
 }
 
 static void max77759_gpio_init(struct max77759_chgr_data *data)
@@ -2045,7 +2047,7 @@ static int max77759_init_wcin_psy(struct max77759_chgr_data *data)
 	int ret;
 
 	wcin_cfg.drv_data = data;
-	wcin_cfg.of_node = dev->of_node;
+	wcin_cfg.fwnode = of_fwnode_handle(dev->of_node);
 
 	if (of_property_read_bool(dev->of_node, "max77759,dc-psy-type-wireless"))
 		max77759_wcin_psy_desc.psy_dsc.type = POWER_SUPPLY_TYPE_WIRELESS;
@@ -3365,7 +3367,7 @@ static int max77759_charger_probe(struct i2c_client *client)
 	dn = of_find_node_by_name(client->dev.of_node, data->gpio.label);
 	if (!dn)
 		dev_err(&client->dev, "Failed to find %s DT node\n", data->gpio.label);
-	data->gpio.fwnode = of_node_to_fwnode(dn);
+	data->gpio.fwnode = of_fwnode_handle(dn);
 
 	ret = devm_gpiochip_add_data(&client->dev, &data->gpio, data);
 	dev_info(&client->dev, "%d GPIOs registered ret: %d\n", data->gpio.ngpio, ret);
@@ -3468,7 +3470,7 @@ static int max77759_charger_pm_resume(struct device *dev)
 	pm_runtime_put_sync(data->dev);
 
 	if ((data->otg_fccm_reset) && (data->otg_changed))
-		mod_delayed_work(system_wq, &data->otg_fccm_worker, 0);
+		mod_delayed_work(system_percpu_wq, &data->otg_fccm_worker, 0);
 
 	return 0;
 }

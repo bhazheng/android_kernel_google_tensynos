@@ -371,11 +371,11 @@ struct chg_drv {
 
 static void reschedule_chg_work(struct chg_drv *chg_drv)
 {
-	mod_delayed_work(system_wq, &chg_drv->chg_work, 0);
+	mod_delayed_work(system_percpu_wq, &chg_drv->chg_work, 0);
 	pr_debug("%s: rescheduling\n", __func__);
 }
 
-static enum alarmtimer_restart
+static void
 google_chg_alarm_handler(struct alarm *alarm, ktime_t time)
 {
 	struct chg_drv *chg_drv =
@@ -385,7 +385,7 @@ google_chg_alarm_handler(struct alarm *alarm, ktime_t time)
 
 	reschedule_chg_work(chg_drv);
 
-	return ALARMTIMER_NORESTART;
+	return;
 }
 
 static void chg_psy_work(struct work_struct *work)
@@ -1062,8 +1062,8 @@ static void chg_termination_work(struct work_struct *work)
 			pr_info("Get CHARGE_COUNTER fail, try_cnt=%d, rc=%d\n",
 				chg_term->retry_cnt, rc);
 			/* try again and keep the pm_stay_awake */
-			alarm_start_relative(&chg_term->alarm,
-					     ms_to_ktime(CHG_TERM_RETRY_MS));
+			alarm_start_timer(&chg_term->alarm,
+					     ms_to_ktime(CHG_TERM_RETRY_MS), true);
 			return;
 		} else {
 			goto error;
@@ -1095,7 +1095,7 @@ static void chg_termination_work(struct work_struct *work)
 	pr_info("Prevent overcharge data: cc: %d, cc_full_ref: %d, delay: %d\n",
 		cc, chg_term->cc_full_ref, delay);
 
-	alarm_start_relative(&chg_term->alarm, ms_to_ktime(delay));
+	alarm_start_timer(&chg_term->alarm, ms_to_ktime(delay), true);
 
 	pm_relax(chg_drv->device);
 	return;
@@ -1105,7 +1105,7 @@ error:
 	chg_reset_termination_data(chg_drv);
 }
 
-static enum alarmtimer_restart chg_termination_alarm_cb(struct alarm *alarm,
+static void chg_termination_alarm_cb(struct alarm *alarm,
 							ktime_t now)
 {
 	struct chg_termination *chg_term =
@@ -1119,7 +1119,7 @@ static enum alarmtimer_restart chg_termination_alarm_cb(struct alarm *alarm,
 	pm_stay_awake(chg_drv->device);
 	schedule_work(&chg_term->work);
 
-	return ALARMTIMER_NORESTART;
+	return;
 }
 
 static void chg_reset_termination_data(struct chg_drv *chg_drv)
@@ -1148,8 +1148,8 @@ static void chg_eval_chg_termination(struct chg_termination *chg_term)
 	 * battery. Trigger the function once charging is completed
 	 * to prevent overcharing.
 	 */
-	alarm_start_relative(&chg_term->alarm,
-			     ms_to_ktime(CHG_TERM_LONG_DELAY_MS));
+	alarm_start_timer(&chg_term->alarm,
+			     ms_to_ktime(CHG_TERM_LONG_DELAY_MS), true);
 	chg_term->alarm_start = true;
 	chg_term->cc_full_ref = 0;
 	chg_term->retry_cnt = 0;
@@ -2053,7 +2053,7 @@ static int chg_start_bd_work(struct chg_drv *chg_drv)
 	}
 
 	/* bd_work will keep track of time */
-	mod_delayed_work(system_wq, &chg_drv->bd_work, 0);
+	mod_delayed_work(system_percpu_wq, &chg_drv->bd_work, 0);
 	mutex_unlock(&chg_drv->bd_lock);
 
 	return 0;
@@ -4425,8 +4425,8 @@ static int msc_update_charger_cb(struct gvotable_election *el,
 
 msc_reschedule:
 	alarm_try_to_cancel(&chg_drv->chg_wakeup_alarm);
-	alarm_start_relative(&chg_drv->chg_wakeup_alarm,
-			     ms_to_ktime(update_interval));
+	alarm_start_timer(&chg_drv->chg_wakeup_alarm,
+			     ms_to_ktime(update_interval), true);
 
 	pr_debug("MSC_CHG fv_uv=%d, cc_max=%d, rerun in %d ms (%d)\n",
 		 fv_uv, cc_max, update_interval, rc);
@@ -5425,6 +5425,7 @@ chg_thermal_device_register(const char *of_name,
 	}
 
 	ctdev->tcd = thermal_of_cooling_device_register(cooling_node,
+							0,
 							tcd_name,
 							ctdev,
 							ops);
@@ -5587,7 +5588,7 @@ static struct power_supply *get_tcpm_psy(struct chg_drv *chg_drv)
 	int i, ret;
 	struct power_supply *tcpm_psy = NULL;
 
-	ret = power_supply_get_by_phandle_array(chg_drv->device->of_node,
+	ret = power_supply_get_by_reference_array(of_fwnode_handle(chg_drv->device->of_node),
 						"google,tcpm-power-supply", psy,
 						ARRAY_SIZE(psy));
 	if (ret < 0 && !chg_drv->usb_skip_probe) {

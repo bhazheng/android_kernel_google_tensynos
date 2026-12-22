@@ -420,7 +420,7 @@ static int max77779_fg_model_reload(struct max77779_fg_chip *chip, bool force)
 	chip->model_reload = MAX77779_FG_LOAD_MODEL_REQUEST;
 	chip->model_ok = false;
 	chip->por = true;
-	mod_delayed_work(system_wq, &chip->model_work, 0);
+	mod_delayed_work(system_percpu_wq, &chip->model_work, 0);
 
 	return 0;
 }
@@ -1811,7 +1811,7 @@ static int max77779_gbms_fg_set_property(struct power_supply *psy,
 		}
 		mutex_unlock(&ce->batt_ce_lock);
 
-		mod_delayed_work(system_wq, &chip->model_work, msecs_to_jiffies(351));
+		mod_delayed_work(system_percpu_wq, &chip->model_work, msecs_to_jiffies(351));
 
 		break;
 	case GBMS_PROP_HEALTH_ACT_IMPEDANCE:
@@ -3357,7 +3357,7 @@ static void max77779_fg_model_work(struct work_struct *work)
 		power_supply_changed(chip->psy);
 	} else if (chip->model_reload >= MAX77779_FG_LOAD_MODEL_REQUEST) {
 		chip->model_reload += 1;
-		mod_delayed_work(system_wq, &chip->model_work, msecs_to_jiffies(1000));
+		mod_delayed_work(system_percpu_wq, &chip->model_work, msecs_to_jiffies(1000));
 	}
 
 	mutex_unlock(&chip->model_lock);
@@ -3613,8 +3613,9 @@ static void max77779_fg_read_serial_number(struct max77779_fg_chip *chip)
 	char buff[32] = {0};
 	int ret = gbms_storage_read(GBMS_TAG_MINF, buff, GBMS_MINF_LEN);
 
-	if (ret >= 0)
-		strncpy(chip->serial_number, buff, ret);
+	if (ret > 0)
+		strscpy_pad(chip->serial_number, buff,
+			    min_t(size_t, sizeof(chip->serial_number), sizeof(buff)));
 	else
 		chip->serial_number[0] = '\0';
 }
@@ -3905,7 +3906,7 @@ int max77779_fg_init(struct max77779_fg_chip *chip)
 		dev_warn(chip->dev, "Unable to mask all interrupts (%d)\n", ret);
 
 	psy_cfg.drv_data = chip;
-	psy_cfg.of_node = chip->dev->of_node;
+	psy_cfg.fwnode = of_fwnode_handle(chip->dev->of_node);
 
 	ret = of_property_read_string(dev->of_node, "max77779,dual-battery", &psy_name);
 	if (ret == 0)

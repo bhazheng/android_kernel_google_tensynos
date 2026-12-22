@@ -830,7 +830,7 @@ static int max1720x_model_reload(struct max1720x_chip *chip, bool force)
 
 	chip->model_reload = MAX_M5_LOAD_MODEL_REQUEST;
 	chip->model_ok = false;
-	mod_delayed_work(system_wq, &chip->model_work, 0);
+	mod_delayed_work(system_percpu_wq, &chip->model_work, 0);
 
 	return 0;
 }
@@ -937,7 +937,7 @@ static ssize_t rc_switch_enable_store(struct device *dev, struct device_attribut
 			 chip->rc_switch.rc2_learncfg, ret);
 	}
 
-	mod_delayed_work(system_wq, &chip->rc_switch.switch_work, 0);
+	mod_delayed_work(system_percpu_wq, &chip->rc_switch.switch_work, 0);
 
 	return count;
 }
@@ -2852,7 +2852,7 @@ static int max1720x_gbms_set_property(struct power_supply *psy,
 
 		/* check cycle count, save state, check drift if needed */
 		delay_ms = max1720x_check_drift_delay(&chip->drift_data);
-		mod_delayed_work(system_wq, &chip->model_work,
+		mod_delayed_work(system_percpu_wq, &chip->model_work,
 				 msecs_to_jiffies(delay_ms));
 
 		break;
@@ -4678,7 +4678,7 @@ static void max1720x_model_work(struct work_struct *work)
 		const unsigned long delay = msecs_to_jiffies(60 * 1000);
 
 		chip->model_reload += 1;
-		mod_delayed_work(system_wq, &chip->model_work, delay);
+		mod_delayed_work(system_percpu_wq, &chip->model_work, delay);
 	}
 
 	if (new_model) {
@@ -4828,7 +4828,7 @@ reschedule:
 				     "%s didn't finish. ret=%d", __func__, ret);
 	}
 
-	mod_delayed_work(system_wq, &chip->rc_switch.switch_work, msecs_to_jiffies(interval));
+	mod_delayed_work(system_percpu_wq, &chip->rc_switch.switch_work, msecs_to_jiffies(interval));
 }
 
 static int read_chip_property_u32(const struct max1720x_chip *chip,
@@ -5817,8 +5817,9 @@ static void max17x0x_read_serial_number(struct max1720x_chip *chip)
 	else
 		ret = gbms_storage_read(GBMS_TAG_SNUM, buff, sizeof(chip->serial_number));
 
-	if (ret >= 0)
-		strncpy(chip->serial_number, buff, ret);
+	if (ret > 0)
+		strscpy_pad(chip->serial_number, buff,
+			    min_t(size_t, sizeof(chip->serial_number), sizeof(buff)));
 	else
 		chip->serial_number[0] = '\0';
 }
@@ -6149,7 +6150,7 @@ static int max1720x_probe(struct i2c_client *client)
 						       "maxim,zero-irq");
 
 	psy_cfg.drv_data = chip;
-	psy_cfg.of_node = chip->dev->of_node;
+	psy_cfg.fwnode = of_fwnode_handle(chip->dev->of_node);
 
 	ret = of_property_read_string(dev->of_node,
 				      "maxim,dual-battery", &psy_name);

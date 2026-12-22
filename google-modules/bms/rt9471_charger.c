@@ -1760,7 +1760,7 @@ static int rt9471_gpio_get(struct gpio_chip *chip, unsigned int offset)
 	return 0;
 }
 
-static void rt9471_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+static int rt9471_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
 {
 	struct rt9471_chip *data = gpiochip_get_data(chip);
 	int ret;
@@ -1779,6 +1779,8 @@ static void rt9471_gpio_set(struct gpio_chip *chip, unsigned int offset, int val
 
 	if (ret < 0)
 		dev_err(data->dev, "GPIO%d: value=%d ret:%d\n", offset, value, ret);
+
+	return ret;
 }
 
 static void rt9471_gpio_init(struct rt9471_chip *chip)
@@ -2009,7 +2011,7 @@ static int rt9471_register_psy(struct rt9471_chip *chip)
 	chip->psy_desc.set_property = rt9471_psy_set_property;
 	chip->psy_desc.get_property = rt9471_psy_get_property;
 	chip->psy_desc.property_is_writeable = rt9471_psy_is_writeable;
-	chip->psy_cfg.of_node = chip->dev->of_node;
+	chip->psy_cfg.fwnode = of_fwnode_handle(chip->dev->of_node);
 	chip->psy_cfg.drv_data = chip;
 	chip->psy = devm_power_supply_register(chip->dev, &chip->psy_desc,
 					       &chip->psy_cfg);
@@ -2102,7 +2104,7 @@ static int rt9471_probe(struct i2c_client *client)
 		if (!dn)
 			dev_warn(chip->dev, "Failed to find %s DT node\n",
 				 chip->gpio.label);
-		chip->gpio.fwnode = of_node_to_fwnode(dn);
+		chip->gpio.fwnode = of_fwnode_handle(dn);
 
 		ret = devm_gpiochip_add_data(chip->dev, &chip->gpio, chip);
 		dev_info(chip->dev, "%d GPIOs registered ret:%d\n",
