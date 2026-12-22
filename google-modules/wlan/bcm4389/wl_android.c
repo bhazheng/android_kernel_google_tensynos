@@ -1397,7 +1397,7 @@ int wl_android_get_chanspec(struct net_device *dev, char *command, int total_len
 	int error = 0;
 	int bytes_written = 0;
 	int chsp = {0};
-	uint16 band = 0;
+	uint16 band __maybe_unused = 0;
 	uint16 bw = 0;
 	uint16 channel = 0;
 	u32 sb = 0;
@@ -7593,7 +7593,7 @@ wl_android_set_ssid(struct net_device *dev, const char* hapd_ssid)
 		ssid.SSID_len = DOT11_MAX_SSID_LEN;
 		WL_ERR(("wl_android_set_ssid : Too long SSID Length %zu\n", strlen(hapd_ssid)));
 	}
-	bcm_strncpy_s(ssid.SSID, sizeof(ssid.SSID), hapd_ssid, ssid.SSID_len);
+	memcpy(ssid.SSID, hapd_ssid, ssid.SSID_len);
 	DHD_INFO(("wl_android_set_ssid: HAPD_SSID = %s\n", ssid.SSID));
 	ret = wldev_ioctl_set(dev, WLC_SET_SSID, &ssid, sizeof(wlc_ssid_t));
 	if (ret < 0) {
@@ -13497,7 +13497,7 @@ int wl_android_init(void)
 #endif /* ENABLE_INSMOD_NO_FW_LOAD */
 	if (!iface_name[0]) {
 		bzero(iface_name, IFNAMSIZ);
-		bcm_strncpy_s(iface_name, IFNAMSIZ, "wlan", IFNAMSIZ);
+		strscpy(iface_name, "wlan", IFNAMSIZ);
 	}
 
 #ifdef CUSTOMER_HW4_DEBUG

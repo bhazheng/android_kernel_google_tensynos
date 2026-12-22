@@ -3970,7 +3970,7 @@ dhd_schedule_delayed_dpc_on_dpc_cpu(dhd_pub_t *dhdp, ulong delay)
 
 	if (dhd->thr_dpc_ctl.thr_pid >= 0) {
 		if (delay)
-			queue_delayed_work(system_unbound_wq, &dhd->dhd_dpc_dispatcher_work, delay);
+			queue_delayed_work(system_dfl_wq, &dhd->dhd_dpc_dispatcher_work, delay);
 		else
 			dhd_dpc_tasklet_dispatcher_work(&dhd->dhd_dpc_dispatcher_work.work);
 	} else {
@@ -7793,9 +7793,9 @@ dhd_update_iflist_info(dhd_pub_t *dhdp, struct net_device *ndev, int ifidx,
 		dhd_dev_priv_save(ndev, dhdinfo, ifp, ifidx);
 		/* initialize the dongle provided if name */
 		if (dngl_name) {
-			strncpy(ifp->dngl_name, dngl_name, IFNAMSIZ);
+			strscpy_pad(ifp->dngl_name, dngl_name, IFNAMSIZ);
 		} else if (ndev->name[0] != '\0') {
-			strncpy(ifp->dngl_name, ndev->name, IFNAMSIZ);
+			strscpy_pad(ifp->dngl_name, ndev->name, IFNAMSIZ);
 		}
 		if (mac != NULL) {
 			/* To and fro locations have same size - ETHER_ADDR_LEN */
@@ -8438,8 +8438,8 @@ dhd_lookup_map(osl_t *osh, char *fname, uint32 pc, char *pc_fn,
 			if (!(count & PC_FOUND_BIT) &&
 				(pc >= addr1 && pc < addr2)) {
 				if ((cptr = strchr(func1, '$')) != NULL) {
-					(void)strncpy(func, cptr + 1,
-						DHD_FUNC_STR_LEN - 1);
+					(void)strscpy_pad(func, cptr + 1,
+						DHD_FUNC_STR_LEN);
 				} else {
 					(void)memcpy_s(func, DHD_FUNC_STR_LEN,
 						func1, DHD_FUNC_STR_LEN);
@@ -8463,8 +8463,8 @@ dhd_lookup_map(osl_t *osh, char *fname, uint32 pc, char *pc_fn,
 			if (!(count & LR_FOUND_BIT) &&
 				(lr >= addr1 && lr < addr2)) {
 				if ((cptr = strchr(func1, '$')) != NULL) {
-					(void)strncpy(func, cptr + 1,
-						DHD_FUNC_STR_LEN - 1);
+					(void)strscpy_pad(func, cptr + 1,
+						DHD_FUNC_STR_LEN);
 				} else {
 					(void)memcpy_s(func, DHD_FUNC_STR_LEN,
 						func1, DHD_FUNC_STR_LEN);
@@ -10130,7 +10130,7 @@ dhd_bus_start(dhd_pub_t *dhdp)
 		DHD_GENERAL_LOCK(&dhd->pub, flags);
 		dhd->wd_timer_valid = FALSE;
 		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
-		del_timer_sync(&dhd->timer);
+		timer_delete_sync(&dhd->timer);
 
 #endif /* !BCMPCIE_OOB_HOST_WAKE */
 		DHD_STOP_RPM_TIMER(&dhd->pub);
@@ -10185,7 +10185,7 @@ dhd_bus_start(dhd_pub_t *dhdp)
 		DHD_GENERAL_LOCK(&dhd->pub, flags);
 		dhd->wd_timer_valid = FALSE;
 		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
-		del_timer_sync(&dhd->timer);
+		timer_delete_sync(&dhd->timer);
 		DHD_ERROR(("%s failed bus is not ready\n", __FUNCTION__));
 		DHD_STOP_RPM_TIMER(&dhd->pub);
 #ifdef BCMSDIO
@@ -10208,7 +10208,7 @@ dhd_bus_start(dhd_pub_t *dhdp)
 		DHD_GENERAL_LOCK(&dhd->pub, flags);
 		dhd->wd_timer_valid = FALSE;
 		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
-		del_timer_sync(&dhd->timer);
+		timer_delete_sync(&dhd->timer);
 		DHD_ERROR(("%s failed to sync with dongle\n", __FUNCTION__));
 		DHD_OS_WD_WAKE_UNLOCK(&dhd->pub);
 		return ret;
@@ -10970,7 +10970,7 @@ dhd_optimised_preinit_ioctls(dhd_pub_t * dhd)
 		bcmstrtok(&ptr, "\n", 0);
 		/* Print fw version info */
 		DHD_ERROR(("Firmware version = %s\n", buf));
-		strncpy(fw_version, buf, FW_VER_STR_LEN);
+		strscpy_pad(fw_version, buf, FW_VER_STR_LEN);
 		fw_version[FW_VER_STR_LEN-1] = '\0';
 #if defined(BCMSDIO) || defined(BCMPCIE)
 		dhd_set_version_info(dhd, buf);
@@ -11453,7 +11453,7 @@ dhd_optimised_preinit_ioctls(dhd_pub_t * dhd)
 		} else {
 			char tokenlim;
 			char clm_ver_temp[CLM_VER_STR_LEN] = "\0";
-			strncpy(clm_ver_temp, clm_version, strlen(clm_version));
+			strscpy(clm_ver_temp, clm_version, sizeof(clm_ver_temp));
 			ptr = (ver_temp_buf + strlen("Customization:"));
 			if ((ver_temp_buf = bcmstrtok(&ptr, "(\n", &tokenlim)) == NULL) {
 				DHD_ERROR(("Couldn't find project blob version"
@@ -11933,7 +11933,7 @@ dhd_legacy_preinit_ioctls(dhd_pub_t *dhd)
 		bcmstrtok(&ptr, "\n", 0);
 		/* Print fw version info */
 		DHD_ERROR(("Firmware version = %s\n", buf));
-		strncpy(fw_version, buf, FW_VER_STR_LEN);
+		strscpy_pad(fw_version, buf, FW_VER_STR_LEN);
 		fw_version[FW_VER_STR_LEN-1] = '\0';
 #if defined(BCMSDIO) || defined(BCMPCIE)
 		dhd_set_version_info(dhd, buf);
@@ -14276,7 +14276,7 @@ void dhd_detach(dhd_pub_t *dhdp)
 	dhd->wd_timer_valid = FALSE;
 	DHD_GENERAL_UNLOCK(&dhd->pub, flags);
 	if (timer_valid)
-		del_timer_sync(&dhd->timer);
+		timer_delete_sync(&dhd->timer);
 	DHD_STOP_RPM_TIMER(&dhd->pub);
 
 #ifdef BCMDBUS
@@ -14311,7 +14311,8 @@ void dhd_detach(dhd_pub_t *dhdp)
 	}
 #endif /* WL_NATOE */
 
-	cancel_delayed_work_sync(&dhd->dhd_dpc_dispatcher_work);
+	if (dhd->dhd_dpc_dispatcher_work.work.func)
+		cancel_delayed_work_sync(&dhd->dhd_dpc_dispatcher_work);
 #ifdef DHD_LB
 	if (dhd->dhd_state & DHD_ATTACH_STATE_LB_ATTACH_DONE) {
 		/* Clear the flag first to avoid calling the cpu notifier */
@@ -14338,7 +14339,8 @@ void dhd_detach(dhd_pub_t *dhdp)
 #endif /* DHD_LB */
 
 #if defined(DNGL_AXI_ERROR_LOGGING) && defined(DHD_USE_WQ_FOR_DNGL_AXI_ERROR)
-	cancel_work_sync(&dhd->axi_error_dispatcher_work);
+	if (dhd->axi_error_dispatcher_work.func)
+		cancel_work_sync(&dhd->axi_error_dispatcher_work);
 #endif /* DNGL_AXI_ERROR_LOGGING && DHD_USE_WQ_FOR_DNGL_AXI_ERROR */
 
 	DHD_SSSR_REG_INFO_DEINIT(&dhd->pub);
@@ -14366,10 +14368,14 @@ void dhd_detach(dhd_pub_t *dhdp)
 #endif
 
 #ifdef DHD_PCIE_NATIVE_RUNTIMEPM
-	destroy_workqueue(dhd->tx_wq);
-	dhd->tx_wq = NULL;
-	destroy_workqueue(dhd->rx_wq);
-	dhd->rx_wq = NULL;
+	if (dhd->tx_wq) {
+		destroy_workqueue(dhd->tx_wq);
+		dhd->tx_wq = NULL;
+	}
+	if (dhd->rx_wq) {
+		destroy_workqueue(dhd->rx_wq);
+		dhd->rx_wq = NULL;
+	}
 #endif /* DHD_PCIE_NATIVE_RUNTIMEPM */
 #ifdef BCMDBUS
 	if (dhdp->dbus) {
@@ -14427,7 +14433,8 @@ void dhd_detach(dhd_pub_t *dhdp)
 	}
 #endif /* SHOW_LOGTRACE */
 #ifdef BTLOG
-	skb_queue_purge(&dhd->bt_log_queue);
+	if (dhd->bt_log_queue.next)
+		skb_queue_purge(&dhd->bt_log_queue);
 #endif	/* BTLOG */
 #ifdef PNO_SUPPORT
 	if (dhdp->pno_state)
@@ -15316,7 +15323,7 @@ dhd_os_wd_timer(void *bus, uint wdtick)
 	if (!wdtick && dhd->wd_timer_valid == TRUE) {
 		dhd->wd_timer_valid = FALSE;
 		DHD_GENERAL_UNLOCK(pub, flags);
-		del_timer_sync(&dhd->timer);
+		timer_delete_sync(&dhd->timer);
 #ifdef BCMSDIO
 		DHD_OS_WD_WAKE_UNLOCK(pub);
 #endif /* BCMSDIO */
@@ -15404,7 +15411,7 @@ dhd_os_runtimepm_timer(void *bus, uint tick)
 		if (dhd->rpm_timer_valid == TRUE) {
 			dhd->rpm_timer_valid = FALSE;
 			DHD_GENERAL_UNLOCK(pub, flags);
-			del_timer_sync(&dhd->rpm_timer);
+			timer_delete_sync(&dhd->rpm_timer);
 			DHD_ERROR(("DHD Runtime PM Timer OFF \n"));
 			/* we have already released the lock, so just go to exit */
 			goto exit;
@@ -23291,7 +23298,7 @@ dhd_dump_file_manage_idx(dhd_dump_file_manage_t *fm_ptr, char *fname)
 	}
 
 	if (strlen(fm_ptr->elems[fm_idx].type_name) == 0) {
-		strncpy(fm_ptr->elems[fm_idx].type_name, fname, DHD_DUMP_TYPE_NAME_SIZE);
+		strscpy_pad(fm_ptr->elems[fm_idx].type_name, fname, DHD_DUMP_TYPE_NAME_SIZE);
 		fm_ptr->elems[fm_idx].type_name[DHD_DUMP_TYPE_NAME_SIZE - 1] = '\0';
 		fm_ptr->elems[fm_idx].file_idx = 0;
 	}
@@ -23344,7 +23351,7 @@ dhd_dump_file_manage_enqueue(dhd_pub_t *dhd, char *dump_path, char *fname)
 	}
 
 	/* save dump file path */
-	strncpy(elem->file_path[fp_idx], dump_path, DHD_DUMP_FILE_PATH_SIZE);
+	strscpy_pad(elem->file_path[fp_idx], dump_path, DHD_DUMP_FILE_PATH_SIZE);
 	elem->file_path[fp_idx][DHD_DUMP_FILE_PATH_SIZE - 1] = '\0';
 
 	/* change file index to next file index */

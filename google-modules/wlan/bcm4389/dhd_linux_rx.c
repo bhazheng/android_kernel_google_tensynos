@@ -1620,7 +1620,8 @@ dhd_rx_pktpool_deinit(dhd_info_t *dhd)
 	/* skb list manipulation functions use internal
 	 * spin lock, so no need to take separate lock
 	 */
-	skb_queue_purge(&rx_pool->skb_q);
+	if (rx_pool->skb_q.next)
+		skb_queue_purge(&rx_pool->skb_q);
 	rx_pool->max_size = 0;
 	DHD_ERROR(("%s: de-alloc'd rx buffers in pool \n",
 		__FUNCTION__));

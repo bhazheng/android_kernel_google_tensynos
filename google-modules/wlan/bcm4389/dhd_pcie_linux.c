@@ -2190,8 +2190,13 @@ int dhdpcie_init(struct pci_dev *pdev)
 		if (bus->dev->bus) {
 			/* self member of structure pci_bus is bridge device as seen by parent */
 			bus->rc_dev = bus->dev->bus->self;
-			DHD_ERROR(("%s: rc_dev from dev->bus->self (%x:%x) is %pK\n", __FUNCTION__,
-				bus->rc_dev->vendor, bus->rc_dev->device, bus->rc_dev));
+			if (bus->rc_dev) {
+				DHD_ERROR(("%s: rc_dev from dev->bus->self (%x:%x) is %pK\n",
+					__FUNCTION__, bus->rc_dev->vendor, bus->rc_dev->device,
+					bus->rc_dev));
+			} else {
+				DHD_ERROR(("%s: dev->bus->self is NULL\n", __FUNCTION__));
+			}
 		} else {
 			DHD_ERROR(("%s: unable to get rc_dev as dev->bus is NULL\n", __FUNCTION__));
 		}

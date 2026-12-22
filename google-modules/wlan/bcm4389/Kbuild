@@ -36,6 +36,9 @@ endif
 # For pixel build, unset SOC related configs which are defined in DHD
 ifneq ($(CONFIG_SOC_GOOGLE),)
   # Find configs in DHD code with prefix "CONFIG_ARCH_"
+  ifeq ($(wildcard $(BCMDHD_ROOT)/Kbuild),)
+    $(error Missing BCMDHD_ROOT)
+  endif
   ARCH_CONFIGS := $(shell grep -rEoh "CONFIG_ARCH_([0-9]|[A-Z]|_)+" $(BCMDHD_ROOT)/* | sort | uniq)
   # Unset these CONFIG_ARCH_* configs if it is defined in kernel layer
   $(foreach var, $(ARCH_CONFIGS), $(eval $(var) :=))
