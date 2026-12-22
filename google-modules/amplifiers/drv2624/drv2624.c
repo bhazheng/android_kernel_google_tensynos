@@ -1713,9 +1713,9 @@ static int drv2624_i2c_probe(struct i2c_client *client)
 	}
 
 	if (gpio_is_valid(drv2624->plat_data.gpio_nrst)) {
-		err = devm_gpio_request(&client->dev,
+		err = devm_gpio_request_one(&client->dev,
 					drv2624->plat_data.gpio_nrst,
-					"DRV2624-NRST");
+					GPIOF_OUT_INIT_LOW, "DRV2624-NRST");
 		if (err < 0) {
 			dev_err(drv2624->dev,
 				"%s: GPIO %d request NRST error\n",
@@ -1747,9 +1747,9 @@ static int drv2624_i2c_probe(struct i2c_client *client)
 	dev_init_platform_data(drv2624);
 
 	if (gpio_is_valid(drv2624->plat_data.gpio_int)) {
-		err = devm_gpio_request(&client->dev,
+		err = devm_gpio_request_one(&client->dev,
 					drv2624->plat_data.gpio_int,
-					"DRV2624-IRQ");
+					GPIOF_IN, "DRV2624-IRQ");
 		if (err < 0) {
 			dev_err(drv2624->dev,
 				"%s: GPIO %d request INT error\n",
