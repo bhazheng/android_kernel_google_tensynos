@@ -148,10 +148,10 @@ static int slg51000_gpio_get(struct gpio_chip *chip, unsigned int offset)
 		return ret;
 	}
 
-	return val;
+	return !!val;
 }
 
-static void slg51000_gpio_set(struct gpio_chip *chip, unsigned int offset,
+static int slg51000_gpio_set(struct gpio_chip *chip, unsigned int offset,
 			     int value)
 {
 	int ret;
@@ -178,7 +178,8 @@ static void slg51000_gpio_set(struct gpio_chip *chip, unsigned int offset,
 	default:
 		pr_err("Error: %s Unsupported GPIO offset %d\n",
 			__func__, offset);
-		return;
+		ret = -EINVAL;
+		goto out;
 	}
 
 	ret = regmap_write(data->regmap, addr, val);
@@ -187,8 +188,10 @@ static void slg51000_gpio_set(struct gpio_chip *chip, unsigned int offset,
 			__func__, offset);
 	}
 
+out:
 	if (data->chip->exit_sw_test_mode)
 		data->chip->exit_sw_test_mode(data->regmap);
+	return ret;
 }
 
 static int slg51000_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
@@ -204,10 +207,10 @@ static int slg51000_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
 		return ret;
 	}
 
-	return val & slg51000_ctrl_bit_tbl[offset];
+	return !!(val & slg51000_ctrl_bit_tbl[offset]);
 }
 
-static void slg51000_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
+static int slg51000_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
 			     int value)
 {
 	int ret;
@@ -221,7 +224,7 @@ static void slg51000_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
 			__func__, offset);
 	}
 
-	return;
+	return ret;
 }
 
 static int slg51000_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
@@ -237,10 +240,10 @@ static int slg51000_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
 		return ret;
 	}
 
-	return val & BIT(offset);
+	return !!(val & BIT(offset));
 }
 
-static void slg51000_generic_seq_set(struct gpio_chip *chip,
+static int slg51000_generic_seq_set(struct gpio_chip *chip,
 				unsigned int offset, int value)
 {
 	int ret;
@@ -254,7 +257,7 @@ static void slg51000_generic_seq_set(struct gpio_chip *chip,
 			__func__, offset);
 	}
 
-	return;
+	return ret;
 }
 
 static int slg51000_gpio_direction_input(struct gpio_chip *chip,
@@ -449,7 +452,7 @@ static int slg51000_pinctrl_probe(struct platform_device *pdev)
 	int ret;
 	struct slg51000_pinctrl *slg51000_pctl;
 	struct pinctrl_dev *pctl;
-	struct device_node *dp;
+	struct device_node *dp, *pinctrl_np;
 	u32 ngpios;
 
 	slg51000_pctl = devm_kzalloc(&pdev->dev,
@@ -508,7 +511,7 @@ static int slg51000_pinctrl_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Failed to find %s DT node\n", pdev->name);
 		return -EINVAL;
 	}
-	slg51000_pctl->gc.fwnode = of_node_to_fwnode(dp);
+	slg51000_pctl->gc.fwnode = of_fwnode_handle(dp);
 	if (of_property_read_u32(dp, "ngpios", &ngpios)) {
 		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
 			pdev->name);
@@ -555,6 +558,13 @@ static int slg51000_pinctrl_probe(struct platform_device *pdev)
 	slg51000_pctl->pctrl.confops = &slg51000_pctl->pconf_ops;
 	slg51000_pctl->pctrl.owner = THIS_MODULE;
 	slg51000_pctl->pctrl.name = dev_name(&pdev->dev);
+
+	/* Bind pinctrl DT node so gpio-ranges can resolve this controller */
+	of_node_get(pdev->dev.parent->of_node);
+	pinctrl_np = of_find_node_by_name(pdev->dev.parent->of_node,
+					  "slg51000_pinctrl");
+	if (pinctrl_np)
+		pdev->dev.of_node = pinctrl_np;
 
 	ret = devm_pinctrl_register_and_init(&pdev->dev,
 		&slg51000_pctl->pctrl, slg51000_pctl, &pctl);

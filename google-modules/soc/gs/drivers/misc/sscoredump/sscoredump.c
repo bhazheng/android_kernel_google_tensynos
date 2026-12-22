@@ -275,7 +275,7 @@ static void fill_elf##elf_type##_shdr(void *elf_addr, u32 shdr_offset,	\
 	shdr->sh_offset = sh_offset;					\
 	shdr->sh_size = CRASHINFO_REASON_SIZE;				\
 	shdr->sh_name = 11;						\
-	strncpy((char *)(elf_addr + shdr->sh_offset),			\
+	strscpy_pad((char *)(elf_addr + shdr->sh_offset),			\
 		crash_info ? crash_info : "N/A", shdr->sh_size);	\
 	sh_offset += shdr->sh_size;					\
 	shdr++;								\
@@ -491,7 +491,7 @@ static int sscd_report(struct platform_device *pdev, struct sscd_segment *segs,
 	}
 
 	/* preserve crash info */
-	strncpy(sdev->crash_hdr.crashinfo, crash_info,
+	strscpy_pad(sdev->crash_hdr.crashinfo, crash_info,
 		sizeof(sdev->crash_hdr.crashinfo));
 
 	/* check if active reader exists */
@@ -767,7 +767,7 @@ static int sscoredump_probe(struct platform_device *pdev)
 	sdev->crash_hdr.header_size = sizeof(struct crashinfo_img_hdr);
 
 	/* initialize a new device of our class */
-	minor = ida_simple_get(&sscd_ida, 0, SSCD_MAX_DEVS, GFP_KERNEL);
+	minor = ida_alloc_max(&sscd_ida, SSCD_MAX_DEVS - 1, GFP_KERNEL);
 	if (minor < 0) {
 		pr_err("unable to reserve dev_minor\n");
 		goto fail1;
@@ -806,7 +806,7 @@ static int sscoredump_probe(struct platform_device *pdev)
 	return 0;
 
 fail2:
-	ida_simple_remove(&sscd_ida, minor);
+	ida_free(&sscd_ida, minor);
 fail1:
 	kfree(sdev);
 
@@ -830,7 +830,7 @@ static void sscoredump_remove(struct platform_device *pdev)
 	mutex_unlock(&sscd_mutex);
 
 	cdev_device_del(&sdev->chrdev, &sdev->dev);
-	ida_simple_remove(&sscd_ida, minor);
+	ida_free(&sscd_ida, minor);
 
 	put_device(&sdev->dev);
 }

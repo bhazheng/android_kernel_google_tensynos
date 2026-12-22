@@ -223,6 +223,9 @@ static void wr_reg(struct uart_port *port, int reg, int val)
 	case UPIO_MEM32:
 		writel_relaxed(val, portaddr(port, reg));
 		break;
+	default:
+		WARN_ON_ONCE(1);
+		break;
 	}
 }
 
@@ -3242,7 +3245,7 @@ MODULE_DEVICE_TABLE(of, exynos_uart_dt_match);
 
 static struct platform_driver exynos_serial_driver = {
 	.probe		= exynos_serial_probe,
-	.remove_new	= exynos_serial_remove,
+	.remove	= exynos_serial_remove,
 	.id_table	= exynos_serial_driver_ids,
 	.driver		= {
 		.name	= "exynos-uart",
