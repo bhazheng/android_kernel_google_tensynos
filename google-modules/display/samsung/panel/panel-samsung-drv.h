@@ -16,6 +16,7 @@
 #include <linux/bits.h>
 #include <linux/device.h>
 #include <linux/delay.h>
+#include <linux/hex.h>
 #include <linux/regulator/consumer.h>
 #include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
@@ -474,7 +475,7 @@ struct exynos_panel_funcs {
 	 *
 	 * Should return 0 on success (no problems with atomic commit) otherwise negative errno
 	 */
-	int (*atomic_check)(struct exynos_panel *exynos_panel, struct drm_atomic_state *state);
+	int (*atomic_check)(struct exynos_panel *exynos_panel, struct drm_atomic_commit *state);
 
 	/**
 	 * @commit_done
@@ -824,6 +825,11 @@ struct panel_module_id_info {
 	u32 revision;
 };
 
+struct exynos_panel_bridge {
+	struct drm_bridge bridge;
+	struct exynos_panel *panel;
+};
+
 struct exynos_panel {
 	struct device *dev;
 	struct drm_panel panel;
@@ -840,7 +846,7 @@ struct exynos_panel {
 	u32 vddd_normal_uV;
 	u32 vddd_lp_uV;
 	struct exynos_drm_connector exynos_connector;
-	struct drm_bridge bridge;
+	struct drm_bridge *bridge;
 	const struct exynos_panel_desc *desc;
 	const struct exynos_panel_mode *current_mode;
 

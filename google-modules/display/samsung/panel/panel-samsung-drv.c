@@ -10,6 +10,7 @@
  */
 
 #include <linux/debugfs.h>
+#include <linux/hex.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -67,7 +68,7 @@ static const char * const disp_state_str[] = {
 	container_of((c), struct exynos_panel, exynos_connector)
 
 #define bridge_to_exynos_panel(b) \
-	container_of((b), struct exynos_panel, bridge)
+	(container_of((b), struct exynos_panel_bridge, bridge)->panel)
 
 static void exynos_panel_set_backlight_state(struct exynos_panel *ctx,
 					enum exynos_panel_state panel_state);
@@ -626,19 +627,19 @@ int exynos_panel_reset(struct exynos_panel *ctx)
 
 	delay = timing_ms[PANEL_RESET_TIMING_HIGH] ?: 5;
 	if (delay > 0) {
-		gpiod_set_value(ctx->reset_gpio, 1);
+		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
 		dev_dbg(ctx->dev, "reset=H, delay: %dms\n", delay);
 		delay *= 1000;
 		usleep_range(delay, delay + 10);
 	}
 
-	gpiod_set_value(ctx->reset_gpio, 0);
+	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
 	delay = timing_ms[PANEL_RESET_TIMING_LOW] ?: 5;
 	dev_dbg(ctx->dev, "reset=L, delay: %dms\n", delay);
 	delay *= 1000;
 	usleep_range(delay, delay + 10);
 
-	gpiod_set_value(ctx->reset_gpio, 1);
+	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
 	delay = timing_ms[PANEL_RESET_TIMING_INIT] ?: 10;
 	dev_dbg(ctx->dev, "reset=H, delay: %dms\n", delay);
 	delay *= 1000;
@@ -666,7 +667,7 @@ static void _exynos_panel_set_vddd_voltage(struct exynos_panel *ctx, bool is_lp)
 
 		if (ctx->vddd_gpio_fixed_level != GPIO_LEVEL_UNSPECIFIED)
 			gpio_level = ctx->vddd_gpio_fixed_level;
-		gpiod_set_value(ctx->vddd_gpio, gpio_level);
+		gpiod_set_value_cansleep(ctx->vddd_gpio, gpio_level);
 		dev_dbg(ctx->dev, "%s: is_lp: %d, vddd_gpio: %d\n", __func__, is_lp, gpio_level);
 	} else {
 		u32 uv = is_lp ? ctx->vddd_lp_uV : ctx->vddd_normal_uV;
@@ -741,7 +742,7 @@ static int _exynos_panel_set_power(struct exynos_panel *ctx, bool on)
 
 	if (on) {
 		if (!IS_ERR_OR_NULL(ctx->enable_gpio)) {
-			gpiod_set_value(ctx->enable_gpio, 1);
+			gpiod_set_value_cansleep(ctx->enable_gpio, 1);
 			usleep_range(10000, 11000);
 		}
 		reg_ctrl = IS_VALID_PANEL_REG_ID(ctx->desc->reg_ctrl_enable[0].id) ?
@@ -749,9 +750,9 @@ static int _exynos_panel_set_power(struct exynos_panel *ctx, bool on)
 	} else {
 		exynos_panel_pre_power_off(ctx);
 		if (!IS_ERR_OR_NULL(ctx->reset_gpio))
-			gpiod_set_value(ctx->reset_gpio, 0);
+			gpiod_set_value_cansleep(ctx->reset_gpio, 0);
 		if (!IS_ERR_OR_NULL(ctx->enable_gpio))
-			gpiod_set_value(ctx->enable_gpio, 0);
+			gpiod_set_value_cansleep(ctx->enable_gpio, 0);
 		reg_ctrl = IS_VALID_PANEL_REG_ID(ctx->desc->reg_ctrl_disable[0].id) ?
 			ctx->desc->reg_ctrl_disable : default_ctrl_disable;
 	}
@@ -777,7 +778,7 @@ int exynos_panel_set_power(struct exynos_panel *ctx, bool on)
 		return ret;
 	}
 
-	ctx->bl->props.power = on ? FB_BLANK_UNBLANK : FB_BLANK_POWERDOWN;
+	ctx->bl->props.power = on ? BACKLIGHT_POWER_ON : BACKLIGHT_POWER_OFF;
 
 	return 0;
 }
@@ -827,7 +828,7 @@ static void exynos_panel_pre_power_off(struct exynos_panel *ctx)
 
 static void exynos_panel_handoff(struct exynos_panel *ctx)
 {
-	ctx->enabled = gpiod_get_raw_value(ctx->reset_gpio) > 0;
+	ctx->enabled = gpiod_get_raw_value_cansleep(ctx->reset_gpio) > 0;
 	_exynos_panel_set_vddd_voltage(ctx, false);
 	if (ctx->enabled) {
 		dev_info(ctx->dev, "panel enabled at boot\n");
@@ -1335,7 +1336,7 @@ static int exynos_update_status(struct backlight_device *bl)
 		ctx->is_brightness_initialized = true;
 	}
 	/* check if backlight is forced off */
-	if (bl->props.power != FB_BLANK_UNBLANK)
+	if (bl->props.power != BACKLIGHT_POWER_ON)
 		brightness = 0;
 
 	min_brightness =
@@ -1837,14 +1838,14 @@ static ssize_t force_power_on_store(struct device *dev, struct device_attribute 
 		return ret;
 	}
 
-	drm_modeset_lock(&ctx->bridge.base.lock, NULL);
+	drm_modeset_lock(&ctx->bridge->base.lock, NULL);
 	if (force_on && ctx->panel_state == PANEL_STATE_OFF) {
 		drm_panel_prepare(&ctx->panel);
 		ctx->panel_state = PANEL_STATE_BLANK;
 	}
 
 	ctx->force_power_on = force_on;
-	drm_modeset_unlock(&ctx->bridge.base.lock);
+	drm_modeset_unlock(&ctx->bridge->base.lock);
 
 	return count;
 }
@@ -2860,7 +2861,7 @@ static void exynos_drm_connector_attach_touch(struct exynos_panel *ctx,
 	if (!bridge || bridge->dev)
 		return;
 
-	drm_bridge_attach(encoder, bridge, &ctx->bridge, 0);
+	drm_bridge_attach(encoder, bridge, ctx->bridge, 0);
 	dev_info(ctx->dev, "attach bridge %p to encoder %p\n", bridge, encoder);
 }
 
@@ -2937,7 +2938,7 @@ static int exynos_drm_connector_check_mode(struct exynos_panel *ctx,
  * connector state (without adjusted mode), or to decide if modeset may be required
  */
 static int exynos_drm_connector_atomic_check(struct drm_connector *connector,
-					     struct drm_atomic_state *state)
+					     struct drm_atomic_commit *state)
 {
 	struct exynos_drm_connector *exynos_connector = to_exynos_connector(connector);
 	struct exynos_panel *ctx = exynos_connector_to_panel(exynos_connector);
@@ -3301,7 +3302,7 @@ static int exynos_reset_panel(struct exynos_panel *ctx)
 		return -EPERM;
 	}
 
-	gpiod_set_value(ctx->reset_gpio, 0);
+	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
 	pr_info("reset_panel: pull reset_gpio to low to reset panel\n");
 
 	return 0;
@@ -4107,7 +4108,7 @@ static void exynos_panel_node_attach(struct exynos_drm_connector *exynos_connect
 	struct exynos_panel *ctx = exynos_connector_to_panel(exynos_connector);
 	struct drm_connector *connector = &exynos_connector->base;
 	const char *sysfs_name = exynos_panel_get_sysfs_name(ctx);
-	struct drm_bridge *bridge = &ctx->bridge;
+	struct drm_bridge *bridge = ctx->bridge;
 	int ret;
 
 	ret = sysfs_create_link(&connector->kdev->kobj, &ctx->dev->kobj,
@@ -4125,6 +4126,7 @@ static void exynos_panel_node_attach(struct exynos_drm_connector *exynos_connect
 }
 
 static int exynos_panel_bridge_attach(struct drm_bridge *bridge,
+				      struct drm_encoder *encoder,
 				      enum drm_bridge_attach_flags flags)
 {
 	struct drm_device *dev = bridge->dev;
@@ -4169,7 +4171,7 @@ static void exynos_panel_bridge_detach(struct drm_bridge *bridge)
 }
 
 static void exynos_panel_bridge_enable(struct drm_bridge *bridge,
-				       struct drm_bridge_state *old_bridge_state)
+				       struct drm_atomic_commit *state)
 {
 	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
 	struct dsim_device *dsim = host_to_dsi(to_mipi_dsi_device(ctx->dev)->host);
@@ -4257,7 +4259,7 @@ static int exynos_panel_bridge_atomic_check(struct drm_bridge *bridge,
 					    struct drm_connector_state *conn_state)
 {
 	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
-	struct drm_atomic_state *state = new_crtc_state->state;
+	struct drm_atomic_commit *state = new_crtc_state->state;
 	struct exynos_drm_connector_state *exynos_conn_state =
 						to_exynos_connector_state(conn_state);
 	const struct drm_display_mode *current_mode = &ctx->current_mode->mode;
@@ -4407,7 +4409,7 @@ static int exynos_panel_bridge_atomic_check(struct drm_bridge *bridge,
 }
 
 static void exynos_panel_bridge_pre_enable(struct drm_bridge *bridge,
-					   struct drm_bridge_state *old_bridge_state)
+					   struct drm_atomic_commit *state)
 {
 	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
 
@@ -4422,7 +4424,7 @@ static void exynos_panel_bridge_pre_enable(struct drm_bridge *bridge,
 }
 
 static void exynos_panel_bridge_disable(struct drm_bridge *bridge,
-					struct drm_bridge_state *old_bridge_state)
+					struct drm_atomic_commit *state)
 {
 	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
 	const struct drm_connector_state *conn_state = ctx->exynos_connector.base.state;
@@ -4486,7 +4488,7 @@ static void exynos_panel_bridge_disable(struct drm_bridge *bridge,
 }
 
 static void exynos_panel_bridge_post_disable(struct drm_bridge *bridge,
-					     struct drm_bridge_state *old_bridge_state)
+					     struct drm_atomic_commit *state)
 {
 	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
 
@@ -5320,7 +5322,7 @@ static const struct drm_bridge_funcs exynos_panel_bridge_funcs = {
 	.atomic_post_disable = exynos_panel_bridge_post_disable,
 	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
 	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
-	.atomic_reset = drm_atomic_helper_bridge_reset,
+	.atomic_create_state = drm_atomic_helper_bridge_create_state,
 	.mode_set = exynos_panel_bridge_mode_set,
 };
 
@@ -5679,6 +5681,7 @@ int exynos_panel_common_init(struct mipi_dsi_device *dsi,
 	int ret = 0;
 	char name[32];
 	const struct exynos_panel_funcs *exynos_panel_func;
+	struct exynos_panel_bridge *pbridge;
 	int i;
 	u32 id = host_to_dsi(dsi->host)->panel_id;
 
@@ -5810,8 +5813,6 @@ int exynos_panel_common_init(struct mipi_dsi_device *dsi,
 	mutex_init(&ctx->bl_state_lock);
 	mutex_init(&ctx->lp_state_lock);
 
-	drm_panel_init(&ctx->panel, dev, ctx->desc->panel_func, DRM_MODE_CONNECTOR_DSI);
-
 	ret = exynos_panel_of_backlight(ctx);
 	if (ret) {
 		dev_err(ctx->dev, "failed to register devtree backlight (%d)\n", ret);
@@ -5820,11 +5821,18 @@ int exynos_panel_common_init(struct mipi_dsi_device *dsi,
 
 	drm_panel_add(&ctx->panel);
 
-	ctx->bridge.funcs = &exynos_panel_bridge_funcs;
+	pbridge = devm_drm_bridge_alloc(dev, struct exynos_panel_bridge, bridge,
+					&exynos_panel_bridge_funcs);
+	if (IS_ERR(pbridge)) {
+		drm_panel_remove(&ctx->panel);
+		return PTR_ERR(pbridge);
+	}
+	pbridge->panel = ctx;
+	ctx->bridge = &pbridge->bridge;
 #ifdef CONFIG_OF
-	ctx->bridge.of_node = ctx->dev->of_node;
+	ctx->bridge->of_node = ctx->dev->of_node;
 #endif
-	drm_bridge_add(&ctx->bridge);
+	drm_bridge_add(ctx->bridge);
 
 	ret = sysfs_create_files(&dev->kobj, panel_attrs);
 	if (ret)
@@ -5868,7 +5876,7 @@ int exynos_panel_common_init(struct mipi_dsi_device *dsi,
 	return 0;
 
 err_panel:
-	drm_bridge_remove(&ctx->bridge);
+	drm_bridge_remove(ctx->bridge);
 	drm_panel_remove(&ctx->panel);
 	dev_err(ctx->dev, "failed to probe samsung panel driver(%d)\n", ret);
 
@@ -5878,11 +5886,17 @@ EXPORT_SYMBOL_GPL(exynos_panel_common_init);
 
 int exynos_panel_probe(struct mipi_dsi_device *dsi)
 {
+	const struct exynos_panel_desc *desc;
 	struct exynos_panel *ctx;
 
-	ctx = devm_kzalloc(&dsi->dev, sizeof(struct exynos_panel), GFP_KERNEL);
-	if (!ctx)
-		return -ENOMEM;
+	desc = of_device_get_match_data(&dsi->dev);
+	if (!desc)
+		return -EINVAL;
+
+	ctx = devm_drm_panel_alloc(&dsi->dev, struct exynos_panel, panel,
+				   desc->panel_func, DRM_MODE_CONNECTOR_DSI);
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 
 	return exynos_panel_common_init(dsi, ctx);
 }
@@ -5894,7 +5908,7 @@ void exynos_panel_remove(struct mipi_dsi_device *dsi)
 
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
-	drm_bridge_remove(&ctx->bridge);
+	drm_bridge_remove(ctx->bridge);
 
 	sysfs_remove_groups(&ctx->bl->dev.kobj, bl_device_groups);
 	sysfs_remove_file(&ctx->bl->dev.kobj, &dev_attr_cabc_mode.attr);

@@ -744,7 +744,7 @@ static void nt37290_panel_idle_notification(struct exynos_panel *ctx,
 {
 	char event_string[64];
 	char *envp[] = { event_string, NULL };
-	struct drm_device *dev = ctx->bridge.dev;
+	struct drm_device *dev = ctx->bridge->dev;
 
 	if (vrefresh == idle_te_vrefresh)
 		return;
@@ -1821,11 +1821,17 @@ static void nt37290_panel_init(struct exynos_panel *ctx)
 
 static int nt37290_panel_probe(struct mipi_dsi_device *dsi)
 {
+	const struct exynos_panel_desc *desc;
 	struct nt37290_panel *spanel;
 
-	spanel = devm_kzalloc(&dsi->dev, sizeof(*spanel), GFP_KERNEL);
-	if (!spanel)
-		return -ENOMEM;
+	desc = of_device_get_match_data(&dsi->dev);
+	if (!desc)
+		return -EINVAL;
+
+	spanel = devm_drm_panel_alloc(&dsi->dev, struct nt37290_panel, base.panel,
+				      desc->panel_func, DRM_MODE_CONNECTOR_DSI);
+	if (IS_ERR(spanel))
+		return PTR_ERR(spanel);
 
 	spanel->hw_vrefresh = 60;
 	spanel->hw_idle_vrefresh = 0;
