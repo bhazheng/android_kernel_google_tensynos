@@ -1510,6 +1510,9 @@ int lwis_base_probe(struct lwis_device *lwis_dev)
 	spin_lock_init(&lwis_dev->lock);
 	spin_lock_init(&lwis_dev->allocator_lock);
 
+	/* Initialize before publishing on core.lwis_dev_list or error paths */
+	timer_setup(&lwis_dev->heartbeat_timer, event_heartbeat_timer, 0);
+
 	if (lwis_dev->type == DEVICE_TYPE_TOP) {
 		lwis_dev->top_dev = lwis_dev;
 		/* Assign top device to the devices probed before */
@@ -1544,8 +1547,6 @@ int lwis_base_probe(struct lwis_device *lwis_dev)
 	lwis_platform_probe(lwis_dev);
 
 	lwis_device_debugfs_setup(lwis_dev, core.dbg_root);
-
-	timer_setup(&lwis_dev->heartbeat_timer, event_heartbeat_timer, 0);
 
 	dev_info(lwis_dev->dev, "Base Probe: Success\n");
 

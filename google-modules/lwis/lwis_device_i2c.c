@@ -366,12 +366,12 @@ int __init lwis_i2c_device_init(void)
 
 	pr_info("I2C device initialization\n");
 
+	for (i = 0; i < MAX_I2C_LOCK_NUM; ++i)
+		mutex_init(&group_i2c_lock[i]);
+
 	ret = platform_driver_register(&lwis_driver);
 	if (ret)
 		pr_err("platform_driver_register failed: %d\n", ret);
-
-	for (i = 0; i < MAX_I2C_LOCK_NUM; ++i)
-		mutex_init(&group_i2c_lock[i]);
 
 	return ret;
 }

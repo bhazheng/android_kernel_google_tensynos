@@ -198,7 +198,8 @@ static void lwis_dma_fence_release(struct dma_fence *fence)
 
 	lwis_debug_dev_info(lwis_fence->lwis_top_dev->dev, "Releasing lwis_fence %p", lwis_fence);
 
-	kfree(lwis_fence);
+	BUILD_BUG_ON(offsetof(struct lwis_fence, dma_fence) != 0);
+	dma_fence_free(fence);
 }
 
 static struct dma_fence_ops lwis_fence_dma_fence_ops = {
@@ -219,11 +220,11 @@ static struct lwis_fence *fence_create(struct lwis_device *lwis_dev)
 		return ERR_PTR(-ENOMEM);
 
 	/* Init DMA fence */
-	dma_fence_init(&new_fence->dma_fence, &lwis_fence_dma_fence_ops, &new_fence->lock,
-		       dma_fence_context_alloc(1), atomic64_inc_return(&dma_fence_sequence));
+	spin_lock_init(&new_fence->lock);
+	dma_fence_init64(&new_fence->dma_fence, &lwis_fence_dma_fence_ops, &new_fence->lock,
+			 dma_fence_context_alloc(1), atomic64_inc_return(&dma_fence_sequence));
 
 	new_fence->lwis_top_dev = lwis_dev->top_dev;
-	spin_lock_init(&new_fence->lock);
 	return new_fence;
 }
 
