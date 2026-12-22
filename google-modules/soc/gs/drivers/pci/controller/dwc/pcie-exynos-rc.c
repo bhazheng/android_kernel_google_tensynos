@@ -280,11 +280,11 @@ static void pcie_dma_free_attrs(struct device *dev, size_t size,
 	struct exynos_pcie *exynos_pcie = &g_pcie_rc[ch_num];
 	struct device *rc_dev = pcie_dma_parent_dev(exynos_pcie);
 
-	dma_free_attrs(rc_dev, size, cpu_addr, dma_addr, attrs);
 	if (exynos_pcie->s2mpu)
 		s2mpu_update_refcnt(dev, dma_addr, size, false, DMA_BIDIRECTIONAL);
 	else if (exynos_pcie->use_sysmmu)
 		pcie_iommu_unmap(dma_addr, size, pcie_ch_to_hsi(ch_num));
+	dma_free_attrs(rc_dev, size, cpu_addr, dma_addr, attrs);
 }
 
 static dma_addr_t pcie_dma_map_phys(struct device *dev, phys_addr_t phys,
@@ -330,12 +330,12 @@ static void pcie_dma_unmap_phys(struct device *dev, dma_addr_t dma_addr,
 	if (unlikely(attrs & DMA_ATTR_MMIO))
 		return;
 
-	dma_unmap_phys(rc_dev, dma_addr, size, dir, attrs);
-
 	if (exynos_pcie->s2mpu)
 		s2mpu_update_refcnt(dev, dma_addr, size, false, dir);
 	else if (exynos_pcie->use_sysmmu)
 		pcie_iommu_unmap(dma_addr, size, pcie_ch_to_hsi(ch_num));
+
+	dma_unmap_phys(rc_dev, dma_addr, size, dir, attrs);
 }
 
 static int pcie_dma_map_sg(struct device *dev, struct scatterlist *sg,
@@ -388,17 +388,19 @@ static void pcie_dma_unmap_sg(struct device *dev, struct scatterlist *sg,
 	struct scatterlist *s;
 	int i;
 
-	dma_unmap_sg_attrs(rc_dev, sg, nents, dir, attrs);
-
 	for_each_sg(sg, s, nents, i) {
 		dma_addr_t addr = sg_dma_address(s);
 		size_t len = sg_dma_len(s);
 
+		if (!len)
+			continue;
 		if (exynos_pcie->s2mpu)
 			s2mpu_update_refcnt(dev, addr, len, false, dir);
 		else if (exynos_pcie->use_sysmmu)
 			pcie_iommu_unmap(addr, len, pcie_ch_to_hsi(ch_num));
 	}
+
+	dma_unmap_sg_attrs(rc_dev, sg, nents, dir, attrs);
 }
 
 static void pcie_dma_sync_single_for_cpu(struct device *dev, dma_addr_t addr,
@@ -4683,7 +4685,7 @@ int exynos_pcie_rc_set_enable_wake(struct irq_data *data, unsigned int enable)
 	}
 
 	parent = irq_get_irq_data(pp->irq);
-	if (parent && parent->chip->irq_set_wake)
+	if (parent && parent->chip && parent->chip->irq_set_wake)
 		return parent->chip->irq_set_wake(parent, enable);
 
 	return -EINVAL;

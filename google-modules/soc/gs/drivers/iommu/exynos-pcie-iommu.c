@@ -1111,7 +1111,9 @@ end_map:
 	/* unroll mapping in case something went wrong */
 	if (ret) {
 		pr_err("PCIe SysMMU mapping Error!\n");
-		pcie_iommu_unmap(orig_iova, orig_size - size, hsi_block_num);
+		if (changed_size > size)
+			pcie_iommu_unmap(changed_iova, changed_size - size,
+					 hsi_block_num);
 	}
 
 	pr_debug("mapped: req 0x%lx(org : 0x%lx)  size 0x%zx(0x%zx)\n",
