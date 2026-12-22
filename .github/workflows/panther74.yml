@@ -99,8 +99,24 @@ jobs:
           echo /usr/lib/ccache >> "$GITHUB_PATH"
           PATH="/usr/lib/ccache:$PATH" bash panther74/probe.sh soc 2>&1 | tee logs/build.log
       - name: Compile all Google modules
+        id: modules
         shell: bash
         run: bash panther74/probe.sh modules 2>&1 | tee logs/modules.log
+      - name: Summarize Google module diagnostics
+        if: always() && steps.modules.outcome != 'skipped'
+        shell: bash
+        run: |
+          find linux/out/google-modules -name '*.mod' -printf '%P\n' | sort > logs/module-targets.txt
+          awk '/error:|No rule to make target|undefined reference/ {print}' logs/modules.log > logs/errors.txt
+          {
+            echo "### Google module compile"
+            echo "Kbuild emitted $(wc -l < logs/module-targets.txt) module descriptions. Linking is checked separately."
+            echo '~~~'
+            awk -F/ '/google-modules\// {for(i=1;i<NF;i++) if($i=="google-modules"){print $(i+1); break}}' logs/errors.txt |
+              sort | uniq -c | sort -rn
+            head -n 12 logs/errors.txt
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Build Image and link modules
         shell: bash
         run: bash panther74/probe.sh image 2>&1 | tee logs/image.log

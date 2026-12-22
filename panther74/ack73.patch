@@ -1,3 +1,36 @@
+--- /dev/null
++++ b/include/trace/hooks/usb.h
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#undef TRACE_SYSTEM
++#define TRACE_SYSTEM usb
++
++#undef TRACE_INCLUDE_PATH
++#define TRACE_INCLUDE_PATH trace/hooks
++
++#if !defined(_TRACE_HOOK_USB_H) || defined(TRACE_HEADER_MULTI_READ)
++#define _TRACE_HOOK_USB_H
++
++#include <linux/pm.h>
++#include <trace/hooks/vendor_hooks.h>
++
++struct usb_device;
++
++/*
++ * Following tracepoints are not exported in tracefs and provide a
++ * mechanism for vendor modules to hook and extend functionality
++ */
++DECLARE_RESTRICTED_HOOK(android_rvh_usb_dev_suspend,
++	TP_PROTO(struct usb_device *udev, pm_message_t msg, bool *bypass),
++	TP_ARGS(udev, msg, bypass), 1);
++
++DECLARE_HOOK(android_vh_usb_dev_resume,
++	TP_PROTO(struct usb_device *udev, pm_message_t msg, bool *bypass),
++	TP_ARGS(udev, msg, bypass));
++
++#endif /*  _TRACE_HOOK_USB_H */
++/*  This part must be outside protection */
++#include <trace/define_trace.h>
 --- a/Kconfig
 +++ b/Kconfig
 @@ -18,6 +18,7 @@
@@ -3848,7 +3881,24 @@
  	TP_PROTO(struct pt_regs *regs, unsigned long esr),
 --- a/drivers/android/vendor_hooks.c
 +++ b/drivers/android/vendor_hooks.c
-@@ -80,6 +80,7 @@
+@@ -23,6 +23,7 @@
+ #include <trace/hooks/debug.h>
+ #include <trace/hooks/dtask.h>
+ #include <trace/hooks/dwc3.h>
++#include <trace/hooks/usb.h>
+ #include <trace/hooks/epoch.h>
+ #include <trace/hooks/fault.h>
+ #include <trace/hooks/fpsimd.h>
+@@ -67,6 +68,8 @@
+  */
+ 
+ /* keep-sorted start */
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_usb_dev_suspend);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_usb_dev_resume);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_alloc_workqueue);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_arm64_serror_panic);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_bitmap_find_best_next_area);
+@@ -80,6 +83,7 @@
  EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_die_kernel_fault);
  EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_do_el1_bti);
  EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_do_el1_fpac);
@@ -3965,7 +4015,33 @@
 +MODULE_IMPORT_NS("DMA_BUF");
 --- a/google-modules/aoc/aoc_uwb_platform_drv.c
 +++ b/google-modules/aoc/aoc_uwb_platform_drv.c
-@@ -105,7 +105,7 @@
+@@ -38,7 +38,7 @@
+ 	return ret;
+ }
+ 
+-static void value_set(struct gpio_chip *gc, unsigned offset, int value)
++static int value_set(struct gpio_chip *gc, unsigned offset, int value)
+ {
+ 	struct CMD_UWB_SET_RESET_GPIO cmd = { 0 };
+ 	int ret;
+@@ -46,7 +46,7 @@
+ 	dev_dbg(gc->parent, "value=%d\n", value);
+ 	if (offset) {
+ 		dev_err(gc->parent, "wrong offset\n");
+-		return;
++		return -EINVAL;
+ 	}
+ 
+ 	AocCmdHdrSet(&cmd.parent, CMD_UWB_SET_RESET_GPIO_ID, sizeof(cmd));
+@@ -54,6 +54,7 @@
+ 	ret = aoc_uwb_service_send(&cmd, sizeof(cmd));
+ 	if (ret < 0)
+ 		dev_err(gc->parent, "error sending pin set to aoc ret=%d\n", ret);
++	return ret < 0 ? ret : 0;
+ }
+ 
+ static int aoc_uwb_reset_set_direction(struct gpio_chip *gc, bool output)
+@@ -105,7 +106,7 @@
  
  	chip.label = node->name;
  	chip.parent = dev;
@@ -4054,6 +4130,23 @@
  
  	pr_debug("MSC_CHG fv_uv=%d, cc_max=%d, rerun in %d ms (%d)\n",
  		 fv_uv, cc_max, update_interval, rc);
+@@ -5425,6 +5425,7 @@
+ 	}
+ 
+ 	ctdev->tcd = thermal_of_cooling_device_register(cooling_node,
++							0,
+ 							tcd_name,
+ 							ctdev,
+ 							ops);
+@@ -5587,7 +5588,7 @@
+ 	int i, ret;
+ 	struct power_supply *tcpm_psy = NULL;
+ 
+-	ret = power_supply_get_by_phandle_array(chg_drv->device->of_node,
++	ret = power_supply_get_by_reference_array(of_fwnode_handle(chg_drv->device->of_node),
+ 						"google,tcpm-power-supply", psy,
+ 						ARRAY_SIZE(psy));
+ 	if (ret < 0 && !chg_drv->usb_skip_probe) {
 --- a/google-modules/bms/google_dock.c
 +++ b/google-modules/bms/google_dock.c
 @@ -224,7 +224,7 @@
@@ -4190,6 +4283,15 @@
  
  	if (of_property_read_bool(dev->of_node, "max77779,dc-psy-type-wireless"))
  		max77779_wcin_psy_desc.psy_dsc.type = POWER_SUPPLY_TYPE_WIRELESS;
+@@ -3574,7 +3576,7 @@
+ 	data->disable_internal_irq_handler =
+ 		of_property_read_bool(dev->of_node, "max77779,disable-internal-irq-handler");
+ 
+-	data->domain = irq_domain_add_linear(dev->of_node, MAX77779_CHG_NUM_IRQS,
++	data->domain = irq_domain_create_linear(of_fwnode_handle(dev->of_node), MAX77779_CHG_NUM_IRQS,
+ 					     &irq_domain_simple_ops, data);
+ 	if (!data->domain) {
+ 		dev_err(data->dev, "Unable to get irq domain\n");
 @@ -3737,7 +3739,7 @@
  	dn = of_find_node_by_name(dev->of_node, data->gpio.label);
  	if (!dn)
@@ -4356,6 +4458,42 @@
  		schedule_delayed_work(&charger->auth_dc_icl_work,
  				      msecs_to_jiffies(WLCDC_AUTH_CHECK_INIT_DELAY_MS));
  	} else if (ret < 0) {
+@@ -6091,7 +6091,7 @@
+ };
+ 
+ static ssize_t p9221_rxdata_read(struct file *filp, struct kobject *kobj,
+-				 struct bin_attribute *bin_attr,
++				 const struct bin_attribute *bin_attr,
+ 				 char *buf, loff_t pos, size_t size)
+ {
+ 	struct p9221_charger_data *charger;
+@@ -6112,7 +6112,7 @@
+ };
+ 
+ static ssize_t p9221_txdata_read(struct file *filp, struct kobject *kobj,
+-				 struct bin_attribute *bin_attr,
++				 const struct bin_attribute *bin_attr,
+ 				 char *buf, loff_t pos, size_t size)
+ {
+ 	struct p9221_charger_data *charger;
+@@ -6123,7 +6123,7 @@
+ }
+ 
+ static ssize_t p9221_txdata_write(struct file *filp, struct kobject *kobj,
+-				  struct bin_attribute *bin_attr,
++				  const struct bin_attribute *bin_attr,
+ 				  char *buf, loff_t pos, size_t size)
+ {
+ 	struct p9221_charger_data *charger;
+@@ -6143,7 +6143,7 @@
+ 	.size  = P9221R5_DATA_SEND_BUF_SIZE,
+ };
+ 
+-static struct bin_attribute *p9221_bin_attributes[] = {
++static const struct bin_attribute *const p9221_bin_attributes[] = {
+ 	&bin_attr_txdata,
+ 	&bin_attr_rxdata,
+ 	NULL,
 @@ -6970,7 +6970,7 @@
  			      align_status_str[charger->align]);
  	}
@@ -4365,6 +4503,15 @@
  
  	/*
  	 * This interrupt will wake the device if it's suspended,
+@@ -7962,7 +7962,7 @@
+ 	if (!charger->batt_psy) {
+ 		static struct power_supply *psy[2];
+ 
+-		err = power_supply_get_by_phandle_array(charger->dev->of_node,
++		err = power_supply_get_by_reference_array(of_fwnode_handle(charger->dev->of_node),
+ 							"idt,fuel-gauge",
+ 							psy, ARRAY_SIZE(psy));
+ 		if (err < 0 || IS_ERR_OR_NULL(psy[0])) {
 @@ -8182,7 +8182,7 @@
  	charger->cust_id = 5;
  
@@ -4525,6 +4672,24 @@
  				      bool pre_swap)
  {
  	struct drm_plane *plane;
+@@ -557,7 +571,7 @@
+ 			}
+ 			print_drm_plane_state_info(&p, new_plane_state);
+ 
+-			spin_lock_irq(fence->lock);
++			spin_lock_irq(dma_fence_spinlock(fence));
+ 			drm_printf(&p, "fence: %s-%s %llu-%llu status:%s\n",
+ 				fence->ops ? fence->ops->get_driver_name(fence) : "none",
+ 				fence->ops ? fence->ops->get_timeline_name(fence) : "none",
+@@ -570,7 +584,7 @@
+ 			}
+ 			if (fence->error)
+ 				drm_printf(&p, "fence: err=%d\n", fence->error);
+-			spin_unlock_irq(fence->lock);
++			spin_unlock_irq(dma_fence_spinlock(fence));
+ 
+ 			tmo = 0;
+ 			err = -ETIMEDOUT;
 @@ -586,7 +600,7 @@
  	return err;
  }
@@ -5292,6 +5457,40 @@
  #endif /* TCPACK_SUPPRESS_HOLD_HRT */
 --- a/google-modules/wlan/bcm4389/dhd_linux.c
 +++ b/google-modules/wlan/bcm4389/dhd_linux.c
+@@ -7793,9 +7793,9 @@
+ 		dhd_dev_priv_save(ndev, dhdinfo, ifp, ifidx);
+ 		/* initialize the dongle provided if name */
+ 		if (dngl_name) {
+-			strncpy(ifp->dngl_name, dngl_name, IFNAMSIZ);
++			strscpy_pad(ifp->dngl_name, dngl_name, IFNAMSIZ);
+ 		} else if (ndev->name[0] != '\0') {
+-			strncpy(ifp->dngl_name, ndev->name, IFNAMSIZ);
++			strscpy_pad(ifp->dngl_name, ndev->name, IFNAMSIZ);
+ 		}
+ 		if (mac != NULL) {
+ 			/* To and fro locations have same size - ETHER_ADDR_LEN */
+@@ -8438,8 +8438,8 @@
+ 			if (!(count & PC_FOUND_BIT) &&
+ 				(pc >= addr1 && pc < addr2)) {
+ 				if ((cptr = strchr(func1, '$')) != NULL) {
+-					(void)strncpy(func, cptr + 1,
+-						DHD_FUNC_STR_LEN - 1);
++					(void)strscpy_pad(func, cptr + 1,
++						DHD_FUNC_STR_LEN);
+ 				} else {
+ 					(void)memcpy_s(func, DHD_FUNC_STR_LEN,
+ 						func1, DHD_FUNC_STR_LEN);
+@@ -8463,8 +8463,8 @@
+ 			if (!(count & LR_FOUND_BIT) &&
+ 				(lr >= addr1 && lr < addr2)) {
+ 				if ((cptr = strchr(func1, '$')) != NULL) {
+-					(void)strncpy(func, cptr + 1,
+-						DHD_FUNC_STR_LEN - 1);
++					(void)strscpy_pad(func, cptr + 1,
++						DHD_FUNC_STR_LEN);
+ 				} else {
+ 					(void)memcpy_s(func, DHD_FUNC_STR_LEN,
+ 						func1, DHD_FUNC_STR_LEN);
 @@ -10130,7 +10130,7 @@
  		DHD_GENERAL_LOCK(&dhd->pub, flags);
  		dhd->wd_timer_valid = FALSE;
@@ -5319,6 +5518,33 @@
  		DHD_ERROR(("%s failed to sync with dongle\n", __FUNCTION__));
  		DHD_OS_WD_WAKE_UNLOCK(&dhd->pub);
  		return ret;
+@@ -10970,7 +10970,7 @@
+ 		bcmstrtok(&ptr, "\n", 0);
+ 		/* Print fw version info */
+ 		DHD_ERROR(("Firmware version = %s\n", buf));
+-		strncpy(fw_version, buf, FW_VER_STR_LEN);
++		strscpy_pad(fw_version, buf, FW_VER_STR_LEN);
+ 		fw_version[FW_VER_STR_LEN-1] = '\0';
+ #if defined(BCMSDIO) || defined(BCMPCIE)
+ 		dhd_set_version_info(dhd, buf);
+@@ -11453,7 +11453,7 @@
+ 		} else {
+ 			char tokenlim;
+ 			char clm_ver_temp[CLM_VER_STR_LEN] = "\0";
+-			strncpy(clm_ver_temp, clm_version, strlen(clm_version));
++			strscpy(clm_ver_temp, clm_version, sizeof(clm_ver_temp));
+ 			ptr = (ver_temp_buf + strlen("Customization:"));
+ 			if ((ver_temp_buf = bcmstrtok(&ptr, "(\n", &tokenlim)) == NULL) {
+ 				DHD_ERROR(("Couldn't find project blob version"
+@@ -11933,7 +11933,7 @@
+ 		bcmstrtok(&ptr, "\n", 0);
+ 		/* Print fw version info */
+ 		DHD_ERROR(("Firmware version = %s\n", buf));
+-		strncpy(fw_version, buf, FW_VER_STR_LEN);
++		strscpy_pad(fw_version, buf, FW_VER_STR_LEN);
+ 		fw_version[FW_VER_STR_LEN-1] = '\0';
+ #if defined(BCMSDIO) || defined(BCMPCIE)
+ 		dhd_set_version_info(dhd, buf);
 @@ -14276,7 +14276,7 @@
  	dhd->wd_timer_valid = FALSE;
  	DHD_GENERAL_UNLOCK(&dhd->pub, flags);
@@ -5346,6 +5572,24 @@
  			DHD_ERROR(("DHD Runtime PM Timer OFF \n"));
  			/* we have already released the lock, so just go to exit */
  			goto exit;
+@@ -23291,7 +23291,7 @@
+ 	}
+ 
+ 	if (strlen(fm_ptr->elems[fm_idx].type_name) == 0) {
+-		strncpy(fm_ptr->elems[fm_idx].type_name, fname, DHD_DUMP_TYPE_NAME_SIZE);
++		strscpy_pad(fm_ptr->elems[fm_idx].type_name, fname, DHD_DUMP_TYPE_NAME_SIZE);
+ 		fm_ptr->elems[fm_idx].type_name[DHD_DUMP_TYPE_NAME_SIZE - 1] = '\0';
+ 		fm_ptr->elems[fm_idx].file_idx = 0;
+ 	}
+@@ -23344,7 +23344,7 @@
+ 	}
+ 
+ 	/* save dump file path */
+-	strncpy(elem->file_path[fp_idx], dump_path, DHD_DUMP_FILE_PATH_SIZE);
++	strscpy_pad(elem->file_path[fp_idx], dump_path, DHD_DUMP_FILE_PATH_SIZE);
+ 	elem->file_path[fp_idx][DHD_DUMP_FILE_PATH_SIZE - 1] = '\0';
+ 
+ 	/* change file index to next file index */
 --- a/google-modules/wlan/bcm4389/dhd_linux_pktdump.c
 +++ b/google-modules/wlan/bcm4389/dhd_linux_pktdump.c
 @@ -448,7 +448,7 @@
@@ -5377,7 +5621,17 @@
  	bzero(&pktcnts->dns_cnt, sizeof(pkt_cnt_t));
 --- a/google-modules/wlan/bcm4389/include/linuxver.h
 +++ b/google-modules/wlan/bcm4389/include/linuxver.h
-@@ -394,8 +394,8 @@
+@@ -191,9 +191,6 @@
+ #endif /* LINUX_VERS >= 4.11.0 */
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29)
+-#include <net/lib80211.h>
+-#endif
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29)
+ #include <linux/ieee80211.h>
+ #else
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 14)
+@@ -394,8 +391,8 @@
  #define timer_set_private(timer_compat, priv) (timer_compat)->arg = priv
  #define timer_expires(timer_compat) (timer_compat)->timer.expires
  
@@ -5388,7 +5642,7 @@
  #define timer_pending(t) timer_pending(&((t)->timer))
  #define add_timer(t) add_timer(&((t)->timer))
  #define mod_timer(t, j) mod_timer(&((t)->timer), j)
-@@ -472,8 +472,8 @@
+@@ -472,8 +469,8 @@
  
  #define tasklet_kill(tasklet)	{ do {} while (0); }
  
@@ -5671,7 +5925,15 @@
  					       &gccd_psy_desc.psy_dsc, &psy_cfg);
 --- a/google-modules/bms/google_cpm.c
 +++ b/google-modules/bms/google_cpm.c
-@@ -4681,7 +4681,7 @@
+@@ -3229,6 +3229,7 @@
+ 	}
+ 
+ 	ctdev->tcd = thermal_of_cooling_device_register(cooling_node,
++							0,
+ 							tcd_name,
+ 							ctdev,
+ 							ops);
+@@ -4681,7 +4682,7 @@
  	platform_set_drvdata(pdev, gcpm);
  
  	psy_cfg.drv_data = gcpm;
@@ -5680,7 +5942,7 @@
  	gcpm->psy = devm_power_supply_register(gcpm->device,
  					       &gcpm_psy_desc.psy_dsc,
  					       &psy_cfg);
-@@ -4703,7 +4703,7 @@
+@@ -4703,7 +4704,7 @@
  
  	/* gcpm_pps_psy_cfg.of_node is used to find out the snk_pdos */
  	gcpm_pps_psy_cfg.drv_data = gcpm;
@@ -6179,7 +6441,33 @@
  
 --- a/google-modules/display/common/gs_panel/gs_panel.c
 +++ b/google-modules/display/common/gs_panel/gs_panel.c
-@@ -1451,7 +1451,7 @@
+@@ -10,6 +10,7 @@
+ #include "gs_panel/gs_panel.h"
+ 
+ #include <linux/delay.h>
++#include <linux/hex.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/of_gpio.h>
+@@ -1165,7 +1166,7 @@
+ 
+ 	PANEL_ATRACE_BEGIN(__func__);
+ 	/* check if backlight is forced off */
+-	if (bl->props.power != FB_BLANK_UNBLANK)
++	if (bl->props.power != BACKLIGHT_POWER_ON)
+ 		brightness = 0;
+ 
+ 	min_brightness = ctx->desc->brightness_desc->lower_min_brightness ?
+@@ -1411,7 +1412,7 @@
+ 		return ret;
+ 	}
+ 
+-	ctx->bl->props.power = on ? FB_BLANK_UNBLANK : FB_BLANK_POWERDOWN;
++	ctx->bl->props.power = on ? BACKLIGHT_POWER_ON : BACKLIGHT_POWER_OFF;
+ 
+ 	return 0;
+ }
+@@ -1451,7 +1452,7 @@
  			      msecs_to_jiffies(ctx->normal_mode_work_delay_ms));
  }
  
@@ -6188,7 +6476,16 @@
  					   bool enabled,
  					   enum gs_drm_connector_lhbm_hist_roi_type roi_type,
  					   int circle_d, int circle_r)
-@@ -1762,6 +1762,7 @@
+@@ -1503,7 +1504,7 @@
+ 	} else if (option > COLOR_DATA_TYPE_MAX) {
+ 		mutex_lock(&ctx->mode_lock);
+ 		ctx->color_data.size = 0;
+-		ctx->color_data.ready = FALSE;
++		ctx->color_data.ready = false;
+ 		kfree(ctx->color_data.data);
+ 		ctx->color_data.data = NULL;
+ 		mutex_unlock(&ctx->mode_lock);
+@@ -1762,6 +1763,7 @@
  int gs_dsi_panel_common_init(struct mipi_dsi_device *dsi, struct gs_panel *ctx)
  {
  	struct device *dev = &dsi->dev;
@@ -6196,7 +6493,7 @@
  	int ret = 0;
  
  	dev_dbg(dev, "%s +\n", __func__);
-@@ -1871,17 +1872,22 @@
+@@ -1871,17 +1873,22 @@
  	mutex_init(&ctx->bl_state_lock);
  	mutex_init(&ctx->lp_state_lock);
  
@@ -6224,7 +6521,7 @@
  
  	/* Parse device tree - Backlight */
  	ret = gs_panel_of_parse_backlight(ctx);
-@@ -1889,9 +1895,6 @@
+@@ -1889,9 +1896,6 @@
  		dev_err(dev, "failed to register devtree backlight (%d)\n", ret);
  		goto err_panel;
  	}
@@ -6234,7 +6531,7 @@
  	ctx->sw_status.te.option = TEX_OPT_CHANGEABLE;
  	ctx->sw_status.te.rate_hz = 60;
  
-@@ -1931,11 +1934,17 @@
+@@ -1931,11 +1935,17 @@
  
  int gs_dsi_panel_common_probe(struct mipi_dsi_device *dsi)
  {
@@ -6584,6 +6881,30 @@
  	const struct decon_device *decon = exynos_crtc->ctx;
  	struct exynos_drm_crtc_state *exynos_crtc_state;
  	struct drm_crtc *crtc = &exynos_crtc->base;
+@@ -626,7 +626,7 @@
+ 	bool found_handover_dpp = false;
+ 
+ 	if (exynos_crtc_state->planes_updated) {
+-		drm_info(decon, "%s: planes updated on commit, skipping handover\n", __func__);
++		decon_info(decon, "%s: planes updated on commit, skipping handover\n", __func__);
+ 		return 0;
+ 	}
+ 
+@@ -661,12 +661,12 @@
+ 	decon_debug(decon, "%s: final win_mask=0x%lx\n", __func__, win_mask);
+ 
+ 	if (!win_mask) {
+-		drm_warn(decon, "%s: handover memory defined, but no windows attached\n", __func__);
++		decon_warn(decon, "%s: handover memory defined, but no windows attached\n", __func__);
+ 		return -ENOENT;
+ 	}
+ 
+ 	if (!found_handover_dpp) {
+-		drm_warn(decon, "%s: handover memory defined, but cannot find handover dpp\n",
++		decon_warn(decon, "%s: handover memory defined, but cannot find handover dpp\n",
+ 				__func__);
+ 		return -EBUSY;
+ 	}
 @@ -747,7 +747,7 @@
  	*side_len = 2 * half_side_len;
  }
@@ -6602,6 +6923,15 @@
  {
  	struct decon_device *decon = crtc->ctx;
  
+@@ -1073,7 +1073,7 @@
+ 		}
+ 		DPU_ATRACE_BEGIN("wait for earliest present time (vsync:%d, delay %dus)", te_freq,
+ 				 delay_until_process);
+-		usleep_idle_range(delay_until_process, delay_until_process + 10);
++		usleep_range_idle(delay_until_process, delay_until_process + 10);
+ 		DPU_ATRACE_END("wait for earliest process time");
+ 
+ 		if (ktime_to_us(ktime_sub(expected_present_time, ktime_get())) <
 @@ -1388,7 +1388,7 @@
  #define DEFAULT_VBLANK_USEC	100
  
@@ -6645,6 +6975,15 @@
 +		const struct drm_atomic_commit *state = old_crtc_state->state;
  		const struct drm_connector_state *conn_state =
  			crtc_get_phys_connector_state(state, crtc_state);
+ 
+@@ -1830,7 +1831,7 @@
+ 	if (old_crtc_state->active)
+ 		fps = min(fps, drm_mode_vrefresh(&old_crtc_state->mode));
+ 
+-	if (!wait_for_common(&commit->flip_done, fps_timeout(fps), TASK_IDLE)) {
++	if (!wait_for_completion_timeout(&commit->flip_done, fps_timeout(fps))) {
+ 		unsigned long flags;
+ 		bool fs_irq_pending;
  
 @@ -2820,7 +2821,7 @@
  static int decon_atomic_suspend(struct decon_device *decon)
@@ -6759,7 +7098,15 @@
  
 --- a/google-modules/display/samsung/exynos_drm_dsim.c
 +++ b/google-modules/display/samsung/exynos_drm_dsim.c
-@@ -139,7 +139,7 @@
+@@ -24,6 +24,7 @@
+ #include <linux/clk.h>
+ #include <linux/console.h>
+ #include <linux/errno.h>
++#include <linux/hex.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/irq.h>
+ #include <linux/of_address.h>
+@@ -139,7 +140,7 @@
  EXPORT_SYMBOL_GPL(dsim_trace_msleep);
  
  static struct drm_crtc *drm_encoder_get_new_crtc(struct drm_encoder *encoder,
@@ -6768,7 +7115,7 @@
  {
  	struct drm_connector *connector;
  	const struct drm_connector_state *conn_state;
-@@ -156,7 +156,7 @@
+@@ -156,7 +157,7 @@
  }
  
  static struct drm_crtc *drm_encoder_get_old_crtc(struct drm_encoder *encoder,
@@ -6777,7 +7124,7 @@
  {
  	struct drm_connector *connector;
  	const struct drm_connector_state *conn_state;
-@@ -359,7 +359,7 @@
+@@ -359,7 +360,7 @@
  	}
  }
  
@@ -6786,7 +7133,7 @@
  {
  	struct dsim_device *dsim = encoder_to_dsim(encoder);
  	struct drm_crtc *crtc = drm_encoder_get_new_crtc(encoder, state);
-@@ -546,7 +546,7 @@
+@@ -546,7 +547,7 @@
  	dsim_debug(dsim, "-\n");
  }
  
@@ -6795,7 +7142,7 @@
  {
  	struct dsim_device *dsim = encoder_to_dsim(encoder);
  	struct drm_crtc *crtc = drm_encoder_get_old_crtc(encoder, state);
-@@ -2502,7 +2502,7 @@
+@@ -2502,7 +2503,7 @@
  #if IS_ENABLED(CONFIG_QUEUE_DDIC_CMD_CALL_BACK)
  	const struct drm_bridge *bridge = dsim->panel_bridge;
  	struct exynos_panel *panel = bridge ?
@@ -7061,7 +7408,15 @@
  	spanel->hw_idle_vrefresh = 0;
 --- a/google-modules/display/samsung/panel/panel-samsung-drv.c
 +++ b/google-modules/display/samsung/panel/panel-samsung-drv.c
-@@ -67,7 +67,7 @@
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <linux/debugfs.h>
++#include <linux/hex.h>
+ #include <linux/init.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+@@ -67,7 +68,7 @@
  	container_of((c), struct exynos_panel, exynos_connector)
  
  #define bridge_to_exynos_panel(b) \
@@ -7070,7 +7425,25 @@
  
  static void exynos_panel_set_backlight_state(struct exynos_panel *ctx,
  					enum exynos_panel_state panel_state);
-@@ -1837,14 +1837,14 @@
+@@ -777,7 +778,7 @@
+ 		return ret;
+ 	}
+ 
+-	ctx->bl->props.power = on ? FB_BLANK_UNBLANK : FB_BLANK_POWERDOWN;
++	ctx->bl->props.power = on ? BACKLIGHT_POWER_ON : BACKLIGHT_POWER_OFF;
+ 
+ 	return 0;
+ }
+@@ -1335,7 +1336,7 @@
+ 		ctx->is_brightness_initialized = true;
+ 	}
+ 	/* check if backlight is forced off */
+-	if (bl->props.power != FB_BLANK_UNBLANK)
++	if (bl->props.power != BACKLIGHT_POWER_ON)
+ 		brightness = 0;
+ 
+ 	min_brightness =
+@@ -1837,14 +1838,14 @@
  		return ret;
  	}
  
@@ -7087,7 +7460,7 @@
  
  	return count;
  }
-@@ -2860,7 +2860,7 @@
+@@ -2860,7 +2861,7 @@
  	if (!bridge || bridge->dev)
  		return;
  
@@ -7096,7 +7469,7 @@
  	dev_info(ctx->dev, "attach bridge %p to encoder %p\n", bridge, encoder);
  }
  
-@@ -2937,7 +2937,7 @@
+@@ -2937,7 +2938,7 @@
   * connector state (without adjusted mode), or to decide if modeset may be required
   */
  static int exynos_drm_connector_atomic_check(struct drm_connector *connector,
@@ -7105,7 +7478,7 @@
  {
  	struct exynos_drm_connector *exynos_connector = to_exynos_connector(connector);
  	struct exynos_panel *ctx = exynos_connector_to_panel(exynos_connector);
-@@ -4107,7 +4107,7 @@
+@@ -4107,7 +4108,7 @@
  	struct exynos_panel *ctx = exynos_connector_to_panel(exynos_connector);
  	struct drm_connector *connector = &exynos_connector->base;
  	const char *sysfs_name = exynos_panel_get_sysfs_name(ctx);
@@ -7114,7 +7487,7 @@
  	int ret;
  
  	ret = sysfs_create_link(&connector->kdev->kobj, &ctx->dev->kobj,
-@@ -4125,6 +4125,7 @@
+@@ -4125,6 +4126,7 @@
  }
  
  static int exynos_panel_bridge_attach(struct drm_bridge *bridge,
@@ -7122,7 +7495,7 @@
  				      enum drm_bridge_attach_flags flags)
  {
  	struct drm_device *dev = bridge->dev;
-@@ -4169,7 +4170,7 @@
+@@ -4169,7 +4171,7 @@
  }
  
  static void exynos_panel_bridge_enable(struct drm_bridge *bridge,
@@ -7131,7 +7504,7 @@
  {
  	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
  	struct dsim_device *dsim = host_to_dsi(to_mipi_dsi_device(ctx->dev)->host);
-@@ -4257,7 +4258,7 @@
+@@ -4257,7 +4259,7 @@
  					    struct drm_connector_state *conn_state)
  {
  	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
@@ -7140,7 +7513,7 @@
  	struct exynos_drm_connector_state *exynos_conn_state =
  						to_exynos_connector_state(conn_state);
  	const struct drm_display_mode *current_mode = &ctx->current_mode->mode;
-@@ -4407,7 +4408,7 @@
+@@ -4407,7 +4409,7 @@
  }
  
  static void exynos_panel_bridge_pre_enable(struct drm_bridge *bridge,
@@ -7149,7 +7522,7 @@
  {
  	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
  
-@@ -4422,7 +4423,7 @@
+@@ -4422,7 +4424,7 @@
  }
  
  static void exynos_panel_bridge_disable(struct drm_bridge *bridge,
@@ -7158,7 +7531,7 @@
  {
  	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
  	const struct drm_connector_state *conn_state = ctx->exynos_connector.base.state;
-@@ -4486,7 +4487,7 @@
+@@ -4486,7 +4488,7 @@
  }
  
  static void exynos_panel_bridge_post_disable(struct drm_bridge *bridge,
@@ -7167,7 +7540,7 @@
  {
  	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
  
-@@ -5320,7 +5321,7 @@
+@@ -5320,7 +5322,7 @@
  	.atomic_post_disable = exynos_panel_bridge_post_disable,
  	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
  	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
@@ -7176,7 +7549,7 @@
  	.mode_set = exynos_panel_bridge_mode_set,
  };
  
-@@ -5679,6 +5680,7 @@
+@@ -5679,6 +5681,7 @@
  	int ret = 0;
  	char name[32];
  	const struct exynos_panel_funcs *exynos_panel_func;
@@ -7184,7 +7557,7 @@
  	int i;
  	u32 id = host_to_dsi(dsi->host)->panel_id;
  
-@@ -5810,8 +5812,6 @@
+@@ -5810,8 +5813,6 @@
  	mutex_init(&ctx->bl_state_lock);
  	mutex_init(&ctx->lp_state_lock);
  
@@ -7193,7 +7566,7 @@
  	ret = exynos_panel_of_backlight(ctx);
  	if (ret) {
  		dev_err(ctx->dev, "failed to register devtree backlight (%d)\n", ret);
-@@ -5820,11 +5820,18 @@
+@@ -5820,11 +5821,18 @@
  
  	drm_panel_add(&ctx->panel);
  
@@ -7215,7 +7588,7 @@
  
  	ret = sysfs_create_files(&dev->kobj, panel_attrs);
  	if (ret)
-@@ -5868,7 +5875,7 @@
+@@ -5868,7 +5876,7 @@
  	return 0;
  
  err_panel:
@@ -7224,7 +7597,7 @@
  	drm_panel_remove(&ctx->panel);
  	dev_err(ctx->dev, "failed to probe samsung panel driver(%d)\n", ret);
  
-@@ -5878,11 +5885,17 @@
+@@ -5878,11 +5886,17 @@
  
  int exynos_panel_probe(struct mipi_dsi_device *dsi)
  {
@@ -7245,7 +7618,7 @@
  
  	return exynos_panel_common_init(dsi, ctx);
  }
-@@ -5894,7 +5907,7 @@
+@@ -5894,7 +5908,7 @@
  
  	mipi_dsi_detach(dsi);
  	drm_panel_remove(&ctx->panel);
@@ -7256,7 +7629,15 @@
  	sysfs_remove_file(&ctx->bl->dev.kobj, &dev_attr_cabc_mode.attr);
 --- a/google-modules/display/samsung/panel/panel-samsung-drv.h
 +++ b/google-modules/display/samsung/panel/panel-samsung-drv.h
-@@ -474,7 +474,7 @@
+@@ -16,6 +16,7 @@
+ #include <linux/bits.h>
+ #include <linux/device.h>
+ #include <linux/delay.h>
++#include <linux/hex.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/of_gpio.h>
+@@ -474,7 +475,7 @@
  	 *
  	 * Should return 0 on success (no problems with atomic commit) otherwise negative errno
  	 */
@@ -7265,7 +7646,7 @@
  
  	/**
  	 * @commit_done
-@@ -824,6 +824,11 @@
+@@ -824,6 +825,11 @@
  	u32 revision;
  };
  
@@ -7277,7 +7658,7 @@
  struct exynos_panel {
  	struct device *dev;
  	struct drm_panel panel;
-@@ -840,7 +845,7 @@
+@@ -840,7 +846,7 @@
  	u32 vddd_normal_uV;
  	u32 vddd_lp_uV;
  	struct exynos_drm_connector exynos_connector;
@@ -7582,7 +7963,7 @@
  	// Dumping ELF header
 --- a/scripts/Makefile.build
 +++ b/scripts/Makefile.build
-@@ -30,12 +30,53 @@
+@@ -30,12 +30,57 @@
  subdir-ccflags-y :=
  subdir-rustflags-y :=
  
@@ -7633,10 +8014,14 @@
 +# Pass along the KBUILD_OPTIONS to each subdirectory
 +subdir-kbuild-options := KBUILD_OPTIONS="$(KBUILD_OPTIONS)"
 +else # KBUILD_OPTIONS
++ifneq ($(filter google-modules/%,$(obj)),)
++# The external vendor Makefiles still supply include paths and feature defines here.
++ccflags-y += $(EXTRA_CFLAGS)
++endif
  include $(srctree)/scripts/Makefile.lib
  
  # flags that take effect in current and sub directories
-@@ -519,6 +560,8 @@
+@@ -519,6 +564,8 @@
  # %.asn1.o <- %.asn1.[ch] <- %.asn1
  targets += $(call intermediate_targets, .asn1.o, .asn1.c .asn1.h)
  
@@ -7645,7 +8030,7 @@
  # Include additional build rules when necessary
  # ---------------------------------------------------------------------------
  
-@@ -549,6 +592,7 @@
+@@ -549,6 +596,7 @@
  PHONY += $(subdir-ym)
  $(subdir-ym):
  	$(Q)$(MAKE) $(build)=$@ \
@@ -7781,17 +8166,1442 @@
  };
  
  static int trusty_virtio_probe(struct platform_device *pdev)
---- a/google-modules/uwb/qorvo/dw3000/kernel/Kbuild
-+++ b/google-modules/uwb/qorvo/dw3000/kernel/Kbuild
-@@ -1,7 +1,7 @@
- obj-m := net/mcps802154/ drivers/net/ieee802154/
+--- a/google-modules/wlan/bcm4389/wl_cfgnan.c
++++ b/google-modules/wlan/bcm4389/wl_cfgnan.c
+@@ -9787,7 +9787,7 @@
  
- subdir-ccflags-y := -I$(src) -I$(src)/include \
-- -Werror -Wall $(DW3000_DEFS)
-+ -Werror -Wno-error=missing-prototypes -Wall $(DW3000_DEFS)
+ 	/* Ensure ifname string size <= IFNAMSIZ including null termination */
+ 	len = MIN(strlen(name), (IFNAMSIZ - 1));
+-	strncpy(nancfg->ndi[idx].ifname, name, len);
++	memcpy(nancfg->ndi[idx].ifname, name, len);
+ 	nancfg->ndi[idx].ifname[len] = '\0';
+ 	nancfg->ndi[idx].in_use = true;
+ 	nancfg->ndi[idx].created = true;
+--- a/google-modules/wlan/bcm4389/wl_cfgvendor.c
++++ b/google-modules/wlan/bcm4389/wl_cfgvendor.c
+@@ -8700,8 +8700,7 @@
+ 		type = nla_type(iter);
+ 		switch (type) {
+ 			case DEBUG_ATTRIBUTE_RING_NAME:
+-				strncpy(ring_name, nla_data(iter),
+-					MIN(sizeof(ring_name) -1, nla_len(iter)));
++				nla_strscpy(ring_name, iter, sizeof(ring_name));
+ 				break;
+ 			case DEBUG_ATTRIBUTE_LOG_LEVEL:
+ 				log_level = nla_get_u32(iter);
+@@ -14067,7 +14066,7 @@
+ 	dhd = (dhd_pub_t *)(cfg->pub);
+ 	memset_s(hang_reason_str, sizeof(hang_reason_str), 0, DHD_MEMDUMP_LONGSTR_LEN);
+ 	if (reason == HANG_REASON_DONGLE_TRAP && dhd->memdump_type == DUMP_TYPE_DONGLE_TRAP) {
+-		strncpy(hang_reason_str, dhd->memdump_str, DHD_MEMDUMP_LONGSTR_LEN);
++		strscpy_pad(hang_reason_str, dhd->memdump_str, DHD_MEMDUMP_LONGSTR_LEN);
+ 	} else {
+ 		dhd_convert_hang_reason_to_str(reason, hang_reason_str, DHD_MEMDUMP_LONGSTR_LEN);
+ 	}
+--- a/google-modules/wlan/bcm4389/dhd_statlog.c
++++ b/google-modules/wlan/bcm4389/dhd_statlog.c
+@@ -662,7 +662,7 @@
+ 		break;
+ 	}
  
- ifeq ($(CONFIG_BACKPORT_LINUX),y)
- NOSTDINC_FLAGS := \
+-	strncpy(buf, stat_str, max_buf_len);
++	strscpy_pad(buf, stat_str, max_buf_len);
+ 	buf[max_buf_len - 1] = '\0';
+ }
+ 
+--- a/google-modules/wlan/bcm4389/dhd_msgbuf.c
++++ b/google-modules/wlan/bcm4389/dhd_msgbuf.c
+@@ -10022,8 +10022,7 @@
+ 		int dump_size = 128;
+ 		uint8 *ioctl_buf = (uint8 *)prot->ioctbuf.va;
+ 		memset(iovbuf, 0, sizeof(iovbuf));
+-		strncpy(iovbuf, ioctl_buf, sizeof(iovbuf) - 1);
+-		iovbuf[sizeof(iovbuf) - 1] = '\0';
++		strscpy_pad(iovbuf, ioctl_buf, sizeof(iovbuf));
+ 		DHD_ERROR(("Current IOVAR (%s): %s\n",
+ 			prot->curr_ioctl_cmd == WLC_SET_VAR ?
+ 			"WLC_SET_VAR" : "WLC_GET_VAR", iovbuf));
+--- a/google-modules/uwb/qorvo/dw3000/mac/mcps_main.c
++++ b/google-modules/uwb/qorvo/dw3000/mac/mcps_main.c
+@@ -30,6 +30,7 @@
+ #include <net/rtnetlink.h>
+ 
+ #include "mcps802154_i.h"
++#include <net/mcps802154_frame.h>
+ #include "llhw-ops.h"
+ #include "default_region.h"
+ #include "idle_region.h"
+@@ -284,7 +285,7 @@
+ 	return result;
+ }
+ 
+-int __init mcps802154_init(void)
++static int __init mcps802154_init(void)
+ {
+ 	int r;
+ 
+@@ -305,7 +306,7 @@
+ 	return r;
+ }
+ 
+-void __exit mcps802154_exit(void)
++static void __exit mcps802154_exit(void)
+ {
+ 	mcps802154_on_demand_scheduler_exit();
+ 	mcps802154_default_scheduler_exit();
+--- a/google-modules/uwb/qorvo/dw3000/mac/fproc.c
++++ b/google-modules/uwb/qorvo/dw3000/mac/fproc.c
+@@ -23,6 +23,7 @@
+ #include <linux/module.h>
+ 
+ #include "mcps802154_i.h"
++#include "mcps802154_fproc.h"
+ #include "llhw-ops.h"
+ 
+ bool mcps802154_fproc_is_non_recoverable_error(struct mcps802154_access *access)
+--- a/google-modules/uwb/qorvo/dw3000/mac/fira_round_hopping_sequence.c
++++ b/google-modules/uwb/qorvo/dw3000/mac/fira_round_hopping_sequence.c
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include "fira_session.h"
++#include "fira_round_hopping_sequence.h"
+ #include <linux/string.h>
+ #include <linux/unaligned.h>
+ 
+--- a/google-modules/uwb/qorvo/dw3000/mac/mcps_skb_frag.c
++++ b/google-modules/uwb/qorvo/dw3000/mac/mcps_skb_frag.c
+@@ -24,6 +24,7 @@
+ #include <linux/skbuff.h>
+ #include <linux/module.h>
+ #include <linux/errno.h>
++#include <net/mcps_skb_frag.h>
+ 
+ int mcps_skb_frags_len(struct sk_buff *skb)
+ {
+--- a/google-modules/uwb/qorvo/dw3000/mac/include/net/mcps802154_frame.h
++++ b/google-modules/uwb/qorvo/dw3000/mac/include/net/mcps802154_frame.h
+@@ -331,4 +331,8 @@
+ int mcps802154_rx_get_measurement(struct mcps802154_llhw *llhw, void *rx_ctx,
+ 				  struct mcps802154_rx_measurement_info *info);
+ 
++int mcps802154_check_hrp_uwb_params(
++	struct mcps802154_llhw *llhw,
++	const struct mcps802154_hrp_uwb_params *hrp_uwb_params);
++
+ #endif /* NET_MCPS802154_FRAME_H */
+--- a/google-modules/uwb/qorvo/dw3000/mac/fira_session_fsm_init.c
++++ b/google-modules/uwb/qorvo/dw3000/mac/fira_session_fsm_init.c
+@@ -40,7 +40,7 @@
+ 	}
+ }
+ 
+-void fira_session_fsm_init_parameters_updated(struct fira_local *local,
++static void fira_session_fsm_init_parameters_updated(struct fira_local *local,
+ 					      struct fira_session *session)
+ {
+ 	const struct fira_session_params *params = &session->params;
+@@ -65,9 +65,6 @@
+ 	}
+ }
+ 
+-int fira_session_fsm_idle_check_parameters(const struct fira_session *session,
+-					   struct nlattr **attrs);
+-
+ const struct fira_session_fsm_state fira_session_fsm_init = {
+ 	.id = FIRA_SESSION_STATE_ID_INIT,
+ 	.enter = fira_session_fsm_init_enter,
+--- a/google-modules/uwb/qorvo/dw3000/mac/fira_session_fsm_idle.h
++++ b/google-modules/uwb/qorvo/dw3000/mac/fira_session_fsm_idle.h
+@@ -28,4 +28,7 @@
+ 
+ extern const struct fira_session_fsm_state fira_session_fsm_idle;
+ 
++int fira_session_fsm_idle_check_parameters(const struct fira_session *session,
++					   struct nlattr **attrs);
++
+ #endif /* NET_MCPS802154_FIRA_SESSION_FSM_IDLE_H */
+--- a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_chip_d0.c
++++ b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_chip_d0.c
+@@ -26,10 +26,6 @@
+ #include "dw3000_chip_d0.h"
+ #include "dw3000_nfcc_coex_core.h"
+ #include "dw3000_trc.h"
+-
+-int dw3000_c0_get_dgc_dec(struct dw3000 *dw, u8 *value);
+-int dw3000_c0_prog_pll_coarse_code(struct dw3000 *dw);
+-int dw3000_c0_set_mrxlut(struct dw3000 *dw, const u32 *lut);
+ 
+ static const struct dw3000_chip_register d0_registers[] = {
+ 	/* registres virtuels pour dump des fileID */
+@@ -101,7 +97,7 @@
+ 	return d0_registers;
+ }
+ 
+-const u32 *dw3000_d0_get_config_mrxlut_chan(struct dw3000 *dw, u8 channel)
++static const u32 *dw3000_d0_get_config_mrxlut_chan(struct dw3000 *dw, u8 channel)
+ {
+ 	/* Lookup table default values for channel 5 */
+ 	static const u32 dw3000_d0_configmrxlut_ch5[DW3000_CONFIGMRXLUT_MAX] = {
+@@ -221,7 +217,7 @@
+  *
+  * Return: zero on success, else a negative error code.
+  */
+-int dw3000_d0_prog_ldo_and_bias_tune(struct dw3000 *dw)
++static int dw3000_d0_prog_ldo_and_bias_tune(struct dw3000 *dw)
+ {
+ 	struct dw3000_local_data *local = &dw->data;
+ 	struct dw3000_otp_data *otp = &dw->otp_data;
+--- a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_chip_e0.c
++++ b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_chip_e0.c
+@@ -26,16 +26,7 @@
+ #include "dw3000_chip_e0.h"
+ #include "dw3000_trc.h"
+ 
+-int dw3000_c0_prog_pll_coarse_code(struct dw3000 *dw);
+-int dw3000_d0_softreset(struct dw3000 *dw);
+-int dw3000_d0_init(struct dw3000 *dw);
+-int dw3000_d0_coex_init(struct dw3000 *dw);
+-const struct dw3000_chip_register *dw3000_d0_get_registers(struct dw3000 *dw,
+-							   size_t *count);
+-u32 dw3000_d0_compute_rssi(struct dw3000 *dw, struct dw3000_rssi *rssi,
+-			   bool rx_tune, u8 sts);
+-
+-const u32 *dw3000_e0_get_config_mrxlut_chan(struct dw3000 *dw, u8 channel)
++static const u32 *dw3000_e0_get_config_mrxlut_chan(struct dw3000 *dw, u8 channel)
+ {
+ 	/* Lookup table default values for channel 5 */
+ 	static const u32 dw3000_e0_configmrxlut_ch5[DW3000_CONFIGMRXLUT_MAX] = {
+@@ -210,7 +201,7 @@
+  *
+  * Return: zero on success, else a negative error code.
+  */
+-int dw3000_e0_prog_ldo_and_bias_tune(struct dw3000 *dw)
++static int dw3000_e0_prog_ldo_and_bias_tune(struct dw3000 *dw)
+ {
+ 	struct dw3000_local_data *local = &dw->data;
+ 	struct dw3000_otp_data *otp = &dw->otp_data;
+@@ -428,7 +419,7 @@
+  *
+  * Return: zero on success, else a negative error code.
+  */
+-int dw3000_e0_adc_offset_calibration(struct dw3000 *dw)
++static int dw3000_e0_adc_offset_calibration(struct dw3000 *dw)
+ {
+ 	int rc, k;
+ 	u32 switch_control_reg_backup;
+--- a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_testmode.c
++++ b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_testmode.c
+@@ -30,11 +30,6 @@
+ #include "dw3000_testmode.h"
+ #include "dw3000_testmode_nl.h"
+ 
+-int set_hrp_uwb_params(struct mcps802154_llhw *llhw, int prf, int psr,
+-		       int sfd_selector, int phr_rate, int data_rate);
+-int set_channel(struct mcps802154_llhw *llhw, u8 page, u8 channel,
+-		u8 preamble_code);
+-
+ static const struct nla_policy dw3000_tm_policy[DW3000_TM_ATTR_MAX + 1] = {
+ 	[DW3000_TM_ATTR_CMD] = { .type = NLA_U32 },
+ 	[DW3000_TM_ATTR_RX_GOOD_CNT] = { .type = NLA_U32 },
+@@ -355,8 +350,13 @@
+ 		return -EINVAL;
+ 	data_rate = nla_get_u32(params->nl_attr[DW3000_TM_ATTR_DATA_RATE]);
+ 
+-	return set_hrp_uwb_params(params->llhw, 0, psr, sfd, phr_rate,
+-				  data_rate);
++	return set_hrp_uwb_params(params->llhw,
++		&(const struct mcps802154_hrp_uwb_params) {
++			.psr = psr,
++			.sfd_selector = sfd,
++			.phr_hi_rate = phr_rate,
++			.data_rate = data_rate,
++		});
+ }
+ 
+ static int do_tm_cmd_set_channel(struct dw3000 *dw, const void *in, void *out)
+--- a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_core.h
++++ b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_core.h
+@@ -740,4 +740,19 @@
+ 	return (dtu * DW3000_CHIP_PER_DTU / DW3000_CHIP_PER_DLY);
+ }
+ 
++int dw3000_c0_get_dgc_dec(struct dw3000 *dw, u8 *value);
++int dw3000_c0_prog_pll_coarse_code(struct dw3000 *dw);
++int dw3000_c0_set_mrxlut(struct dw3000 *dw, const u32 *lut);
++int dw3000_d0_softreset(struct dw3000 *dw);
++int dw3000_d0_init(struct dw3000 *dw);
++int dw3000_d0_coex_init(struct dw3000 *dw);
++const struct dw3000_chip_register *dw3000_d0_get_registers(struct dw3000 *dw,
++							   size_t *count);
++u32 dw3000_d0_compute_rssi(struct dw3000 *dw, struct dw3000_rssi *rssi,
++			   bool rx_tune, u8 sts);
++int set_channel(struct mcps802154_llhw *llhw, u8 page, u8 channel,
++                u8 preamble_code);
++int set_hrp_uwb_params(struct mcps802154_llhw *llhw,
++                       const struct mcps802154_hrp_uwb_params *params);
++
+ #endif /* __DW3000_CORE_H */
+--- a/google-modules/uwb/qorvo/dw3000/mac/ca.c
++++ b/google-modules/uwb/qorvo/dw3000/mac/ca.c
+@@ -372,7 +372,7 @@
+  *
+  * Return: Pointer to access allocated inside the context.
+  */
+-struct mcps802154_access *mcps802154_ca_nothing(struct mcps802154_local *local,
++static struct mcps802154_access *mcps802154_ca_nothing(struct mcps802154_local *local,
+ 						u32 timestamp_dtu,
+ 						int duration_dtu)
+ {
+--- a/google-modules/uwb/qorvo/dw3000/mac/fira_region.c
++++ b/google-modules/uwb/qorvo/dw3000/mac/fira_region.c
+@@ -459,7 +459,7 @@
+ 	}
+ }
+ 
+-int __init fira_region_init(void)
++static int __init fira_region_init(void)
+ {
+ 	if (do_crypto_selftest_on_module_init)
+ 		WARN_RETURN(fira_crypto_test());
+@@ -467,7 +467,7 @@
+ 	return mcps802154_region_register(&fira_region_ops);
+ }
+ 
+-void __exit fira_region_exit(void)
++static void __exit fira_region_exit(void)
+ {
+ 	mcps802154_region_unregister(&fira_region_ops);
+ }
+--- a/google-modules/uwb/qorvo/dw3000/mac/nfcc_coex_region.c
++++ b/google-modules/uwb/qorvo/dw3000/mac/nfcc_coex_region.c
+@@ -179,12 +179,12 @@
+ 	/* clang-format on */
+ };
+ 
+-int __init nfcc_coex_region_init(void)
++static int __init nfcc_coex_region_init(void)
+ {
+ 	return mcps802154_region_register(&nfcc_coex_region_ops);
+ }
+ 
+-void __exit nfcc_coex_region_exit(void)
++static void __exit nfcc_coex_region_exit(void)
+ {
+ 	mcps802154_region_unregister(&nfcc_coex_region_ops);
+ }
+--- a/google-modules/uwb/qorvo/dw3000/mac/pctt_region.c
++++ b/google-modules/uwb/qorvo/dw3000/mac/pctt_region.c
+@@ -291,12 +291,12 @@
+ 	/* clang-format on */
+ };
+ 
+-int __init pctt_region_init(void)
++static int __init pctt_region_init(void)
+ {
+ 	return mcps802154_region_register(&pctt_region_ops);
+ }
+ 
+-void __exit pctt_region_exit(void)
++static void __exit pctt_region_exit(void)
+ {
+ 	mcps802154_region_unregister(&pctt_region_ops);
+ }
+--- a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_chip_c0.c
++++ b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_chip_c0.c
+@@ -90,14 +90,14 @@
+ 	{ "digi_diag_clr", 0x0f0000, 0x01, 0x2, DW3000_CHIPREG_WP, NULL },
+ };
+ 
+-const struct dw3000_chip_register *dw3000_c0_get_registers(struct dw3000 *dw,
++static const struct dw3000_chip_register *dw3000_c0_get_registers(struct dw3000 *dw,
+ 							   size_t *count)
+ {
+ 	*count = ARRAY_SIZE(c0_registers);
+ 	return c0_registers;
+ }
+ 
+-const u32 *dw3000_c0_get_config_mrxlut_chan(struct dw3000 *dw, u8 channel)
++static const u32 *dw3000_c0_get_config_mrxlut_chan(struct dw3000 *dw, u8 channel)
+ {
+ 	/* Lookup table default values for channel 5 */
+ 	static const u32 dw3000_c0_configmrxlut_ch5[DW3000_CONFIGMRXLUT_MAX] = {
+--- a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_core.c
++++ b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_core.c
+@@ -1308,7 +1308,7 @@
+  *
+  * Return: 0 on success, else a negative error code.
+  */
+-int dw3000_read_all_sys_status(struct dw3000 *dw, u64 *status)
++static int dw3000_read_all_sys_status(struct dw3000 *dw, u64 *status)
+ {
+ 	/* Use a prebuilt SPI message to be as fast as possible. */
+ 	struct spi_message *msg = dw->msg_read_all_sys_status;
+@@ -1351,7 +1351,7 @@
+  *
+  * Return: 0 on success, else a negative error code.
+  */
+-int dw3000_read_dss_status(struct dw3000 *dw, u8 *status)
++static int dw3000_read_dss_status(struct dw3000 *dw, u8 *status)
+ {
+ 	/* Use a prebuilt SPI message to be as fast as possible. */
+ 	struct spi_message *msg = dw->msg_read_dss_status;
+@@ -2242,7 +2242,7 @@
+  *
+  * Return: True when the wakeup is started, false otherwise.
+  */
+-bool dw3000_deepsleep_wakeup(struct dw3000 *dw)
++static bool dw3000_deepsleep_wakeup(struct dw3000 *dw)
+ {
+ 	trace_dw3000_deepsleep_wakeup(dw);
+ 	if (dw->current_operational_state == DW3000_OP_STATE_DEEP_SLEEP &&
+@@ -2352,7 +2352,7 @@
+  * Return: 0 if ready, 1 if in deep-sleep or waking-up, or a negative error
+  *         code.
+  */
+-int dw3000_check_operational_state(struct dw3000 *dw, int delay_dtu,
++static int dw3000_check_operational_state(struct dw3000 *dw, int delay_dtu,
+ 				   bool can_sync)
+ {
+ 	int delay_us = DTU_TO_US(delay_dtu);
+@@ -3462,7 +3462,7 @@
+  *
+  * Return: zero on success, else a negative error code.
+  */
+-int dw3000_tx_frame(struct dw3000 *dw, struct sk_buff *skb, bool tx_delayed,
++static int dw3000_tx_frame(struct dw3000 *dw, struct sk_buff *skb, bool tx_delayed,
+ 		    u32 tx_date_dtu, int rx_delay_dly, u32 rx_timeout_pac,
+ 		    bool ranging)
+ {
+@@ -4354,7 +4354,7 @@
+ 	return rc;
+ }
+ 
+-int dw3000_configure_dgc(struct dw3000 *dw)
++static int dw3000_configure_dgc(struct dw3000 *dw)
+ {
+ 	struct dw3000_config *config = &dw->config;
+ 	/* Only enable DGC for PRF 64. */
+@@ -5730,7 +5730,7 @@
+  *
+  * Return: zero on success, else a negative error code.
+  */
+-int dw3000_set_autoack_reply_delay(struct dw3000 *dw,
++static int dw3000_set_autoack_reply_delay(struct dw3000 *dw,
+ 				   u8 response_delay_time_symbols)
+ {
+ 	struct dw3000_local_data *local = &dw->data;
+--- a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_stm.c
++++ b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_stm.c
+@@ -159,7 +159,7 @@
+ }
+ 
+ /* Dequeue work item(s) */
+-void dw3000_dequeue(struct dw3000 *dw, unsigned long work)
++static void dw3000_dequeue(struct dw3000 *dw, unsigned long work)
+ {
+ 	struct dw3000_state *stm = &dw->stm;
+ 	unsigned long flags;
+@@ -185,7 +185,7 @@
+ 	spin_unlock_irqrestore(&stm->work_wq.lock, flags);
+ }
+ 
+-void dw3000_clear_irq(struct dw3000 *dw)
++static void dw3000_clear_irq(struct dw3000 *dw)
+ {
+ 	struct dw3000_state *stm = &dw->stm;
+ 	unsigned long flags;
+@@ -197,7 +197,7 @@
+ }
+ 
+ /* Wait for new work in the queue */
+-void dw3000_wait_pending_work(struct dw3000 *dw)
++static void dw3000_wait_pending_work(struct dw3000 *dw)
+ {
+ 	struct dw3000_state *stm = &dw->stm;
+ 	unsigned long flags;
+@@ -209,7 +209,7 @@
+ }
+ 
+ /* Read work queue state */
+-unsigned long dw3000_get_pending_work(struct dw3000 *dw)
++static unsigned long dw3000_get_pending_work(struct dw3000 *dw)
+ {
+ 	struct dw3000_state *stm = &dw->stm;
+ 	unsigned long work;
+--- a/google-modules/display/common/gs_drm/gs_drm_connector.c
++++ b/google-modules/display/common/gs_drm/gs_drm_connector.c
+@@ -9,6 +9,7 @@
+ 
+ #include "gs_drm/gs_drm_connector.h"
+ 
++#include <linux/hex.h>
+ #include <linux/of.h>
+ #include <linux/of_graph.h>
+ #include <linux/platform_device.h>
+--- a/google-modules/display/common/gs_panel/gs_panel_funcs_defaults.c
++++ b/google-modules/display/common/gs_panel/gs_panel_funcs_defaults.c
+@@ -11,6 +11,7 @@
+ #include <linux/delay.h>
+ 
+ #include <linux/delay.h>
++#include <linux/hex.h>
+ 
+ #include "gs_panel/gs_panel_funcs_defaults.h"
+ #include "gs_panel/gs_panel.h"
+--- a/google-modules/display/samsung/exynos_drm_gem.c
++++ b/google-modules/display/samsung/exynos_drm_gem.c
+@@ -290,14 +290,11 @@
+ 	struct drm_gem_object *obj;
+ 	int ret = 0;
+ 
+-	mutex_lock(&dev->struct_mutex);
+-
+ 	obj = drm_gem_object_lookup(filep, handle);
+ 	if (!obj) {
+ 		pr_err("Failed to lookup gem object from handle %u.\n",
+ 			  handle);
+-		ret = -EINVAL;
+-		goto unlock;
++		return -EINVAL;
+ 	}
+ 
+ 	ret = drm_gem_create_mmap_offset(obj);
+@@ -310,8 +307,6 @@
+ 	*offset = drm_vma_node_offset_addr(&obj->vma_node);
+ out:
+ 	drm_gem_object_put(obj);
+-unlock:
+-	mutex_unlock(&dev->struct_mutex);
+ 
+ 	return ret;
+ }
+--- a/google-modules/display/samsung/exynos_drm_debug.c
++++ b/google-modules/display/samsung/exynos_drm_debug.c
+@@ -1289,7 +1289,7 @@
+ 		}
+ 	}
+ 
+-	strncpy(lut->name, name, MAX_NAME_SIZE);
++	strscpy(lut->name, name, MAX_NAME_SIZE);
+ 	lut->lut_ptr = lut_ptr;
+ 	lut->dlut_ptr = dlut_ptr;
+ 	lut->elem_size = elem_size;
+--- a/google-modules/bms/google_dc_pps.c
++++ b/google-modules/bms/google_dc_pps.c
+@@ -882,7 +882,7 @@
+ 	if (!node)
+ 		return ERR_PTR(-EINVAL);
+ 
+-	ret = power_supply_get_by_phandle_array(node, propname, psy,
++	ret = power_supply_get_by_reference_array(of_fwnode_handle(node), propname, psy,
+ 						ARRAY_SIZE(psy));
+ 	if (ret < 0)
+ 		return ERR_PTR(-EAGAIN);
+--- a/google-modules/bms/max77779_pmic_irq.c
++++ b/google-modules/bms/max77779_pmic_irq.c
+@@ -246,7 +246,7 @@
+ 	}
+ 
+ 	info->trig_type = 0x00000000;
+-	info->domain = irq_domain_add_linear(dev->of_node, MAX77779_NUM_IRQS,
++	info->domain = irq_domain_create_linear(of_fwnode_handle(dev->of_node), MAX77779_NUM_IRQS,
+ 			&irq_domain_simple_ops, info);
+ 	if (!info->domain) {
+ 		dev_err(info->dev, "Unable to get irq domain\n");
+--- a/google-modules/bms/max77779_pmic_pinctrl.c
++++ b/google-modules/bms/max77779_pmic_pinctrl.c
+@@ -189,7 +189,7 @@
+ 			err =  max77779_external_pmic_reg_update(info->core, reg, mask, rval);
+ 			break;
+ 		}
+-		case PIN_CONFIG_OUTPUT:
++		case PIN_CONFIG_LEVEL:
+ 		case PIN_CONFIG_OUTPUT_ENABLE:
+ 		{
+ 			const u8 reg = MAX77779_PMIC_GPIO_SGPIO_CNFG0 + pin;
+--- a/google-modules/gpu/mali_kbase/Kbuild
++++ b/google-modules/gpu/mali_kbase/Kbuild
+@@ -26,10 +26,10 @@
+         ifeq ($(shell expr $(PATCHLEVEL) \< 13), 1)
+             src:=$(if $(patsubst /%,,$(src)),$(src),$(src))
+         else
+-            src:=$(if $(patsubst /%,,$(src)),$(realpath $(srcroot))/$(src),$(src))
++            src:=$(if $(patsubst /%,,$(src)),$(abspath $(src)),$(src))
+         endif
+     else
+-        src:=$(if $(patsubst /%,,$(src)),$(realpath $(srcroot))/$(src),$(src))
++        src:=$(if $(patsubst /%,,$(src)),$(abspath $(src)),$(src))
+     endif
+ else
+     src:=$(if $(patsubst /%,,$(src)),$(src),$(src))
+--- a/google-modules/edgetpu/janeiro/drivers/edgetpu/mobile-thermal.c
++++ b/google-modules/edgetpu/janeiro/drivers/edgetpu/mobile-thermal.c
+@@ -371,7 +371,7 @@
+ 		dev_warn(thermal->dev, "failed to find cooling node\n");
+ 	/* Initialize the cooling state as 0, means "no cooling" */
+ 	thermal->cooling_state = 0;
+-	thermal->cdev = thermal_of_cooling_device_register(cooling_node, type, thermal,
++	thermal->cdev = thermal_of_cooling_device_register(cooling_node, 0, type, thermal,
+ 							   &edgetpu_cooling_ops);
+ 	if (IS_ERR(thermal->cdev))
+ 		return PTR_ERR(thermal->cdev);
+--- a/google-modules/aoc/usb/aoc_usb_dev.c
++++ b/google-modules/aoc/usb/aoc_usb_dev.c
+@@ -89,7 +89,7 @@
+ 	tr_info.type = ep_ring->type;
+ 	tr_info.seg_ptr = ep_ring->first_seg->dma;
+ 	tr_info.cycle_state = ep_ring->cycle_state;
+-	tr_info.num_trbs_free = ep_ring->num_trbs_free;
++	tr_info.num_trbs_free = xhci_num_trbs_free(ep_ring);
+ 
+ 	blocking_notifier_call_chain(&aoc_usb_notifier_list, SET_ISOC_TR_INFO, &tr_info);
+ 
+@@ -310,7 +310,7 @@
+ 	return ret;
+ }
+ 
+-static int aoc_usb_match(struct device *dev, void *data)
++static int aoc_usb_match(struct device *dev, const void *data)
+ {
+ 	if (sysfs_streq(dev_driver_string(dev), "xhci-hcd-exynos"))
+ 		return 1;
+--- a/google-modules/aoc/usb/xhci_hooks_impl_whi.c
++++ b/google-modules/aoc/usb/xhci_hooks_impl_whi.c
+@@ -338,7 +338,7 @@
+ 
+ static int usb_audio_offload_setup(struct xhci_hcd *xhci)
+ {
+-	if (!xhci->dcbaa->dma) {
++	if (!xhci->dcbaa.dma) {
+ 		xhci_err(xhci, "dma is null!\n");
+ 		return -ENOMEM;
+ 	}
+--- a/drivers/usb/host/xhci-ring.c
++++ b/drivers/usb/host/xhci-ring.c
+@@ -371,6 +371,7 @@
+ 
+ 	return free;
+ }
++EXPORT_SYMBOL_GPL(xhci_num_trbs_free);
+ 
+ /*
+  * Check to see if there's room to enqueue num_trbs on the ring and make sure
+--- a/google-modules/lwis/lwis_device_i2c.c
++++ b/google-modules/lwis/lwis_device_i2c.c
+@@ -142,10 +142,10 @@
+ 	return lwis_i2c_io_entry_rw(i2c_dev, entry);
+ }
+ 
+-static int i2c_addr_matcher(struct device *dev, void *data)
++static int i2c_addr_matcher(struct device *dev, const void *data)
+ {
+ 	struct i2c_client *client = i2c_verify_client(dev);
+-	int address = *(int *)data;
++	int address = *(const int *)data;
+ 
+ 	/* Return 0 if error, or address doesn't match */
+ 	if (IS_ERR_OR_NULL(client) || (client->addr != address))
+--- a/google-modules/lwis/lwis_buffer.c
++++ b/google-modules/lwis/lwis_buffer.c
+@@ -174,7 +174,6 @@
+ 	struct lwis_buffer_enrollment_list *enrollment_list;
+ 	struct list_head *it_enrollment;
+ 	struct lwis_enrolled_buffer *old_buffer;
+-	char buffer_name[LWIS_MAX_NAME_STRING_LEN];
+ 	char trace_name[LWIS_MAX_NAME_STRING_LEN];
+ 
+ 	if (!lwis_client) {
+@@ -207,8 +206,6 @@
+ 			PTR_ERR(buffer->dma_buf));
+ 		return PTR_ERR(buffer->dma_buf);
+ 	}
+-	scnprintf(buffer_name, sizeof(buffer_name), "lwis:%s", lwis_client->lwis_dev->name);
+-	dma_buf_set_name(buffer->dma_buf, buffer_name);
+ 
+ 	buffer->dma_buf_attachment = dma_buf_attach(buffer->dma_buf, lwis_client->lwis_dev->k_dev);
+ 	if (IS_ERR_OR_NULL(buffer->dma_buf_attachment)) {
+--- a/google-modules/lwis/lwis_fence.c
++++ b/google-modules/lwis/lwis_fence.c
+@@ -164,16 +164,22 @@
+ int lwis_dma_fence_signal_with_status(struct dma_fence *fence, int errno)
+ {
+ 	struct lwis_fence *lwis_fence = container_of(fence, struct lwis_fence, dma_fence);
+-	int ret;
+-
++	unsigned long flags;
++
++	dma_fence_lock_irqsave(fence, flags);
++	if (dma_fence_test_signaled_flag(fence)) {
++		dma_fence_unlock_irqrestore(fence, flags);
++		return -EINVAL;
++	}
+ 	if (errno != 0)
+ 		dma_fence_set_error(fence, errno);
+-	ret = dma_fence_signal(fence);
+-
+-	if (unlikely(ret == 0 && lwis_fence->legacy_lwis_fence))
++	dma_fence_signal_locked(fence);
++	dma_fence_unlock_irqrestore(fence, flags);
++
++	if (unlikely(lwis_fence->legacy_lwis_fence))
+ 		wake_up_interruptible(&lwis_fence->status_wait_queue);
+ 
+-	return ret;
++	return 0;
+ }
+ 
+ static const char *lwis_fence_get_driver_name(struct dma_fence *fence)
+@@ -196,7 +202,6 @@
+ }
+ 
+ static struct dma_fence_ops lwis_fence_dma_fence_ops = {
+-	.use_64bit_seqno = true,
+ 	.get_driver_name = lwis_fence_get_driver_name,
+ 	.get_timeline_name = lwis_fence_get_timeline_name,
+ 	.release = lwis_dma_fence_release,
+--- a/google-modules/amplifiers/cs35l41/cs35l41.c
++++ b/google-modules/amplifiers/cs35l41/cs35l41.c
+@@ -320,7 +320,7 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 	struct soc_enum *soc_enum = (struct soc_enum *)kcontrol->private_value;
+@@ -336,7 +336,7 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 	int ret = 0;
+@@ -363,7 +363,7 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -380,7 +380,7 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -403,7 +403,7 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -416,7 +416,7 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 	dev_info(cs35l41->dev, "%s: old booted value: %d new boot value: %ld\n",
+@@ -431,7 +431,7 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -444,7 +444,7 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 	bool force_int_changed = (cs35l41->force_int !=
+@@ -484,11 +484,11 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 	struct snd_soc_dapm_context *dapm =
+-		snd_soc_component_get_dapm(component);
++		snd_soc_component_to_dapm(component);
+ 	int ret, retries, timeout = 100;
+ 	u32 status;
+ 
+@@ -562,10 +562,10 @@
+ 
+ 	if (cs35l41->dsp.preloaded) {
+ 		dev_info(cs35l41->dev, "Reload DSP\n");
+-		snd_soc_component_disable_pin(component, "DSP1 Preload");
++		snd_soc_dapm_disable_pin(snd_soc_component_to_dapm(component), "DSP1 Preload");
+ 		snd_soc_dapm_sync(dapm);
+ 		usleep_range(4000, 5000);
+-		snd_soc_component_force_enable_pin(component, "DSP1 Preload");
++		snd_soc_dapm_force_enable_pin(snd_soc_component_to_dapm(component), "DSP1 Preload");
+ 		snd_soc_dapm_sync(dapm);
+ 		flush_work(&cs35l41->dsp.boot_work);
+ 	}
+@@ -582,7 +582,7 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 	unsigned int val = 0;
+@@ -609,7 +609,7 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -622,7 +622,7 @@
+ 				   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 	bool valid_transition = cs35l41->hibernate_force_wake !=
+@@ -677,7 +677,7 @@
+ 				      struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -831,7 +831,7 @@
+ 	int ret = 0;
+ 
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -851,7 +851,7 @@
+ 					struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 	struct soc_enum *soc_enum;
+@@ -873,7 +873,7 @@
+ 					struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -886,7 +886,7 @@
+ 				   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -899,7 +899,7 @@
+ 				   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -953,7 +953,7 @@
+ 				     struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -966,7 +966,7 @@
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 
+@@ -1080,7 +1080,7 @@
+ 	struct soc_enum *soc_enum;
+ 	unsigned int i = ucontrol->value.enumerated.item[0];
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	soc_enum = (struct soc_enum *)kcontrol->private_value;
+@@ -1118,7 +1118,7 @@
+ 	struct cs35l41_private *cs35l41;
+ 	int ret = 0;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.enumerated.item[0] = cs35l41->vol_ctl.output_dev;
+@@ -1351,7 +1351,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.integer.value[0] = (long)cs35l41->vol_ctl.dig_vol;
+@@ -1366,7 +1366,7 @@
+ 	struct cs35l41_private *cs35l41;
+ 	int ret = 0;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	if (ucontrol->value.integer.value[0] < 0 ||
+@@ -1388,7 +1388,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.integer.value[0] =
+@@ -1403,7 +1403,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	dev_info(cs35l41->dev,
+@@ -1417,7 +1417,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.integer.value[0] =
+@@ -1432,7 +1432,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	if (ucontrol->value.integer.value[0] < 0 ||
+@@ -1471,7 +1471,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.integer.value[0] = (long)cs35l41->vol_ctl.ramp_init_att;
+@@ -1484,7 +1484,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	if (ucontrol->value.integer.value[0] < 0 ||
+@@ -1503,7 +1503,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.integer.value[0] = (long)cs35l41->vol_ctl.ramp_knee_att;
+@@ -1516,7 +1516,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	if (ucontrol->value.integer.value[0] < 0 ||
+@@ -1535,7 +1535,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.integer.value[0] = (long)cs35l41->vol_ctl.ramp_end_time;
+@@ -1548,7 +1548,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	if (ucontrol->value.integer.value[0] < 0 ||
+@@ -1567,7 +1567,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.integer.value[0] =
+@@ -1581,7 +1581,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	if (ucontrol->value.integer.value[0] < 0 ||
+@@ -1600,7 +1600,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private	*cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.integer.value[0] =
+@@ -1614,7 +1614,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	if (ucontrol->value.integer.value[0] < 0 ||
+@@ -1633,7 +1633,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.integer.value[0] = cs35l41->speaker_port_blocked;
+@@ -1647,7 +1647,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.integer.value[0] = cs35l41->speaker_open_short_status;
+@@ -1661,7 +1661,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	ucontrol->value.integer.value[0] =
+@@ -1675,7 +1675,7 @@
+ 	struct snd_soc_component *component;
+ 	struct cs35l41_private *cs35l41;
+ 
+-	component = snd_soc_kcontrol_component(kcontrol);
++	component = snd_kcontrol_chip(kcontrol);
+ 	cs35l41 = snd_soc_component_get_drvdata(component);
+ 
+ 	if (ucontrol->value.integer.value[0] < 0 ||
+@@ -1704,7 +1704,7 @@
+ 			struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 	struct cs35l41_misc_priv_type *misc_priv = NULL;
+@@ -1727,7 +1727,7 @@
+ 			struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_component *component =
+-		snd_soc_kcontrol_component(kcontrol);
++		snd_kcontrol_chip(kcontrol);
+ 	struct cs35l41_private *cs35l41 =
+ 		snd_soc_component_get_drvdata(component);
+ 	struct cs35l41_misc_priv_type *misc_priv = NULL;
+@@ -3221,7 +3221,7 @@
+ 
+ static void cs35l41_component_ignore_suspend(struct snd_soc_component *component)
+ {
+-	struct snd_soc_dapm_context *dapm = snd_soc_component_get_dapm(component);
++	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(component);
+ 	int i;
+ 
+ 	for (i = 0; i < ARRAY_SIZE(dapm_names); i++) {
+--- a/google-modules/amplifiers/cs40l26/cs40l26-codec.c
++++ b/google-modules/amplifiers/cs40l26/cs40l26-codec.c
+@@ -278,7 +278,7 @@
+ static int cs40l26_i2s_vmon_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	int error;
+ 	u32 val;
+@@ -311,7 +311,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 
+ 	mutex_lock(&cs40l26->lock);
+@@ -330,7 +330,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 
+ 	mutex_lock(&cs40l26->lock);
+@@ -348,7 +348,7 @@
+ static int cs40l26_svc_en_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	unsigned int algo_id, val = 0, reg;
+@@ -388,9 +388,9 @@
+ static int cs40l26_svc_en_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_dapm_context *dapm =
+-			snd_soc_component_get_dapm(snd_soc_kcontrol_component(kcontrol));
+-	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_to_dapm(snd_kcontrol_chip(kcontrol));
++	struct cs40l26_codec *codec =
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -429,7 +429,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	unsigned int algo_id, val = 0, reg;
+@@ -470,9 +470,9 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_dapm_context *dapm =
+-			snd_soc_component_get_dapm(snd_soc_kcontrol_component(kcontrol));
+-	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_to_dapm(snd_kcontrol_chip(kcontrol));
++	struct cs40l26_codec *codec =
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -509,7 +509,7 @@
+ static int cs40l26_tuning_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 
+ 	ucontrol->value.enumerated.item[0] = codec->tuning;
+ 
+@@ -519,7 +519,7 @@
+ static int cs40l26_tuning_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 
+ 	if (ucontrol->value.enumerated.item[0] == codec->tuning)
+@@ -544,7 +544,7 @@
+ static int cs40l26_a2h_level_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -577,9 +577,9 @@
+ static int cs40l26_a2h_level_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_dapm_context *dapm =
+-			snd_soc_component_get_dapm(snd_soc_kcontrol_component(kcontrol));
+-	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_to_dapm(snd_kcontrol_chip(kcontrol));
++	struct cs40l26_codec *codec =
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -618,7 +618,7 @@
+ static int cs40l26_i2s_atten_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -648,8 +648,8 @@
+ 
+ static int cs40l26_i2s_atten_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+-	struct snd_soc_component *comp = snd_soc_kcontrol_component(kcontrol);
+-	struct snd_soc_dapm_context *dapm = snd_soc_component_get_dapm(comp);
++	struct snd_soc_component *comp = snd_kcontrol_chip(kcontrol);
++	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(comp);
+ 	struct cs40l26_codec *codec = snd_soc_component_get_drvdata(comp);
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+@@ -688,7 +688,7 @@
+ 	struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec = snd_soc_component_get_drvdata(
+-		snd_soc_kcontrol_component(kcontrol));
++		snd_kcontrol_chip(kcontrol));
+ 
+ 	dev_dbg(codec->dev, "%s: 0: %ld->%d, 1: %ld->%d\n", __func__,
+ 		ucontrol->value.integer.value[0], codec->tdm_slot[0],
+@@ -704,7 +704,7 @@
+ 	struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec = snd_soc_component_get_drvdata(
+-		snd_soc_kcontrol_component(kcontrol));
++		snd_kcontrol_chip(kcontrol));
+ 
+ 	dev_dbg(codec->dev, "%s: 0: %d->%ld, 1: %d->%ld\n", __func__,
+ 		codec->tdm_slot[0], ucontrol->value.integer.value[0],
+@@ -719,7 +719,7 @@
+ static int cs40l26_a2h_delay_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -752,9 +752,9 @@
+ static int cs40l26_a2h_delay_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct snd_soc_dapm_context *dapm =
+-			snd_soc_component_get_dapm(snd_soc_kcontrol_component(kcontrol));
+-	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_to_dapm(snd_kcontrol_chip(kcontrol));
++	struct cs40l26_codec *codec =
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	struct regmap *regmap = cs40l26->regmap;
+ 	struct device *dev = cs40l26->dev;
+@@ -794,7 +794,7 @@
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+ 	struct cs40l26_codec *codec =
+-			snd_soc_component_get_drvdata(snd_soc_kcontrol_component(kcontrol));
++			snd_soc_component_get_drvdata(snd_kcontrol_chip(kcontrol));
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	u32 algo_id, delay, reg;
+ 	int error;
+@@ -827,8 +827,8 @@
+ static int cs40l26_boost_disable_delay_put(struct snd_kcontrol *kcontrol,
+ 		struct snd_ctl_elem_value *ucontrol)
+ {
+-	struct snd_soc_component *comp = snd_soc_kcontrol_component(kcontrol);
+-	struct snd_soc_dapm_context *dapm = snd_soc_component_get_dapm(comp);
++	struct snd_soc_component *comp = snd_kcontrol_chip(kcontrol);
++	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(comp);
+ 	struct cs40l26_codec *codec = snd_soc_component_get_drvdata(comp);
+ 	struct cs40l26_private *cs40l26 = codec->core;
+ 	u32 algo_id, delay, reg;
+--- a/google-modules/amplifiers/snd_soc_wm_adsp/wm_adsp.c
++++ b/google-modules/amplifiers/snd_soc_wm_adsp/wm_adsp.c
+@@ -782,7 +782,7 @@
+ int wm_adsp_fw_get(struct snd_kcontrol *kcontrol,
+ 		   struct snd_ctl_elem_value *ucontrol)
+ {
+-	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+ 	struct soc_enum *e = (struct soc_enum *)kcontrol->private_value;
+ 	struct wm_adsp *dsp = snd_soc_component_get_drvdata(component);
+ 
+@@ -795,7 +795,7 @@
+ int wm_adsp_fw_put(struct snd_kcontrol *kcontrol,
+ 		   struct snd_ctl_elem_value *ucontrol)
+ {
+-	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+ 	struct soc_enum *e = (struct soc_enum *)kcontrol->private_value;
+ 	struct wm_adsp *dsp = snd_soc_component_get_drvdata(component);
+ 	int ret = 0;
+@@ -3146,7 +3146,7 @@
+ int wm_adsp2_preloader_get(struct snd_kcontrol *kcontrol,
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+-	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+ 	struct wm_adsp *dsps = snd_soc_component_get_drvdata(component);
+ 	struct soc_mixer_control *mc =
+ 		(struct soc_mixer_control *)kcontrol->private_value;
+@@ -3161,9 +3161,9 @@
+ int wm_adsp2_preloader_put(struct snd_kcontrol *kcontrol,
+ 			   struct snd_ctl_elem_value *ucontrol)
+ {
+-	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+ 	struct wm_adsp *dsps = snd_soc_component_get_drvdata(component);
+-	struct snd_soc_dapm_context *dapm = snd_soc_component_get_dapm(component);
++	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(component);
+ 	struct soc_mixer_control *mc =
+ 		(struct soc_mixer_control *)kcontrol->private_value;
+ 	struct wm_adsp *dsp = &dsps[mc->shift - 1];
+@@ -3177,9 +3177,9 @@
+ 			ucontrol->value.integer.value[0]);
+ 
+ 	if (ucontrol->value.integer.value[0] || dsp->toggle_preload)
+-		snd_soc_component_force_enable_pin(component, preload);
++		snd_soc_dapm_force_enable_pin(snd_soc_component_to_dapm(component), preload);
+ 	else
+-		snd_soc_component_disable_pin(component, preload);
++		snd_soc_dapm_disable_pin(snd_soc_component_to_dapm(component), preload);
+ 
+ 	snd_soc_dapm_sync(dapm);
+ 
+@@ -3188,7 +3188,7 @@
+ 	dsp->preloaded = ucontrol->value.integer.value[0];
+ 
+ 	if (dsp->toggle_preload) {
+-		snd_soc_component_disable_pin(component, preload);
++		snd_soc_dapm_disable_pin(snd_soc_component_to_dapm(component), preload);
+ 		snd_soc_dapm_sync(dapm);
+ 	}
+ 
+@@ -3388,7 +3388,7 @@
+ 
+ 	//if (!dsp->no_preloader) {
+ 		snprintf(preload, ARRAY_SIZE(preload), "%s Preload", dsp->name);
+-		snd_soc_component_disable_pin(component, preload);
++		snd_soc_dapm_disable_pin(snd_soc_component_to_dapm(component), preload);
+ 	//}
+ 
+ 	wm_adsp2_init_debugfs(dsp, component);
+--- a/google-modules/aoc/alsa/aoc_alsa_path.c
++++ b/google-modules/aoc/alsa/aoc_alsa_path.c
+@@ -2371,7 +2371,7 @@
+ 
+ static int aoc_cmp_probe(struct snd_soc_component *comp)
+ {
+-	struct snd_soc_dapm_context *dapm = snd_soc_component_get_dapm(comp);
++	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(comp);
+ 	int ret;
+ 
+ 	ret = snd_soc_dapm_new_controls(dapm, aoc_widget,
+--- a/drivers/usb/core/driver.c
++++ b/drivers/usb/core/driver.c
+@@ -29,6 +29,7 @@
+ #include <linux/slab.h>
+ #include <linux/export.h>
+ #include <linux/usb.h>
++#include <trace/hooks/usb.h>
+ #include <linux/usb/quirks.h>
+ #include <linux/usb/hcd.h>
+ 
+@@ -1420,9 +1421,14 @@
+ 	int			i = 0, n = 0;
+ 	struct usb_interface	*intf;
+ 	bool			offload_active = false;
++	bool			bypass = false;
+ 
+ 	if (udev->state == USB_STATE_NOTATTACHED ||
+ 			udev->state == USB_STATE_SUSPENDED)
++		goto done;
++
++	trace_android_rvh_usb_dev_suspend(udev, msg, &bypass);
++	if (bypass)
+ 		goto done;
+ 
+ 	usb_offload_set_pm_locked(udev, true);
+@@ -1544,11 +1550,16 @@
+ 	int			i;
+ 	struct usb_interface	*intf;
+ 	bool			offload_active = false;
++	bool			bypass = false;
+ 
+ 	if (udev->state == USB_STATE_NOTATTACHED) {
+ 		status = -ENODEV;
+ 		goto done;
+ 	}
++	trace_android_vh_usb_dev_resume(udev, msg, &bypass);
++	if (bypass)
++		goto done;
++
+ 	udev->can_submit = 1;
+ 	if (msg.event == PM_EVENT_RESUME)
+ 		offload_active = usb_offload_check(udev);
 --- a/Kbuild
 +++ b/Kbuild
 @@ -114,4 +114,5 @@

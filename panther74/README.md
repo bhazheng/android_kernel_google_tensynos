@@ -1,6 +1,6 @@
 # Pixel 7 (Panther, GS201) from ACK 7.3 to Linux 7.4
 
-**Build status** ? [GitHub Actions run 50759372631](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50759372631) passed the Panther MP overlay checks, all three Kbuild DT targets, the selected GS201 driver subtree and the modified ACK core object targets at de308349bc0. The full Google module set, modpost, Image, packaging and hardware boot have separate acceptance criteria. Do not flash build probes.
+**Build status**  [GitHub Actions run 50759372631](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50759372631) passed the Panther MP overlay checks, all three Kbuild DT targets, the selected GS201 driver subtree and the modified ACK core object targets at de308349bc0. The full Google module set, modpost, Image, packaging and hardware boot have separate acceptance criteria. Do not flash build probes.
 
 ## What changed for ACK 7.3.2
 
@@ -12,10 +12,16 @@
 | [Run 50756192551](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50756192551) | First keep-going SoC build exposed 252 compiler diagnostics across 68 files. |
 | [Run 50757871494](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50757871494) | 60 errors remained after clock, timer, GPIO, thermal, devfreq and other API updates. |
 | [Run 50758858721](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50758858721) | One error remained after PCIe, IOMMU, media, CPIF, CPUFreq and USB changes. Replaced the MFC internal registration call with the public wrapper. |
+| [Run 50759372631](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50759372631) | The GS201 stage passed. The all-module run stalled with an unset WLAN source root and was cancelled. |
+| [Run 50945517701](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50945517701) | The full module pass terminated with 390 compiler errors after restoring the donor KBUILD_OPTIONS logic. Mali reported 154 errors, WLAN 53, display 47 and BMS 39. The driver selection changed between runs. |
 
-These counts cover the GS201 compile stage. The later all-module stage also includes Mali, display, BMS, Wi-Fi, AoC and other sibling trees. A compiled object still needs exported symbols at modpost and probe testing on Panther.
+The first six rows cover the GS201 compile stage. The later all-module stage also includes Mali, display, BMS, Wi-Fi, AoC and other sibling trees. A compiled object still needs exported symbols at modpost and probe testing on Panther.
 
 ### Driver review notes
+
+* The module stage reports compiler errors and Kbuild module descriptions separately. A .mod file identifies a build target even if linking fails. Inspect logs/module-targets.txt, logs/errors.txt and logs/modules.log together.
+* Test AoC USB playback and capture across suspend and resume. The port restores the two donor USB bypass hooks and exports the xHCI ring space helper. LWIS leaves imported DMA buffer names intact because ACK exposes the rename operation through a userspace ioctl. Check duplicate fence signals and legacy waiter wakeups.
+* Check display flip timeouts under load. The public completion timeout helper replaces the donor's idle wait. Check the UWB test-mode HRP command separately from normal ranging.
 
 * PCIe uses physical DMA mapping callbacks and the per-device MSI parent callback. Recheck DMA errors, interrupt affinity, wake and mask behavior on both WLAN and modem after suspend. Compare [ACK DesignWare](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/drivers/pci/controller/dwc/pcie-designware-host.c) with the [GS101 implementation](https://android.googlesource.com/kernel/google-modules/raviole-device/+/17dda29efd643e915559ca0a9c777656e6cdcc8f/drivers/pci/controller/dwc/pcie-exynos-rc.c).
 * Samsung SysMMU now supplies paging domains and a blocked PASID handler. Check domain allocation, detach and fault behavior for each DMA master. The [6.18 reference](https://android.googlesource.com/kernel/google-modules/raviole-device/+/17dda29efd643e915559ca0a9c777656e6cdcc8f/drivers/iommu/samsung-iommu.c) supplies the pattern. The [7.3 allocator](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/mm/page_frag_cache.c) already allocates fragments in ascending order, so the CPIF path uses the returned fragment directly.
