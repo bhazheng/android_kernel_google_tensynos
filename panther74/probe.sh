@@ -37,11 +37,15 @@ case "$1" in
       exec make O=out -j"$(nproc)" Image modules
     fi
     if [[ $version == 7.3.2 ]]; then
-      # Normalize changed Kconfig types before parsing the 6.12 seed.
+      # Normalize changed Kconfig types before parsing the 6.12 seed, and
+      # enable ACK 7.3 GKI gates that olddefconfig would otherwise default off.
       mkdir -p out
       cp arch/arm64/configs/gs201_defconfig out/.config
       scripts/config --file out/.config -d ANDROID_BINDER_IPC_RUST \
-        --set-val BOOTPARAM_SOFTLOCKUP_PANIC 0 --set-val BOOTPARAM_HUNG_TASK_PANIC 0
+        --set-val BOOTPARAM_SOFTLOCKUP_PANIC 0 --set-val BOOTPARAM_HUNG_TASK_PANIC 0 \
+        -e NETFILTER_XTABLES_LEGACY -e PM_USERSPACE_AUTOSLEEP \
+        -e ANDROID_BPF_FD_LOADER -e CGROUP_PIDS -e CGROUP_FAVOR_DYNMODS \
+        -e IPV6_SUBTREES -e CFG80211_CERTIFICATION_ONUS -e CFG80211_REG_CELLULAR_HINTS
       make O=out olddefconfig
     else
       make O=out gs201_defconfig
@@ -61,7 +65,11 @@ case "$1" in
       grep -Fx "CONFIG_$option=y" out/.config || { echo "Missing $option"; exit 1; }
     done
     if [[ $version == 7.3.2 ]]; then
-      for option in ANDROID_BINDER_IPC ANDROID_VENDOR_HOOKS SCSI_UFSHCD SCSI_UFS_CRYPTO; do
+      for option in ANDROID_BINDER_IPC ANDROID_VENDOR_HOOKS SCSI_UFSHCD SCSI_UFS_CRYPTO \
+        NETFILTER_XTABLES_LEGACY IP_NF_IPTABLES_LEGACY IP_NF_FILTER IP_NF_NAT \
+        IP6_NF_IPTABLES_LEGACY IP6_NF_FILTER PM_USERSPACE_AUTOSLEEP \
+        ANDROID_BPF_FD_LOADER CGROUP_PIDS F2FS_FS EROFS_FS DM_VERITY \
+        BLK_INLINE_ENCRYPTION ASHMEM; do
         grep -Fx "CONFIG_$option=y" out/.config || { echo "Missing $option"; exit 1; }
       done
       for option in GS_ACPM EXYNOS_GS_COMMON_CLK SAMSUNG_IOMMU SCSI_UFS_EXYNOS_GS; do
