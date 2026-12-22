@@ -22,6 +22,20 @@ mkdir -p "$out"
 krel=$(cat "$kout/include/config/kernel.release")
 echo "Packaging kernel release: $krel"
 
+# 0. Verify arm64 Image header image_size fits inside Pixel 7 ABL's 64 MiB kernel window
+# (ABL places init_boot at kernel_base + 0x04000000; 64.31 MiB overflowed and hung at Google logo)
+python3 - "$kout/arch/arm64/boot/Image" <<'PY'
+import pathlib, struct, sys
+p = pathlib.Path(sys.argv[1])
+hdr = p.read_bytes()[:64]
+_, _, text_off, img_sz, flags = struct.unpack("<IIQQQ", hdr[:32])
+magic = hdr[56:60]
+print(f"arm64 Image: file_size={p.stat().st_size} ({p.stat().st_size/1048576:.2f} MiB) "
+      f"image_size=0x{img_sz:x} ({img_sz/1048576:.2f} MiB) text_off=0x{text_off:x} flags=0x{flags:x} magic={magic!r}")
+assert magic == b"ARMd", f"Bad arm64 Image magic: {magic!r}"
+assert img_sz < 0x3c00000, f"arm64 image_size {img_sz/1048576:.2f} MiB exceeds 60 MiB safety ceiling (ABL hard limit 64 MiB)"
+PY
+
 # 1. Image.lz4 (LZ4 legacy format matching YAAP boot.img)
 lz4 -l -12 --favor-decSpeed -f "$kout/arch/arm64/boot/Image" "$out/Image.lz4"
 test "$(head -c4 "$out/Image.lz4" | od -An -tx1 | tr -d ' \n')" = "02214c18"

@@ -43,6 +43,8 @@ case "$1" in
       mkdir -p out
       cp arch/arm64/configs/gs201_defconfig out/.config
       scripts/config --file out/.config -d ANDROID_BINDER_IPC_RUST \
+        -d LTO_NONE -d GENDWARFKSYMS -e LTO_CLANG_THIN -e BASIC_MODVERSIONS \
+        --set-val LOG_BUF_SHIFT 18 \
         --set-val BOOTPARAM_SOFTLOCKUP_PANIC 1 --set-val BOOTPARAM_HUNG_TASK_PANIC 1 \
         --set-val PANIC_TIMEOUT 10 --set-val DEFAULT_HUNG_TASK_TIMEOUT 60 \
         -e NETFILTER_XTABLES_LEGACY -e PM_USERSPACE_AUTOSLEEP \
@@ -102,6 +104,7 @@ case "$1" in
     done
     if [[ $version == 7.3.2 ]]; then
       for option in ANDROID_BINDER_IPC ANDROID_VENDOR_HOOKS SCSI_UFSHCD SCSI_UFS_CRYPTO \
+        LTO_CLANG_THIN MODVERSIONS BASIC_MODVERSIONS \
         NETFILTER_XTABLES_LEGACY IP_NF_IPTABLES_LEGACY IP_NF_FILTER IP_NF_NAT \
         IP6_NF_IPTABLES_LEGACY IP6_NF_FILTER IP6_NF_NAT IP6_NF_TARGET_MASQUERADE \
         IP_SET NETFILTER_XT_SET NET_SCH_CAKE TCP_CONG_BBR WIREGUARD \
