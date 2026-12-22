@@ -152,6 +152,7 @@ void *cpif_pcie_iommu_map_va(struct pktproc_queue *q, unsigned long src_pa,
 			ioc->map_src_pa = 0;
 			ioc->map_page_va = NULL;
 			page_frag_free(frag);
+			page_frag_cache_drain(&ioc->pf_cache);
 			return NULL;
 		}
 		ioc->mapped_cnt++;
