@@ -17,7 +17,7 @@
 
 void g2d_fence_timeout_handler(struct timer_list *arg)
 {
-	struct g2d_task *task = from_timer(task, arg, fence_timer);
+	struct g2d_task *task = timer_container_of(task, arg, fence_timer);
 	struct g2d_device *g2d_dev = task->g2d_dev;
 	struct dma_fence *fence;
 	unsigned long flags;
@@ -126,10 +126,6 @@ static void g2d_fence_release(struct dma_fence *fence)
 	kfree(fence);
 }
 
-static void g2d_fence_value_str(struct dma_fence *fence, char *str, int size)
-{
-	snprintf(str, size, "%llu", fence->seqno);
-}
 
 static struct dma_fence_ops g2d_fence_ops = {
 	.get_driver_name =	g2d_fence_get_driver_name,
@@ -137,7 +133,6 @@ static struct dma_fence_ops g2d_fence_ops = {
 	.enable_signaling =	g2d_fence_enable_signaling,
 	.wait =			dma_fence_default_wait,
 	.release =		g2d_fence_release,
-	.fence_value_str =	g2d_fence_value_str,
 };
 
 struct sync_file *g2d_create_release_fence(struct g2d_device *g2d_dev,
@@ -228,14 +223,7 @@ struct dma_fence *g2d_get_acquire_fence(struct g2d_device *g2d_dev,
 static bool g2d_fence_has_error(struct g2d_layer *layer, int layer_idx)
 {
 	struct dma_fence *fence = layer->fence;
-	unsigned long flags;
-	bool err = false;
-
-	if (fence) {
-		spin_lock_irqsave(fence->lock, flags);
-		err = dma_fence_get_status_locked(fence) < 0;
-		spin_unlock_irqrestore(fence->lock, flags);
-	}
+	bool err = fence && dma_fence_get_status(fence) < 0;
 
 	if (err) {
 		char name[32];
