@@ -2262,7 +2262,7 @@ static struct device_node *max77779_fg_find_batt_node(struct max77779_fg_chip *c
 	u32 batt_id_kohm;
 	int ret;
 
-	config_node = of_find_node_by_name(dev->of_node, "max77779,config");
+	config_node = of_find_node_by_name(of_node_get(dev->of_node), "max77779,config");
 	if (!config_node) {
 		dev_warn(dev, "Failed to find max77779,config setting\n");
 		return NULL;

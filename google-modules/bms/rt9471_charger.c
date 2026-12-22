@@ -2099,7 +2099,7 @@ static int rt9471_probe(struct i2c_client *client)
 
 		rt9471_gpio_init(chip);
 		chip->gpio.parent = chip->dev;
-		dn = of_find_node_by_name(client->dev.of_node,
+		dn = of_find_node_by_name(of_node_get(client->dev.of_node),
 					  chip->gpio.label);
 		if (!dn)
 			dev_warn(chip->dev, "Failed to find %s DT node\n",

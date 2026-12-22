@@ -8424,7 +8424,7 @@ static int p9221_charger_probe(struct i2c_client *client)
 	    charger->pdata->chip_id == RA9530_CHIP_ID) {
 		p9xxx_gpio_init(charger);
 		charger->gpio.parent = &client->dev;
-		charger->gpio.fwnode = of_fwnode_handle(of_find_node_by_name(client->dev.of_node,
+		charger->gpio.fwnode = of_fwnode_handle(of_find_node_by_name(of_node_get(client->dev.of_node),
 									     charger->gpio.label));
 		if (!charger->gpio.fwnode)
 			dev_err(&client->dev, "Failed to find %s DT node\n",
