@@ -452,7 +452,8 @@ static int slg51000_pinctrl_probe(struct platform_device *pdev)
 	int ret;
 	struct slg51000_pinctrl *slg51000_pctl;
 	struct pinctrl_dev *pctl;
-	struct device_node *dp, *pinctrl_np;
+	struct device_node *dp __free(device_node) = NULL;
+	struct device_node *pinctrl_np;
 	u32 ngpios;
 
 	slg51000_pctl = devm_kzalloc(&pdev->dev,
@@ -504,9 +505,7 @@ static int slg51000_pinctrl_probe(struct platform_device *pdev)
 	slg51000_pctl->gc.request = gpiochip_generic_request;
 	slg51000_pctl->gc.free = gpiochip_generic_free;
 
-	/* balance of_node_put() in of_find_node_by_name() */
-	of_node_get(pdev->dev.parent->of_node);
-	dp = of_find_node_by_name(pdev->dev.parent->of_node, pdev->name);
+	dp = of_get_child_by_name(pdev->dev.parent->of_node, pdev->name);
 	if (!dp) {
 		dev_err(&pdev->dev, "Failed to find %s DT node\n", pdev->name);
 		return -EINVAL;
@@ -515,7 +514,6 @@ static int slg51000_pinctrl_probe(struct platform_device *pdev)
 	if (of_property_read_u32(dp, "ngpios", &ngpios)) {
 		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
 			pdev->name);
-		of_node_put(dp);
 		return -EINVAL;
 	}
 	slg51000_pctl->gc.ngpio = ngpios;
@@ -560,11 +558,12 @@ static int slg51000_pinctrl_probe(struct platform_device *pdev)
 	slg51000_pctl->pctrl.name = dev_name(&pdev->dev);
 
 	/* Bind pinctrl DT node so gpio-ranges can resolve this controller */
-	of_node_get(pdev->dev.parent->of_node);
-	pinctrl_np = of_find_node_by_name(pdev->dev.parent->of_node,
+	pinctrl_np = of_get_child_by_name(pdev->dev.parent->of_node,
 					  "slg51000_pinctrl");
-	if (pinctrl_np)
-		pdev->dev.of_node = pinctrl_np;
+	if (pinctrl_np) {
+		platform_device_set_fwnode(pdev, of_fwnode_handle(pinctrl_np));
+		of_node_put(pinctrl_np);
+	}
 
 	ret = devm_pinctrl_register_and_init(&pdev->dev,
 		&slg51000_pctl->pctrl, slg51000_pctl, &pctl);
