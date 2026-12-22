@@ -796,10 +796,16 @@ static int aocc_probe(struct aoc_service_dev *dev)
 			return ret;
 		prvdata->user_wakelock = wakeup_source_register(&dev->dev, dev_name(&dev->dev));
 		dev->prvdata = prvdata;
-		prvdata->demux_task =  kthread_run(&aocc_demux_kthread, dev, dev_name(&dev->dev));
-		sched_setscheduler(prvdata->demux_task, SCHED_FIFO, &param);
-		if (IS_ERR(prvdata->demux_task))
+		prvdata->demux_task = kthread_run(&aocc_demux_kthread, dev, "%s",
+						 dev_name(&dev->dev));
+		if (IS_ERR(prvdata->demux_task)) {
 			ret = PTR_ERR(prvdata->demux_task);
+			prvdata->demux_task = NULL;
+			aocc_remove(dev);
+			dev->prvdata = NULL;
+			return ret;
+		}
+		sched_setscheduler(prvdata->demux_task, SCHED_FIFO, &param);
 	}
 
 	aocc_sh_mem_doorbell_probe(dev);
@@ -819,7 +825,8 @@ static int aocc_remove(struct aoc_service_dev *dev)
 		sh_mem_doorbell_service_dev = NULL;
 	} else {
 		prvdata = dev->prvdata;
-		kthread_stop(prvdata->demux_task);
+		if (prvdata->demux_task)
+			kthread_stop(prvdata->demux_task);
 		if (prvdata->user_wakelock) {
 			wakeup_source_unregister(prvdata->user_wakelock);
 			prvdata->user_wakelock = NULL;
