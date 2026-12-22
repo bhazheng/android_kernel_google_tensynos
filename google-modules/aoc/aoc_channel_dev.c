@@ -941,4 +941,5 @@ static void __exit aocc_exit(void)
 module_init(aocc_init);
 module_exit(aocc_exit);
 
+MODULE_DESCRIPTION("Google AoC channel interface");
 MODULE_LICENSE("GPL v2");

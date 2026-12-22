@@ -139,4 +139,5 @@ static struct platform_driver aoc_uwb_pdrv = {
 
 module_platform_driver(aoc_uwb_pdrv);
 
+MODULE_DESCRIPTION("Google AoC ultra-wideband platform driver");
 MODULE_LICENSE("GPL v2");

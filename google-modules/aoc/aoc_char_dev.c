@@ -368,4 +368,5 @@ static void __exit acd_exit(void)
 module_init(acd_init);
 module_exit(acd_exit);
 
+MODULE_DESCRIPTION("Google AoC character devices");
 MODULE_LICENSE("GPL v2");

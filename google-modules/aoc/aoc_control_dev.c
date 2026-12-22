@@ -732,4 +732,5 @@ static struct aoc_driver aoc_control_driver = {
 
 module_aoc_driver(aoc_control_driver);
 
+MODULE_DESCRIPTION("Google AoC control interface");
 MODULE_LICENSE("GPL v2");
