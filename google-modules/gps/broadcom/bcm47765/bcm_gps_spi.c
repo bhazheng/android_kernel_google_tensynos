@@ -541,7 +541,7 @@ static const struct file_operations bcm_spi_fops = {
 
 /* Misc. functions */
 
-unsigned long bcm_clock_get_ms(void)
+static unsigned long bcm_clock_get_ms(void)
 {
 	struct timespec64 t;
 	unsigned long now;
@@ -555,7 +555,7 @@ unsigned long bcm_clock_get_ms(void)
 	return now - init_time;
 }
 
-void wait1secDelay(unsigned int count)
+static void wait1secDelay(unsigned int count)
 {
 	if (count <= 100)
 		usleep_range(1000, 2000);
@@ -1481,7 +1481,6 @@ static int bcm_spi_probe(struct spi_device *spi)
 	/* Register ssrdump platform */
 	priv->sscd_dev = (struct platform_device){
 		.name            = DEVICE_NAME,
-		.driver_override = SSCD_NAME,
 		.id              = -1,
 		.dev             = {
 			.platform_data = &priv->sscd_pdata,
@@ -1489,7 +1488,12 @@ static int bcm_spi_probe(struct spi_device *spi)
 			},
 	};
 
-	platform_device_register(&priv->sscd_dev);
+	device_initialize(&priv->sscd_dev.dev);
+	if (device_set_driver_override(&priv->sscd_dev.dev, SSCD_NAME) ||
+	    platform_device_add(&priv->sscd_dev)) {
+		put_device(&priv->sscd_dev.dev);
+		dev_warn(&spi->dev, "Failed to register GPS coredump device\n");
+	}
 
 	if (device_create_file(&spi->dev, &dev_attr_coredump))
 		dev_err(&spi->dev, "Unable to create sysfs coredump entry");
