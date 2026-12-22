@@ -9,6 +9,7 @@
 
 #include "gs_drm/gs_drm_connector.h"
 
+#include <linux/hex.h>
 #include <linux/of.h>
 #include <linux/of_graph.h>
 #include <linux/platform_device.h>
