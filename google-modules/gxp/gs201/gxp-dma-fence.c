@@ -23,13 +23,15 @@ static void gxp_dma_fence_release(struct dma_fence *fence)
 {
 	struct gxp_dma_fence *gxp_fence = to_gxp_fence(fence);
 	struct gxp_virtual_device *vd = gxp_fence->vd;
+	unsigned long flags;
 
-	mutex_lock(&vd->fence_list_lock);
+	spin_lock_irqsave(&vd->fence_list_lock, flags);
 	list_del(&gxp_fence->fence_list);
-	mutex_unlock(&vd->fence_list_lock);
+	spin_unlock_irqrestore(&vd->fence_list_lock, flags);
 	gxp_vd_put(vd);
 	gcip_dma_fence_exit(&gxp_fence->gfence);
-	kfree(gxp_fence);
+	BUILD_BUG_ON(offsetof(struct gxp_dma_fence, gfence.fence) != 0);
+	dma_fence_free(fence);
 }
 
 static const struct dma_fence_ops gxp_dma_fence_ops = {
@@ -45,10 +47,11 @@ static int gxp_dma_fence_after_init(struct gcip_dma_fence *gfence)
 	struct gxp_dma_fence *gxp_fence =
 		container_of(gfence, struct gxp_dma_fence, gfence);
 	struct gxp_virtual_device *vd = gxp_fence->vd;
+	unsigned long flags;
 
-	mutex_lock(&vd->fence_list_lock);
+	spin_lock_irqsave(&vd->fence_list_lock, flags);
 	list_add_tail(&gxp_fence->fence_list, &vd->gxp_fence_list);
-	mutex_unlock(&vd->fence_list_lock);
+	spin_unlock_irqrestore(&vd->fence_list_lock, flags);
 
 	return 0;
 }

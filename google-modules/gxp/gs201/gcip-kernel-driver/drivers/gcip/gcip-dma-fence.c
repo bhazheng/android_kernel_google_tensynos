@@ -13,6 +13,7 @@
 #include <linux/file.h>
 #include <linux/ktime.h>
 #include <linux/list.h>
+#include <linux/rcupdate.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
@@ -192,9 +193,19 @@ void gcip_dma_fence_show(struct gcip_dma_fence *gfence, struct seq_file *s)
 
 	spin_lock_irq(&gfence->lock);
 
-	seq_printf(s, "%s-%s %llu-%llu %s", fence->ops->get_driver_name(fence),
-		   fence->ops->get_timeline_name(fence), fence->context, fence->seqno,
-		   sync_status_str(dma_fence_get_status_locked(fence)));
+	{
+		const char __rcu *drv;
+		const char __rcu *tl;
+
+		rcu_read_lock();
+		drv = dma_fence_driver_name(fence);
+		tl = dma_fence_timeline_name(fence);
+		seq_printf(s, "%s-%s %llu-%llu %s",
+			   rcu_dereference(drv), rcu_dereference(tl),
+			   fence->context, fence->seqno,
+			   sync_status_str(dma_fence_get_status_locked(fence)));
+		rcu_read_unlock();
+	}
 
 	if (test_bit(DMA_FENCE_FLAG_TIMESTAMP_BIT, &fence->flags)) {
 		struct timespec64 ts = ktime_to_timespec64(fence->timestamp);
