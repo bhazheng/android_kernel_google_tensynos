@@ -164,16 +164,22 @@ static unsigned int lwis_fence_poll_legacy(struct file *fp, poll_table *wait)
 int lwis_dma_fence_signal_with_status(struct dma_fence *fence, int errno)
 {
 	struct lwis_fence *lwis_fence = container_of(fence, struct lwis_fence, dma_fence);
-	int ret;
+	unsigned long flags;
 
+	dma_fence_lock_irqsave(fence, flags);
+	if (dma_fence_test_signaled_flag(fence)) {
+		dma_fence_unlock_irqrestore(fence, flags);
+		return -EINVAL;
+	}
 	if (errno != 0)
 		dma_fence_set_error(fence, errno);
-	ret = dma_fence_signal(fence);
+	dma_fence_signal_locked(fence);
+	dma_fence_unlock_irqrestore(fence, flags);
 
-	if (unlikely(ret == 0 && lwis_fence->legacy_lwis_fence))
+	if (unlikely(lwis_fence->legacy_lwis_fence))
 		wake_up_interruptible(&lwis_fence->status_wait_queue);
 
-	return ret;
+	return 0;
 }
 
 static const char *lwis_fence_get_driver_name(struct dma_fence *fence)
@@ -196,7 +202,6 @@ static void lwis_dma_fence_release(struct dma_fence *fence)
 }
 
 static struct dma_fence_ops lwis_fence_dma_fence_ops = {
-	.use_64bit_seqno = true,
 	.get_driver_name = lwis_fence_get_driver_name,
 	.get_timeline_name = lwis_fence_get_timeline_name,
 	.release = lwis_dma_fence_release,
