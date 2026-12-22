@@ -42,7 +42,6 @@ static void adv_tracer_ipc_sscd_release(struct device *dev)
 static struct sscd_platform_data sscd_pdata;
 static struct platform_device sscd_dev = {
 	.name            = DEVICE_NAME,
-	.driver_override = SSCD_NAME,
 	.id              = -1,
 	.dev             = {
 		.platform_data = &sscd_pdata,
@@ -300,7 +299,7 @@ static int adv_tracer_ipc_channel_init(unsigned int id, unsigned int offset,
 	channel->id = id;
 	channel->offset = offset;
 	channel->len = len;
-	strncpy(channel->id_name, name, sizeof(unsigned int) - 1);
+	strscpy_pad(channel->id_name, name, sizeof(unsigned int));
 
 	/* channel->buff_regs -> shared buffer by owns */
 	channel->buff_regs = (void __iomem *)(eat_ipc->mailbox_base + offset);
@@ -561,7 +560,15 @@ static int adv_tracer_ipc_init(struct platform_device *pdev)
 		eat_ipc->intr_bitoffset = INTR_FLAG_OFFSET;
 
 #ifdef ADV_TRACER_SSCOREDUMP
-	platform_device_register(&sscd_dev);
+	device_initialize(&sscd_dev.dev);
+	ret = device_set_driver_override(&sscd_dev.dev, SSCD_NAME);
+	if (ret) {
+		put_device(&sscd_dev.dev);
+		return ret;
+	}
+	ret = platform_device_add(&sscd_dev);
+	if (ret)
+		put_device(&sscd_dev.dev);
 #endif
 
 	dev_info(&pdev->dev, "%s successful.\n", __func__);

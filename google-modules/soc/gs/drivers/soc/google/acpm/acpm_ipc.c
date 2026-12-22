@@ -591,15 +591,20 @@ EXPORT_SYMBOL_GPL(acpm_ipc_send_data_sync);
 #define arch_irq_stat() 0
 #endif
 
-extern int nr_irqs;
+static unsigned int irq_info_nr;
 
 static void acpm_alloc_irq_info(bool usage)
 {
 	kfree(irq_info);
-	if (usage)
-		irq_info = kcalloc(nr_irqs, sizeof(struct cpu_irq_info), GFP_KERNEL);
-	else
+	if (usage) {
+		irq_info_nr = irq_get_nr_irqs();
+		irq_info = kcalloc(irq_info_nr, sizeof(struct cpu_irq_info), GFP_KERNEL);
+		if (!irq_info)
+			irq_info_nr = 0;
+	} else {
 		irq_info = NULL;
+		irq_info_nr = 0;
+	}
 }
 
 static void cpu_irq_info_dump(u32 retry)
@@ -645,12 +650,12 @@ static void cpu_irq_info_dump(u32 retry)
 		else
 			name = "???";
 
-		if (irq_info && retry == 1) {
+		if (irq_info && i < irq_info_nr && retry == 1) {
 			irq_info[i].irq_num = i;
 			irq_info[i].hwirq_num = desc->irq_data.hwirq;
 			irq_info[i].irq_stat = irq_cnt;
 			irq_info[i].name = name;
-		} else if (irq_info && retry == 5) {
+		} else if (irq_info && i < irq_info_nr && retry == 5) {
 			delta = irq_cnt - irq_info[i].irq_stat;
 			if (delta > 0) {
 				pr_info("irq-%-4d(hwirq-%-3d) delta of irqs: %8u %s\n",
