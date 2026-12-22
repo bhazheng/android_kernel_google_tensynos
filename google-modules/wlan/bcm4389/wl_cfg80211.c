@@ -19344,7 +19344,7 @@ int wl_cfg80211_hang(struct net_device *dev, u16 reason)
 #ifdef BCMDONGLEHOST
 #ifdef SOFTAP_SEND_HANGEVT
 	if (dhd->op_mode & DHD_FLAG_HOSTAP_MODE) {
-		cfg80211_del_sta(dev, hang_mac, GFP_ATOMIC);
+		cfg80211_del_sta(dev->ieee80211_ptr, hang_mac, GFP_ATOMIC);
 	} else
 #endif /* SOFTAP_SEND_HANGEVT */
 #endif /* BCMDONGLEHOST */

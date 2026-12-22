@@ -4263,7 +4263,8 @@ dhd_cancel_logtrace_process_sync(dhd_info_t *dhd)
 			__FUNCTION__, tsk->thr_pid));
 	}
 #else
-	cancel_delayed_work_sync(&dhd->event_log_dispatcher_work);
+	if (dhd->event_log_dispatcher_work.work.func)
+		cancel_delayed_work_sync(&dhd->event_log_dispatcher_work);
 #endif /* DHD_USE_KTHREAD_FOR_LOGTRACE */
 }
 
@@ -4354,6 +4355,9 @@ dhd_event_logtrace_flush_queue(dhd_pub_t *dhdp)
 {
 	dhd_info_t *dhd = (dhd_info_t *)dhdp->info;
 	struct sk_buff *skb;
+
+	if (!dhd->evt_trace_queue.next)
+		return;
 
 	while ((skb = skb_dequeue(&dhd->evt_trace_queue)) != NULL) {
 		PKTFREE_CTRLBUF(dhdp->osh, skb, FALSE);
@@ -14523,7 +14527,8 @@ void dhd_detach(dhd_pub_t *dhdp)
 	}
 #endif /* DHD_ERPOM */
 
-	cancel_work_sync(&dhd->dhd_hang_process_work);
+	if (dhd->dhd_hang_process_work.func)
+		cancel_work_sync(&dhd->dhd_hang_process_work);
 
 	/* Prefer adding de-init code above this comment unless necessary.
 	 * The idea is to cancel work queue, sysfs and flags at the end.
@@ -14552,11 +14557,13 @@ void dhd_detach(dhd_pub_t *dhdp)
 
 #ifdef BTLOG
 	/* Wait till bt_log_dispatcher_work finishes */
-	cancel_work_sync(&dhd->bt_log_dispatcher_work);
+	if (dhd->bt_log_dispatcher_work.func)
+		cancel_work_sync(&dhd->bt_log_dispatcher_work);
 #endif /* BTLOG */
 
 #ifdef EWP_EDL
-	cancel_delayed_work_sync(&dhd->edl_dispatcher_work);
+	if (dhd->edl_dispatcher_work.work.func)
+		cancel_delayed_work_sync(&dhd->edl_dispatcher_work);
 #endif
 
 	(void)dhd_deinit_sock_flows_buf(dhd);
@@ -14579,10 +14586,12 @@ void dhd_detach(dhd_pub_t *dhdp)
 	(void)dhd_tx_profile_detach(dhdp);
 #endif /* defined(DHD_TX_PROFILE) */
 #ifdef WL_CFGVENDOR_SEND_ALERT_EVENT
-	cancel_work_sync(&dhd->dhd_alert_process_work);
+	if (dhd->dhd_alert_process_work.func)
+		cancel_work_sync(&dhd->dhd_alert_process_work);
 #endif /* WL_CFGVENDOR_SEND_ALERT_EVENT */
 #if defined(DHD_FILE_DUMP_EVENT) && defined(DHD_FW_COREDUMP)
-	cancel_work_sync(&dhd->dhd_dump_proc_work);
+	if (dhd->dhd_dump_proc_work.func)
+		cancel_work_sync(&dhd->dhd_dump_proc_work);
 #endif /* DHD_FILE_DUMP_EVENT && DHD_FW_COREDUMP */
 } /* dhd_detach */
 
