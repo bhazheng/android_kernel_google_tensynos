@@ -5,7 +5,7 @@ Subject: [PATCH 08/38] PCI: exynos: update DesignWare host and MSI integration
 
 
 diff --git a/google-modules/soc/gs/drivers/pci/controller/dwc/pcie-exynos-rc.c b/google-modules/soc/gs/drivers/pci/controller/dwc/pcie-exynos-rc.c
-index d46e6af8b5748325e9358fbe9250c4b085d9f092..8eab779580a1d9188245b71d7fe2bade591871f2 100644
+index d46e6af..5585ade 100644
 --- a/google-modules/soc/gs/drivers/pci/controller/dwc/pcie-exynos-rc.c
 +++ b/google-modules/soc/gs/drivers/pci/controller/dwc/pcie-exynos-rc.c
 @@ -276,9 +276,8 @@ static void pcie_dma_free_attrs(struct device *dev, size_t size,
@@ -185,3 +185,11 @@ index d46e6af8b5748325e9358fbe9250c4b085d9f092..8eab779580a1d9188245b71d7fe2bade
  	}
  
  	return 0;
+@@ -5327,6 +5361,7 @@ static int exynos_pcie_rc_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto probe_fail;
+ 	pci->dbi_base = exynos_pcie->rc_dbi_base;
++	pci->elbi_base = exynos_pcie->elbi_base;
+ 
+ 	/* NOTE: TDB */
+ 	/* Mapping PHY functions */

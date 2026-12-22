@@ -57,7 +57,7 @@ for dtso in "$dts_src"/gs201-*.dtso; do
   base=$(basename "$dtso" .dtso)
   clang -E -x assembler-with-cpp -nostdinc -undef -D__DTS__ \
     -I "$gs/include/dtc" -I "$ksrc/scripts/dtc/include-prefixes" "$dtso" |
-    dtc -@ -q -I dts -O dtb -i "$dts_src" -o "$dtbo_work/$base.dtbo"
+    dtc -q -I dts -O dtb -i "$dts_src" -o "$dtbo_work/$base.dtbo"
 done
 
 python3 - "$dtbo_work" "$out/dtbo.raw.img" <<'PY'

@@ -6,7 +6,7 @@ Subject: [PATCH 19/38] ASoC: aoc: adapt PCM, compressed audio and reset
 
 
 diff --git a/google-modules/aoc/alsa/aoc_alsa_card.c b/google-modules/aoc/alsa/aoc_alsa_card.c
-index 70c0a88d4d4590ed5abc1657ffa54dfd0a0d0f67..edc470189cdd09467104de5ae55a0b34a3e56d07 100644
+index 70c0a88..edc4701 100644
 --- a/google-modules/aoc/alsa/aoc_alsa_card.c
 +++ b/google-modules/aoc/alsa/aoc_alsa_card.c
 @@ -1232,8 +1232,11 @@ static int of_parse_one_dai(struct device_node *node, struct device *dev,
@@ -35,7 +35,7 @@ index 70c0a88d4d4590ed5abc1657ffa54dfd0a0d0f67..edc470189cdd09467104de5ae55a0b34
  		pr_info("dynamic: %u\n", dai_link->dynamic);
  		pr_info("\n");
 diff --git a/google-modules/aoc/alsa/aoc_alsa_compr.c b/google-modules/aoc/alsa/aoc_alsa_compr.c
-index 8acbc61155c28fbacfc19c65ae3143784faec602..356812893c2da5ea7fb9c56e0fbcdc4d2436e35b 100644
+index 8acbc61..3568128 100644
 --- a/google-modules/aoc/alsa/aoc_alsa_compr.c
 +++ b/google-modules/aoc/alsa/aoc_alsa_compr.c
 @@ -365,9 +365,7 @@ static int aoc_compr_playback_open(struct snd_compr_stream *cstream)
@@ -77,7 +77,7 @@ index 8acbc61155c28fbacfc19c65ae3143784faec602..356812893c2da5ea7fb9c56e0fbcdc4d
  #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 18, 0))
  static const struct snd_soc_component_driver aoc_compr_component = {
 diff --git a/google-modules/aoc/alsa/aoc_alsa_dp.c b/google-modules/aoc/alsa/aoc_alsa_dp.c
-index 9327f2849cac155b54979b6682abe93ee60fee0f..8ea1fa37f6f3cafcd41fadc6c062b5f79bb4f3bb 100644
+index 9327f28..8ea1fa3 100644
 --- a/google-modules/aoc/alsa/aoc_alsa_dp.c
 +++ b/google-modules/aoc/alsa/aoc_alsa_dp.c
 @@ -151,7 +151,7 @@ static const struct snd_soc_component_driver aoc_dp_component = {
@@ -90,7 +90,7 @@ index 9327f2849cac155b54979b6682abe93ee60fee0f..8ea1fa37f6f3cafcd41fadc6c062b5f7
  
  static int aoc_dp_probe(struct platform_device *pdev)
 diff --git a/google-modules/aoc/alsa/aoc_alsa_incall.c b/google-modules/aoc/alsa/aoc_alsa_incall.c
-index 4d2fddd6f2c80ce2495517a9263d285093ed7bb8..a6a39d8f56377336feee09b43b0aca8c5d2d4ff6 100644
+index 4d2fddd..a6a39d8 100644
 --- a/google-modules/aoc/alsa/aoc_alsa_incall.c
 +++ b/google-modules/aoc/alsa/aoc_alsa_incall.c
 @@ -235,8 +235,7 @@ static int snd_aoc_pcm_open(struct snd_soc_component *component,
@@ -131,7 +131,7 @@ index 4d2fddd6f2c80ce2495517a9263d285093ed7bb8..a6a39d8f56377336feee09b43b0aca8c
  
  static int aoc_pcm_probe(struct platform_device *pdev)
 diff --git a/google-modules/aoc/alsa/aoc_alsa_nohost.c b/google-modules/aoc/alsa/aoc_alsa_nohost.c
-index 9d37adebf77bdaaf21a0a59137dfe6d66c1a3e30..8c6bb46ba764311ede999e8d40ab7ddd5fe0c819 100644
+index 9d37ade..8c6bb46 100644
 --- a/google-modules/aoc/alsa/aoc_alsa_nohost.c
 +++ b/google-modules/aoc/alsa/aoc_alsa_nohost.c
 @@ -91,7 +91,7 @@ static int aoc_nohost_new(struct snd_soc_component *component,
@@ -162,7 +162,7 @@ index 9d37adebf77bdaaf21a0a59137dfe6d66c1a3e30..8c6bb46ba764311ede999e8d40ab7ddd
  
  static int aoc_nohost_probe(struct platform_device *pdev)
 diff --git a/google-modules/aoc/alsa/aoc_alsa_path.c b/google-modules/aoc/alsa/aoc_alsa_path.c
-index 739700182604c72aa8f6873716b7fa7e61437762..fe204d03ccdfe841006b4c7392f2eace2c39f3e1 100644
+index 7397001..fe204d0 100644
 --- a/google-modules/aoc/alsa/aoc_alsa_path.c
 +++ b/google-modules/aoc/alsa/aoc_alsa_path.c
 @@ -38,7 +38,7 @@ struct be_path_cache port_array[PORT_MAX] = {
@@ -205,7 +205,7 @@ index 739700182604c72aa8f6873716b7fa7e61437762..fe204d03ccdfe841006b4c7392f2eace
  
  	ret = snd_soc_dapm_new_controls(dapm, aoc_widget,
 diff --git a/google-modules/aoc/alsa/aoc_alsa_pcm.c b/google-modules/aoc/alsa/aoc_alsa_pcm.c
-index da72b5a333a85532ef575ea902b3bc1dce2d9068..5ed9f25c302824a85b2556954cf3d5fe53866a0d 100644
+index da72b5a..5ed9f25 100644
 --- a/google-modules/aoc/alsa/aoc_alsa_pcm.c
 +++ b/google-modules/aoc/alsa/aoc_alsa_pcm.c
 @@ -395,8 +395,7 @@ static int snd_aoc_pcm_open(struct snd_soc_component *component,
@@ -246,7 +246,7 @@ index da72b5a333a85532ef575ea902b3bc1dce2d9068..5ed9f25c302824a85b2556954cf3d5fe
  
  static int aoc_pcm_probe(struct platform_device *pdev)
 diff --git a/google-modules/aoc/alsa/aoc_alsa_voice.c b/google-modules/aoc/alsa/aoc_alsa_voice.c
-index 79ce2baa508d7743845d700facd4f23be343c563..aec274020a88873252074e519eb5ef467845954b 100644
+index 79ce2ba..aec2740 100644
 --- a/google-modules/aoc/alsa/aoc_alsa_voice.c
 +++ b/google-modules/aoc/alsa/aoc_alsa_voice.c
 @@ -122,8 +122,7 @@ static int snd_aoc_pcm_open(struct snd_soc_component *component,
@@ -287,7 +287,7 @@ index 79ce2baa508d7743845d700facd4f23be343c563..aec274020a88873252074e519eb5ef46
  
  static int aoc_pcm_probe(struct platform_device *pdev)
 diff --git a/google-modules/aoc/alsa/aoc_alsa_voip.c b/google-modules/aoc/alsa/aoc_alsa_voip.c
-index 51e0636e69d704758beef9a456185c4190dbd08c..917c767b8db03875d89ee6582fdb7e48ab7319d9 100644
+index 51e0636..917c767 100644
 --- a/google-modules/aoc/alsa/aoc_alsa_voip.c
 +++ b/google-modules/aoc/alsa/aoc_alsa_voip.c
 @@ -231,8 +231,7 @@ static int snd_aoc_pcm_open(struct snd_soc_component *component,
@@ -328,7 +328,7 @@ index 51e0636e69d704758beef9a456185c4190dbd08c..917c767b8db03875d89ee6582fdb7e48
  
  static int aoc_pcm_probe(struct platform_device *pdev)
 diff --git a/google-modules/aoc/aoc.c b/google-modules/aoc/aoc.c
-index 7fba6300d4a354466e074e028a4800a68d7457a5..d468dba568e7731eebdd67c1fd812c46d6441783 100644
+index 7fba630..1af8bb4 100644
 --- a/google-modules/aoc/aoc.c
 +++ b/google-modules/aoc/aoc.c
 @@ -83,7 +83,6 @@ static void sscd_release(struct device *dev);
@@ -357,10 +357,17 @@ index 7fba6300d4a354466e074e028a4800a68d7457a5..d468dba568e7731eebdd67c1fd812c46
 +MODULE_IMPORT_NS("DMA_BUF");
 +MODULE_IMPORT_NS("DMA_BUF_HEAP");
 diff --git a/google-modules/aoc/aoc_uwb_platform_drv.c b/google-modules/aoc/aoc_uwb_platform_drv.c
-index 5d05efd6752d976470202d5a7ebc5d3d2e324910..7a0ea62532cb46d2414bcfc632bc869638fb6a7b 100644
+index 5d05efd..d6fbb20 100644
 --- a/google-modules/aoc/aoc_uwb_platform_drv.c
 +++ b/google-modules/aoc/aoc_uwb_platform_drv.c
-@@ -38,7 +38,7 @@ err_exit:
+@@ -32,13 +32,13 @@ static int value_get(struct gpio_chip *gc, unsigned offset)
+ 		goto err_exit;
+ 	}
+ 
+-	return cmd.gpio_value;
++	return !!cmd.gpio_value;
+ 
+ err_exit:
  	return ret;
  }
  

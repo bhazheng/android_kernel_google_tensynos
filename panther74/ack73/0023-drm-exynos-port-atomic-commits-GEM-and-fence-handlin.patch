@@ -5,8 +5,20 @@ Subject: [PATCH 23/38] drm: exynos: port atomic commits, GEM and fence
  handling
 
 
+diff --git a/google-modules/display/samsung/Kconfig b/google-modules/display/samsung/Kconfig
+index 6b99dd8..dba1405 100644
+--- a/google-modules/display/samsung/Kconfig
++++ b/google-modules/display/samsung/Kconfig
+@@ -5,6 +5,7 @@ config DRM_SAMSUNG
+ 	depends on OF && DRM && (SOC_EXYNOS9820 || SOC_GS101 || SOC_GS201 || SOC_ZUMA)
+ 	select DRM_KMS_HELPER
+ 	select DRM_DISPLAY_DP_HELPER
++	select DRM_DISPLAY_DSC_HELPER
+ 	select DRM_DISPLAY_HDCP_HELPER
+ 	select DRM_DISPLAY_HELPER
+ 	select VIDEOMODE_HELPERS
 diff --git a/google-modules/display/samsung/exynos_drm_connector.h b/google-modules/display/samsung/exynos_drm_connector.h
-index 1914036dbfac0d686efd1f8ad2e03bffc587f4c0..ca83fc5dd5c3c419319686f25876d3706a7a70f1 100644
+index 1914036..ca83fc5 100644
 --- a/google-modules/display/samsung/exynos_drm_connector.h
 +++ b/google-modules/display/samsung/exynos_drm_connector.h
 @@ -287,7 +287,7 @@ exynos_drm_connector_get_properties(struct exynos_drm_connector *exynos_conector
@@ -19,7 +31,7 @@ index 1914036dbfac0d686efd1f8ad2e03bffc587f4c0..ca83fc5dd5c3c419319686f25876d370
  {
  	const struct drm_connector *conn;
 diff --git a/google-modules/display/samsung/exynos_drm_crtc.c b/google-modules/display/samsung/exynos_drm_crtc.c
-index aa7567409a767252736389d05878eafc08dd1c4a..75def596fdf76957371b8a27783d3357590ad1fd 100644
+index aa75674..75def59 100644
 --- a/google-modules/display/samsung/exynos_drm_crtc.c
 +++ b/google-modules/display/samsung/exynos_drm_crtc.c
 @@ -40,7 +40,7 @@ enum crtc_active_state {
@@ -189,7 +201,7 @@ index aa7567409a767252736389d05878eafc08dd1c4a..75def596fdf76957371b8a27783d3357
  	}
  }
 diff --git a/google-modules/display/samsung/exynos_drm_crtc.h b/google-modules/display/samsung/exynos_drm_crtc.h
-index d2c75ceb40137647996593de2bccd690bfbd403e..06aa28af6a3aa99c1ba7dea122afaba02d619b2b 100644
+index d2c75ce..06aa28a 100644
 --- a/google-modules/display/samsung/exynos_drm_crtc.h
 +++ b/google-modules/display/samsung/exynos_drm_crtc.h
 @@ -58,20 +58,20 @@ void exynos_drm_crtc_te_handler(struct drm_crtc *crtc);
@@ -219,7 +231,7 @@ index d2c75ceb40137647996593de2bccd690bfbd403e..06aa28af6a3aa99c1ba7dea122afaba0
  				struct drm_modeset_acquire_ctx *ctx);
  #endif
 diff --git a/google-modules/display/samsung/exynos_drm_debug.c b/google-modules/display/samsung/exynos_drm_debug.c
-index 6cab5551cb784d8a9b406870a190cf7e465fa51f..34b285f8bb2099be924359d32541fc0b2d1752b0 100644
+index 6cab555..34b285f 100644
 --- a/google-modules/display/samsung/exynos_drm_debug.c
 +++ b/google-modules/display/samsung/exynos_drm_debug.c
 @@ -1289,7 +1289,7 @@ static void exynos_debugfs_add_lut(const char *name, umode_t mode,
@@ -232,7 +244,7 @@ index 6cab5551cb784d8a9b406870a190cf7e465fa51f..34b285f8bb2099be924359d32541fc0b
  	lut->dlut_ptr = dlut_ptr;
  	lut->elem_size = elem_size;
 diff --git a/google-modules/display/samsung/exynos_drm_decon.c b/google-modules/display/samsung/exynos_drm_decon.c
-index 88ed192d18db2d65d138894d0e196db0b87c816b..3789cc433afbe57e1b5d99386583883e7a6d364b 100644
+index 88ed192..f3fe97b 100644
 --- a/google-modules/display/samsung/exynos_drm_decon.c
 +++ b/google-modules/display/samsung/exynos_drm_decon.c
 @@ -368,7 +368,7 @@ static int decon_get_crtc_out_type(const struct drm_crtc_state *crtc_state)
@@ -357,6 +369,28 @@ index 88ed192d18db2d65d138894d0e196db0b87c816b..3789cc433afbe57e1b5d99386583883e
  		unsigned long flags;
  		bool fs_irq_pending;
  
+@@ -2612,8 +2613,8 @@ static int decon_register_irqs(struct decon_device *decon)
+ 
+ 	/* 4: DIMMING START */
+ 	decon->irq_ds = of_irq_get_byname(np, "dimming_start");
+-	if (devm_request_irq(dev, decon->irq_ds, decon_irq_handler,
+-			0, pdev->name, decon)) {
++	if (decon->irq_ds < 0 || devm_request_irq(dev, decon->irq_ds,
++			decon_irq_handler, 0, pdev->name, decon)) {
+ 		decon->irq_ds = -1;
+ 		decon_info(decon, "dimming start irq is not supported\n");
+ 	} else {
+@@ -2622,8 +2623,8 @@ static int decon_register_irqs(struct decon_device *decon)
+ 
+ 	/* 5: DIMMING END */
+ 	decon->irq_de = of_irq_get_byname(np, "dimming_end");
+-	if (devm_request_irq(dev, decon->irq_de, decon_irq_handler,
+-			0, pdev->name, decon)) {
++	if (decon->irq_de < 0 || devm_request_irq(dev, decon->irq_de,
++			decon_irq_handler, 0, pdev->name, decon)) {
+ 		decon->irq_de = -1;
+ 		decon_info(decon, "dimming end irq is not supported\n");
+ 	} else {
 @@ -2820,7 +2821,7 @@ static int decon_runtime_resume(struct device *dev)
  static int decon_atomic_suspend(struct decon_device *decon)
  {
@@ -376,7 +410,7 @@ index 88ed192d18db2d65d138894d0e196db0b87c816b..3789cc433afbe57e1b5d99386583883e
  	decon->suspend_state = NULL;
  	drm_modeset_drop_locks(&ctx);
 diff --git a/google-modules/display/samsung/exynos_drm_decon.h b/google-modules/display/samsung/exynos_drm_decon.h
-index 57072ce5c46c83d01717566a77c5d3953340c227..b4b21f6ff24902819977cbb0f89eab64f5e1519d 100644
+index 57072ce..b4b21f6 100644
 --- a/google-modules/display/samsung/exynos_drm_decon.h
 +++ b/google-modules/display/samsung/exynos_drm_decon.h
 @@ -504,7 +504,7 @@ struct decon_device {
@@ -405,7 +439,7 @@ index 57072ce5c46c83d01717566a77c5d3953340c227..b4b21f6ff24902819977cbb0f89eab64
  				const u32 op_rate) { }
  #endif
 diff --git a/google-modules/display/samsung/exynos_drm_dqe.c b/google-modules/display/samsung/exynos_drm_dqe.c
-index d69724953fe71fbcbc9ed71b7865f2cbb9164906..5fb12b9027577a2bc9f0f68fb576863994ada182 100644
+index d697249..5fb12b9 100644
 --- a/google-modules/display/samsung/exynos_drm_dqe.c
 +++ b/google-modules/display/samsung/exynos_drm_dqe.c
 @@ -1382,14 +1382,14 @@ static ssize_t force_update_store(struct device *dev,
@@ -441,7 +475,7 @@ index d69724953fe71fbcbc9ed71b7865f2cbb9164906..5fb12b9027577a2bc9f0f68fb5768639
  	drm_modeset_acquire_fini(&ctx);
  
 diff --git a/google-modules/display/samsung/exynos_drm_drv.c b/google-modules/display/samsung/exynos_drm_drv.c
-index 3c742938465a1fd0082ba5b3e15433d27ead4c8d..2c01577540ef82a000f93b0aa30c93737300f173 100644
+index 3c74293..2c01577 100644
 --- a/google-modules/display/samsung/exynos_drm_drv.c
 +++ b/google-modules/display/samsung/exynos_drm_drv.c
 @@ -48,7 +48,6 @@
@@ -716,7 +750,7 @@ index 3c742938465a1fd0082ba5b3e15433d27ead4c8d..2c01577540ef82a000f93b0aa30c9373
 +MODULE_IMPORT_NS("DMA_BUF");
  MODULE_LICENSE("GPL");
 diff --git a/google-modules/display/samsung/exynos_drm_drv.h b/google-modules/display/samsung/exynos_drm_drv.h
-index cffa900a2ff858f11818be92ff1ba9cafc4b684e..47d9885786fc4839c5e5c56f905b3e54ee18491b 100644
+index cffa900..47d9885 100644
 --- a/google-modules/display/samsung/exynos_drm_drv.h
 +++ b/google-modules/display/samsung/exynos_drm_drv.h
 @@ -232,7 +232,7 @@ struct exynos_drm_crtc_ops {
@@ -750,7 +784,7 @@ index cffa900a2ff858f11818be92ff1ba9cafc4b684e..47d9885786fc4839c5e5c56f905b3e54
  int exynos_atomic_exit_tui(void);
  
 diff --git a/google-modules/display/samsung/exynos_drm_dsim.c b/google-modules/display/samsung/exynos_drm_dsim.c
-index 065f072f4a6f20353032c9d650990ec7ceb2954f..561137c9298fff007887814dec56d5594fb7d190 100644
+index 065f072..561137c 100644
 --- a/google-modules/display/samsung/exynos_drm_dsim.c
 +++ b/google-modules/display/samsung/exynos_drm_dsim.c
 @@ -24,6 +24,7 @@
@@ -807,7 +841,7 @@ index 065f072f4a6f20353032c9d650990ec7ceb2954f..561137c9298fff007887814dec56d559
  		panel->desc->exynos_panel_func : NULL;
  #endif
 diff --git a/google-modules/display/samsung/exynos_drm_fb.c b/google-modules/display/samsung/exynos_drm_fb.c
-index be522658cfe46f292018845fd26353b92ef03be0..ba7d2a19ef0b71f052944a9f8989efea41bc82a9 100644
+index be52265..ba7d2a1 100644
 --- a/google-modules/display/samsung/exynos_drm_fb.c
 +++ b/google-modules/display/samsung/exynos_drm_fb.c
 @@ -53,6 +53,7 @@ static const struct drm_framebuffer_funcs exynos_drm_fb_funcs = {
@@ -925,7 +959,7 @@ index be522658cfe46f292018845fd26353b92ef03be0..ba7d2a19ef0b71f052944a9f8989efea
  	int i;
  	struct drm_device *dev = old_state->dev;
 diff --git a/google-modules/display/samsung/exynos_drm_gem.c b/google-modules/display/samsung/exynos_drm_gem.c
-index 8b45f590956d233d49fd60e1f04964e20f0d934d..5ecb60bd1b130e12bef13fc3439b951876585bcf 100644
+index 8b45f59..5ecb60b 100644
 --- a/google-modules/display/samsung/exynos_drm_gem.c
 +++ b/google-modules/display/samsung/exynos_drm_gem.c
 @@ -290,14 +290,11 @@ static int exynos_drm_gem_offset(struct drm_device *dev, struct drm_file *filep,
@@ -954,7 +988,7 @@ index 8b45f590956d233d49fd60e1f04964e20f0d934d..5ecb60bd1b130e12bef13fc3439b9518
  	return ret;
  }
 diff --git a/google-modules/display/samsung/exynos_drm_hibernation.c b/google-modules/display/samsung/exynos_drm_hibernation.c
-index eb6744e2c9fd91110388e84446d7d9bc6a23bde2..e1232cab61d1c525cd775365b57336a00986b59f 100644
+index eb6744e..e1232ca 100644
 --- a/google-modules/display/samsung/exynos_drm_hibernation.c
 +++ b/google-modules/display/samsung/exynos_drm_hibernation.c
 @@ -97,7 +97,7 @@ static int exynos_crtc_self_refresh_update(struct drm_crtc *crtc, bool enable, b
@@ -992,7 +1026,7 @@ index eb6744e2c9fd91110388e84446d7d9bc6a23bde2..e1232cab61d1c525cd775365b57336a0
  out_drop_locks:
  	drm_modeset_drop_locks(&ctx);
 diff --git a/google-modules/display/samsung/exynos_drm_plane.c b/google-modules/display/samsung/exynos_drm_plane.c
-index b34b2992bf79a3bf3aa37024b4c1dd1cc2f3bd25..019e50f9e16eb4f653d66bfe066688c4490f2d0f 100644
+index b34b299..019e50f 100644
 --- a/google-modules/display/samsung/exynos_drm_plane.c
 +++ b/google-modules/display/samsung/exynos_drm_plane.c
 @@ -397,7 +397,7 @@ exynos_plane_update_hdr_params(struct exynos_drm_plane_state *exynos_state)
@@ -1023,7 +1057,7 @@ index b34b2992bf79a3bf3aa37024b4c1dd1cc2f3bd25..019e50f9e16eb4f653d66bfe066688c4
  	struct drm_plane_state *old_state = drm_atomic_get_old_plane_state(state, plane);
  
 diff --git a/google-modules/display/samsung/exynos_drm_recovery.c b/google-modules/display/samsung/exynos_drm_recovery.c
-index 6963b9295e8d6a3726c5151e6a0ac3ce6eb239d5..94c200467aabfaf990a3da40c8094fc7c68925c4 100644
+index 6963b92..94c2004 100644
 --- a/google-modules/display/samsung/exynos_drm_recovery.c
 +++ b/google-modules/display/samsung/exynos_drm_recovery.c
 @@ -32,7 +32,7 @@ static void exynos_recovery_handler(struct work_struct *work)
@@ -1045,7 +1079,7 @@ index 6963b9295e8d6a3726c5151e6a0ac3ce6eb239d5..94c200467aabfaf990a3da40c8094fc7
  		ret = -EINVAL;
  	}
 diff --git a/google-modules/display/samsung/exynos_drm_writeback.c b/google-modules/display/samsung/exynos_drm_writeback.c
-index febbb2f9bd93b78d22cc996776cade49b738bdf0..9b8a695d4d22dbdfa797d77bda97ea44cbd39028 100644
+index febbb2f..9b8a695 100644
 --- a/google-modules/display/samsung/exynos_drm_writeback.c
 +++ b/google-modules/display/samsung/exynos_drm_writeback.c
 @@ -221,7 +221,7 @@ static int writeback_atomic_check(struct drm_encoder *encoder,
@@ -1058,7 +1092,7 @@ index febbb2f9bd93b78d22cc996776cade49b738bdf0..9b8a695d4d22dbdfa797d77bda97ea44
  	struct drm_connector_state *state = drm_atomic_get_new_connector_state(atomic_state, connector);
  	struct drm_writeback_connector *wb_conn = conn_to_wb_conn(connector);
 diff --git a/google-modules/display/samsung/exynos_drm_writeback.h b/google-modules/display/samsung/exynos_drm_writeback.h
-index ea6d493fbd3c79b25825ac7809648299758b92c6..a82f8a9f02a7497138eccda4ae653e34e45bddc7 100644
+index ea6d493..a82f8a9 100644
 --- a/google-modules/display/samsung/exynos_drm_writeback.h
 +++ b/google-modules/display/samsung/exynos_drm_writeback.h
 @@ -95,7 +95,7 @@ static inline bool wb_check_job(const struct drm_connector_state *conn_state)
@@ -1070,15 +1104,3 @@ index ea6d493fbd3c79b25825ac7809648299758b92c6..a82f8a9f02a7497138eccda4ae653e34
  void wb_dump(struct drm_printer *p, struct writeback_device *wb);
  
  void writeback_exit_hibernation(struct writeback_device *wb);
-diff --git a/google-modules/display/samsung/Kconfig b/google-modules/display/samsung/Kconfig
-index 6b99dd8..dba1405 100644
---- a/google-modules/display/samsung/Kconfig
-+++ b/google-modules/display/samsung/Kconfig
-@@ -5,6 +5,7 @@ config DRM_SAMSUNG
- 	depends on OF && DRM && (SOC_EXYNOS9820 || SOC_GS101 || SOC_GS201 || SOC_ZUMA)
- 	select DRM_KMS_HELPER
- 	select DRM_DISPLAY_DP_HELPER
-+	select DRM_DISPLAY_DSC_HELPER
- 	select DRM_DISPLAY_HDCP_HELPER
- 	select DRM_DISPLAY_HELPER
- 	select VIDEOMODE_HELPERS

@@ -6,7 +6,7 @@ Subject: [PATCH 14/38] usb: typec: update Google controller and charging
 
 
 diff --git a/google-modules/soc/gs/drivers/usb/dwc3/core-exynos.h b/google-modules/soc/gs/drivers/usb/dwc3/core-exynos.h
-index 17b4cb2b546ee5389d9a688113beb57e3be83f6d..dcea7ce2667c9d43c8a2c7fa110eacde559670da 100644
+index 17b4cb2..dcea7ce 100644
 --- a/google-modules/soc/gs/drivers/usb/dwc3/core-exynos.h
 +++ b/google-modules/soc/gs/drivers/usb/dwc3/core-exynos.h
 @@ -14,7 +14,7 @@
@@ -19,7 +19,7 @@ index 17b4cb2b546ee5389d9a688113beb57e3be83f6d..dcea7ce2667c9d43c8a2c7fa110eacde
  /* Bit fields */
  /* Link Register - LLUCTL */
 diff --git a/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos-otg.c b/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos-otg.c
-index 611b49f3e1354cbe969bc1b2c780d2d9c8abc064..6d2ec210cb985292820cf12450233c94faa8f6cf 100644
+index 611b49f..6d2ec21 100644
 --- a/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos-otg.c
 +++ b/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos-otg.c
 @@ -490,7 +490,7 @@ err1:
@@ -59,7 +59,7 @@ index 611b49f3e1354cbe969bc1b2c780d2d9c8abc064..6d2ec210cb985292820cf12450233c94
  
  	return NOTIFY_OK;
 diff --git a/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.c b/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.c
-index 54bc6a93c1409ee756de5914b528221f1ab69e55..21c1a24111f9bfb8155b5b0ed97abbe4de6ef4af 100644
+index 54bc6a9..21c1a24 100644
 --- a/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.c
 +++ b/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.c
 @@ -258,17 +258,17 @@ static void dwc3_core_config(struct dwc3 *dwc, struct dwc3_exynos *exynos)
@@ -102,7 +102,7 @@ index 54bc6a93c1409ee756de5914b528221f1ab69e55..21c1a24111f9bfb8155b5b0ed97abbe4
  
  	exynos_usbdrd_phy_tune(exynos->dwc->usb2_generic_phy[0], 0);
 diff --git a/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.h b/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.h
-index 1483cccf7394290c161ed8862bb6da5e46bdac7e..1aebf28355651fad72158c372ff3e41e6b70be3a 100644
+index 1483ccc..1aebf28 100644
 --- a/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.h
 +++ b/google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.h
 @@ -28,7 +28,7 @@
@@ -115,7 +115,7 @@ index 1483cccf7394290c161ed8862bb6da5e46bdac7e..1aebf28355651fad72158c372ff3e41e
  
  /* Link Register - LLUCTL */
 diff --git a/google-modules/soc/gs/drivers/usb/host/xhci-exynos.c b/google-modules/soc/gs/drivers/usb/host/xhci-exynos.c
-index 586e50555591f2dd7334785e53d1e4f0c8f9555a..7da80a52b0d75090a49823858a78373946f15b38 100644
+index 586e505..7da80a5 100644
 --- a/google-modules/soc/gs/drivers/usb/host/xhci-exynos.c
 +++ b/google-modules/soc/gs/drivers/usb/host/xhci-exynos.c
 @@ -671,7 +671,7 @@ static int xhci_exynos_probe(struct platform_device *pdev)
@@ -136,12 +136,32 @@ index 586e50555591f2dd7334785e53d1e4f0c8f9555a..7da80a52b0d75090a49823858a783739
  }
  
  static const struct dev_pm_ops xhci_exynos_pm_ops = {
+diff --git a/google-modules/soc/gs/drivers/usb/typec/tcpm/google/tcpci_fusb307.c b/google-modules/soc/gs/drivers/usb/typec/tcpm/google/tcpci_fusb307.c
+index dc28e12..6a356b6 100644
+--- a/google-modules/soc/gs/drivers/usb/typec/tcpm/google/tcpci_fusb307.c
++++ b/google-modules/soc/gs/drivers/usb/typec/tcpm/google/tcpci_fusb307.c
+@@ -776,7 +776,7 @@ static int fusb307b_probe(struct i2c_client *client)
+ 	if (ret < 0)
+ 		goto psy_put;
+ 
+-	chip->wq = kthread_create_worker(0, "wq-tcpm-tcpc");
++	chip->wq = kthread_run_worker(0, "wq-tcpm-tcpc");
+ 	if (IS_ERR_OR_NULL(chip->wq)) {
+ 		ret = PTR_ERR(chip->wq);
+ 		goto teardown_data;
 diff --git a/google-modules/soc/gs/drivers/usb/typec/tcpm/google/tcpci_max77759.c b/google-modules/soc/gs/drivers/usb/typec/tcpm/google/tcpci_max77759.c
-index d9ddc303f37b8e74c48c94fea128aa72978ca67d..3824b8055fe2d264f5db2a28b53fd35fc97ee946 100644
+index d9ddc30..902c9d9 100644
 --- a/google-modules/soc/gs/drivers/usb/typec/tcpm/google/tcpci_max77759.c
 +++ b/google-modules/soc/gs/drivers/usb/typec/tcpm/google/tcpci_max77759.c
-@@ -550,7 +550,7 @@ static int ext_bst_en_gpio_get(struct gpio_chip *gpio, unsigned int offset)
- 	return val & EXT_BST_EN;
+@@ -546,11 +546,13 @@ static int ext_bst_en_gpio_get(struct gpio_chip *gpio, unsigned int offset)
+ 
+ 	ret = max77759_read8(regmap, TCPC_VENDOR_EXTBST_CTRL, &val);
+ 	LOG(LOG_LVL_DEBUG, chip->log, "%s: ret:%d", __func__, ret);
++	if (ret < 0)
++		return ret;
+ 
+-	return val & EXT_BST_EN;
++	return !!(val & EXT_BST_EN);
  }
  
 -static void ext_bst_en_gpio_set(struct gpio_chip *gpio, unsigned int offset, int value)
@@ -149,7 +169,7 @@ index d9ddc303f37b8e74c48c94fea128aa72978ca67d..3824b8055fe2d264f5db2a28b53fd35f
  {
  	int ret;
  	struct max77759_plat *chip = gpiochip_get_data(gpio);
-@@ -559,6 +559,7 @@ static void ext_bst_en_gpio_set(struct gpio_chip *gpio, unsigned int offset, int
+@@ -559,6 +561,7 @@ static void ext_bst_en_gpio_set(struct gpio_chip *gpio, unsigned int offset, int
  	ret = max77759_write8(regmap, TCPC_VENDOR_EXTBST_CTRL, value ? EXT_BST_EN : 0);
  	LOG(LOG_LVL_DEBUG, chip->log,
  	    "%s: TCPC_VENDOR_EXTBST_CTRL value%d ret:%d", __func__, value, ret);
@@ -157,7 +177,7 @@ index d9ddc303f37b8e74c48c94fea128aa72978ca67d..3824b8055fe2d264f5db2a28b53fd35f
  }
  
  static int ext_bst_en_gpio_init(struct max77759_plat *chip)
-@@ -581,7 +582,7 @@ static int ext_bst_en_gpio_init(struct max77759_plat *chip)
+@@ -581,7 +584,7 @@ static int ext_bst_en_gpio_init(struct max77759_plat *chip)
  	dp = of_find_node_by_name(chip->dev->of_node, chip->gpio.label);
  	if (!dp)
  		dev_err(chip->dev, "Failed to find %s DT node\n", chip->gpio.label);
@@ -166,7 +186,7 @@ index d9ddc303f37b8e74c48c94fea128aa72978ca67d..3824b8055fe2d264f5db2a28b53fd35f
  	ret = devm_gpiochip_add_data(chip->dev, &chip->gpio, chip);
  	if (ret)
  		dev_err(chip->dev, "Failed to initialize gpio chip\n");
-@@ -1353,8 +1354,8 @@ static void floating_cable_sink_detected_handler_locked(struct max77759_plat *ch
+@@ -1353,8 +1356,8 @@ static void floating_cable_sink_detected_handler_locked(struct max77759_plat *ch
  	    "floating_cable_or_sink_detected count: %d", chip->floating_cable_or_sink_detected);
  	if (chip->floating_cable_or_sink_detected >= FLOATING_CABLE_OR_SINK_INSTANCE_THRESHOLD) {
  		disable_auto_ultra_low_power_mode(chip, true);
@@ -177,7 +197,7 @@ index d9ddc303f37b8e74c48c94fea128aa72978ca67d..3824b8055fe2d264f5db2a28b53fd35f
  	}
  }
  
-@@ -2539,7 +2540,7 @@ static void reenable_auto_ultra_low_power_mode_work_item(struct kthread_work *wo
+@@ -2539,7 +2542,7 @@ static void reenable_auto_ultra_low_power_mode_work_item(struct kthread_work *wo
  	disable_auto_ultra_low_power_mode(chip, false);
  }
  
@@ -186,7 +206,7 @@ index d9ddc303f37b8e74c48c94fea128aa72978ca67d..3824b8055fe2d264f5db2a28b53fd35f
  										ktime_t time)
  {
  	struct max77759_plat *chip = container_of(alarm, struct max77759_plat,
-@@ -2555,7 +2556,7 @@ static enum alarmtimer_restart reenable_auto_ultra_low_power_mode_alarm_handler(
+@@ -2555,7 +2558,7 @@ static enum alarmtimer_restart reenable_auto_ultra_low_power_mode_alarm_handler(
  	pm_wakeup_event(chip->dev, PD_ACTIVITY_TIMEOUT_MS);
  
  exit:
@@ -195,7 +215,7 @@ index d9ddc303f37b8e74c48c94fea128aa72978ca67d..3824b8055fe2d264f5db2a28b53fd35f
  }
  
  static void max_tcpci_check_contaminant(struct tcpci *tcpci, struct tcpci_data *tdata)
-@@ -2638,7 +2639,7 @@ static void aicl_check_alarm_work_item(struct kthread_work *work)
+@@ -2638,7 +2641,7 @@ static void aicl_check_alarm_work_item(struct kthread_work *work)
  		update_compliance_warnings(chip, COMPLIANCE_WARNING_INPUT_POWER_LIMITED, true);
  }
  
@@ -204,7 +224,7 @@ index d9ddc303f37b8e74c48c94fea128aa72978ca67d..3824b8055fe2d264f5db2a28b53fd35f
  {
  	struct max77759_plat *chip = container_of(alarm, struct max77759_plat, aicl_check_alarm);
  
-@@ -2646,7 +2647,6 @@ static enum alarmtimer_restart aicl_check_alarm_handler(struct alarm *alarm, kti
+@@ -2646,7 +2649,6 @@ static enum alarmtimer_restart aicl_check_alarm_handler(struct alarm *alarm, kti
  	kthread_queue_work(chip->wq, &chip->aicl_check_alarm_work);
  	pm_wakeup_event(chip->dev, AICL_CHECK_MS);
  
@@ -212,7 +232,7 @@ index d9ddc303f37b8e74c48c94fea128aa72978ca67d..3824b8055fe2d264f5db2a28b53fd35f
  }
  
  static int max77759_aicl_active_cb(struct gvotable_election *el, const char *reason, void *value)
-@@ -2658,7 +2658,7 @@ static int max77759_aicl_active_cb(struct gvotable_election *el, const char *rea
+@@ -2658,7 +2660,7 @@ static int max77759_aicl_active_cb(struct gvotable_election *el, const char *rea
  
  	if (is_aicl_limited(chip)) {
  		/* Recheck after AICL_CHECK_MS */
@@ -221,8 +241,17 @@ index d9ddc303f37b8e74c48c94fea128aa72978ca67d..3824b8055fe2d264f5db2a28b53fd35f
  	} else {
  		alarm_cancel(&chip->aicl_check_alarm);
  		kthread_cancel_work_sync(&chip->aicl_check_alarm_work);
+@@ -2879,7 +2881,7 @@ static int max77759_probe(struct i2c_client *client)
+ 		chip->frs = true;
+ 	}
+ 
+-	chip->wq = kthread_create_worker(0, "wq-tcpm-tcpc");
++	chip->wq = kthread_run_worker(0, "wq-tcpm-tcpc");
+ 	if (IS_ERR_OR_NULL(chip->wq)) {
+ 		ret = PTR_ERR(chip->wq);
+ 		goto teardown_data;
 diff --git a/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usb_psy.c b/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usb_psy.c
-index 87f575d1329139dcc2570bea7d09abd5b08e1292..c609a0e7500e25ee4f949b942dc01baa7456d21c 100644
+index 87f575d..c4bac24 100644
 --- a/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usb_psy.c
 +++ b/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usb_psy.c
 @@ -134,7 +134,7 @@ struct usb_psy_data {
@@ -263,6 +292,15 @@ index 87f575d1329139dcc2570bea7d09abd5b08e1292..c609a0e7500e25ee4f949b942dc01baa
  }
  
  void *usb_psy_setup(struct i2c_client *client, struct logbuffer *log,
+@@ -780,7 +779,7 @@ void *usb_psy_setup(struct i2c_client *client, struct logbuffer *log,
+ 	usb->non_compliant_bc12_callback = callback;
+ 	usb->first_sdp_timeout = true;
+ 
+-	usb->usb_type_wq = kthread_create_worker(0, "wq-tcpm-usb-psy-usb-type");
++	usb->usb_type_wq = kthread_run_worker(0, "wq-tcpm-usb-psy-usb-type");
+ 	if (IS_ERR_OR_NULL(usb->usb_type_wq)) {
+ 		dev_err(&client->dev, "wq-tcpm-usb-psy-usb-type failed to create\n");
+ 		return usb->usb_type_wq;
 @@ -809,7 +808,7 @@ void *usb_psy_setup(struct i2c_client *client, struct logbuffer *log,
  	usb->main_chg_psy_name = of_get_property(dn, "main-chg-psy-name", NULL);
  
@@ -272,8 +310,17 @@ index 87f575d1329139dcc2570bea7d09abd5b08e1292..c609a0e7500e25ee4f949b942dc01baa
  	usb->usb_psy = power_supply_register(dev, &usb_psy_desc, &usb_cfg);
  	if (IS_ERR(usb->usb_psy)) {
  		dev_err(dev, "usb: Power supply register failed");
+@@ -883,7 +882,7 @@ void *usb_psy_setup(struct i2c_client *client, struct logbuffer *log,
+ 	gvotable_set_vote2str(usb->dead_battery_el, gvotable_v2s_uint);
+ 	gvotable_set_default(usb->dead_battery_el, (void *)1);
+ 
+-	usb->wq = kthread_create_worker(0, "wq-tcpm-usb-psy");
++	usb->wq = kthread_run_worker(0, "wq-tcpm-usb-psy");
+ 	if (IS_ERR_OR_NULL(usb->wq)) {
+ 		ret = usb->wq;
+ 		goto unreg_dead_battery_el;
 diff --git a/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usbc_cooling_dev.c b/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usbc_cooling_dev.c
-index 8183f287b40554b51038b77d717ffab3b74d85bb..64b27c8633384d7ab3ceece2b23dbc04cf643bc9 100644
+index 8183f28..64b27c8 100644
 --- a/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usbc_cooling_dev.c
 +++ b/google-modules/soc/gs/drivers/usb/typec/tcpm/google/usbc_cooling_dev.c
 @@ -338,8 +338,8 @@ static void usb_cdev_work(struct work_struct *work)

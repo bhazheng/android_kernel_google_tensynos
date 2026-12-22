@@ -5,7 +5,7 @@ Subject: [PATCH 15/38] gpu: exynos: update G2D fence handling
 
 
 diff --git a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_drv.c b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_drv.c
-index cb3558580e9ff47a20660a1cdc41edcf7c414e46..75e18290848a516a5ecad2d9cb077c5f6b2a015f 100644
+index cb35585..75e1829 100644
 --- a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_drv.c
 +++ b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_drv.c
 @@ -64,7 +64,7 @@ static int g2d_update_priority(struct g2d_context *ctx, enum g2d_priority priori
@@ -24,7 +24,7 @@ index cb3558580e9ff47a20660a1cdc41edcf7c414e46..75e18290848a516a5ecad2d9cb077c5f
 -MODULE_IMPORT_NS(DMA_BUF);
 +MODULE_IMPORT_NS("DMA_BUF");
 diff --git a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_fence.c b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_fence.c
-index ddbbaa005a7cb592de0a345874ad27f4f0ffa479..482fe5bd12a07c7fa8f2516e32ce5dc774282601 100644
+index ddbbaa0..482fe5b 100644
 --- a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_fence.c
 +++ b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_fence.c
 @@ -17,7 +17,7 @@
@@ -72,7 +72,7 @@ index ddbbaa005a7cb592de0a345874ad27f4f0ffa479..482fe5bd12a07c7fa8f2516e32ce5dc7
  	if (err) {
  		char name[32];
 diff --git a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c
-index fc02346db86e59e58b11f960798071d94377b885..abf0f3c446517f41d72d832bded2d214b89088a8 100644
+index fc02346..e20a9d5 100644
 --- a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c
 +++ b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c
 @@ -105,7 +105,7 @@ static void g2d_finish_task(struct g2d_device *g2d_dev,
@@ -93,3 +93,18 @@ index fc02346db86e59e58b11f960798071d94377b885..abf0f3c446517f41d72d832bded2d214
  
  	if (g2d_task_has_error_fence(task))
  		goto err_fence;
+@@ -530,12 +530,14 @@ int g2d_create_tasks(struct g2d_device *g2d_dev)
+ 		return PTR_ERR(g2d_dev->completion_workq);
+ 
+ 	sched_setscheduler_nocheck(g2d_dev->completion_workq->task, SCHED_FIFO, &param[0]);
++	wake_up_process(g2d_dev->completion_workq->task);
+ 
+ 	g2d_dev->schedule_workq = kthread_create_worker(0, "g2d_scheduler");
+ 	if (IS_ERR(g2d_dev->schedule_workq))
+ 		return PTR_ERR(g2d_dev->schedule_workq);
+ 
+ 	sched_setscheduler_nocheck(g2d_dev->schedule_workq->task, SCHED_FIFO, &param[1]);
++	wake_up_process(g2d_dev->schedule_workq->task);
+ 
+ 	for (i = 0; i < G2D_MAX_JOBS; i++) {
+ 		task = g2d_create_task(g2d_dev, i);

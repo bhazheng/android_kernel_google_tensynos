@@ -6,10 +6,10 @@ Subject: [PATCH 32/38] input: synaptics: use atomic bridges and avoid macro
 
 
 diff --git a/google-modules/touch/synaptics/syna_c10/syna_tcm2.c b/google-modules/touch/synaptics/syna_c10/syna_tcm2.c
-index 90e183f5503c52ce77cce4345a61fb4c8afa227f..a71d087753afb4bb360a53423f6798aaa0006e26 100644
+index 90e183f..4b931d1 100644
 --- a/google-modules/touch/synaptics/syna_c10/syna_tcm2.c
 +++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2.c
-@@ -2744,7 +2744,8 @@ static bool syna_bridge_is_lp_mode(struct drm_connector *connector)
+@@ -2744,20 +2744,22 @@ static bool syna_bridge_is_lp_mode(struct drm_connector *connector)
  	return false;
  }
  
@@ -18,8 +18,11 @@ index 90e183f5503c52ce77cce4345a61fb4c8afa227f..a71d087753afb4bb360a53423f6798aa
 +		struct drm_atomic_commit *state)
  {
  	struct syna_tcm *tcm =
- 			container_of(bridge, struct syna_tcm, panel_bridge);
-@@ -2754,7 +2755,8 @@ static void syna_panel_bridge_enable(struct drm_bridge *bridge)
+-			container_of(bridge, struct syna_tcm, panel_bridge);
++			container_of(bridge, struct syna_panel_bridge, bridge)->tcm;
+ 
+ 	LOGD("%s\n", __func__);
+ 	if (!tcm ->is_panel_lp_mode)
  		syna_set_bus_ref(tcm, SYNA_BUS_REF_SCREEN_ON, true);
  }
  
@@ -28,8 +31,21 @@ index 90e183f5503c52ce77cce4345a61fb4c8afa227f..a71d087753afb4bb360a53423f6798aa
 +		struct drm_atomic_commit *state)
  {
  	struct syna_tcm *tcm =
- 			container_of(bridge, struct syna_tcm, panel_bridge);
-@@ -2816,9 +2818,13 @@ static void syna_panel_bridge_mode_set(struct drm_bridge *bridge,
+-			container_of(bridge, struct syna_tcm, panel_bridge);
++			container_of(bridge, struct syna_panel_bridge, bridge)->tcm;
+ 
+ 	if (bridge->encoder && bridge->encoder->crtc) {
+ 		const struct drm_crtc_state *crtc_state = bridge->encoder->crtc->state;
+@@ -2775,7 +2777,7 @@ static void syna_panel_bridge_mode_set(struct drm_bridge *bridge,
+ 				       const struct drm_display_mode *adjusted_mode)
+ {
+ 	struct syna_tcm *tcm =
+-			container_of(bridge, struct syna_tcm, panel_bridge);
++			container_of(bridge, struct syna_panel_bridge, bridge)->tcm;
+ 
+ 	LOGD("%s\n", __func__);
+ 
+@@ -2816,19 +2818,30 @@ static void syna_panel_bridge_mode_set(struct drm_bridge *bridge,
  	}
  }
  
@@ -45,8 +61,71 @@ index 90e183f5503c52ce77cce4345a61fb4c8afa227f..a71d087753afb4bb360a53423f6798aa
  	.mode_set = syna_panel_bridge_mode_set,
  };
  
+ static int syna_register_panel_bridge(struct syna_tcm *tcm)
+ {
++	struct syna_panel_bridge *pbridge;
++
++	pbridge = devm_drm_bridge_alloc(&tcm->pdev->dev, struct syna_panel_bridge,
++					bridge, &panel_bridge_funcs);
++	if (IS_ERR(pbridge))
++		return PTR_ERR(pbridge);
++	pbridge->tcm = tcm;
++	tcm->panel_bridge = &pbridge->bridge;
+ #ifdef CONFIG_OF
+-	tcm->panel_bridge.of_node = tcm->pdev->dev.parent->of_node;
++	tcm->panel_bridge->of_node = tcm->pdev->dev.parent->of_node;
+ #endif
+-	tcm->panel_bridge.funcs = &panel_bridge_funcs;
+-	drm_bridge_add(&tcm->panel_bridge);
++	drm_bridge_add(tcm->panel_bridge);
+ 
+ 	return 0;
+ }
+@@ -2837,6 +2850,8 @@ static void syna_unregister_panel_bridge(struct drm_bridge *bridge)
+ {
+ 	struct drm_bridge *node;
+ 
++	if (!bridge)
++		return;
+ 	drm_bridge_remove(bridge);
+ 
+ 	if (!bridge->dev) /* not attached */
+@@ -3365,7 +3380,7 @@ static void syna_dev_remove(struct platform_device *pdev)
+ #endif
+ 
+ #if defined(USE_DRM_BRIDGE)
+-	syna_unregister_panel_bridge(&tcm->panel_bridge);
++	syna_unregister_panel_bridge(tcm->panel_bridge);
+ #elif defined(ENABLE_DISP_NOTIFIER)
+ #if defined(USE_DRM_PANEL_NOTIFIER)
+ 	if (active_panel)
+diff --git a/google-modules/touch/synaptics/syna_c10/syna_tcm2.h b/google-modules/touch/synaptics/syna_c10/syna_tcm2.h
+index d013eb4..461bc8e 100644
+--- a/google-modules/touch/synaptics/syna_c10/syna_tcm2.h
++++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2.h
+@@ -438,6 +438,11 @@ struct syna_health_check {
+  *
+  * The structure defines the kernel specific data in linux-based driver
+  */
++struct syna_panel_bridge {
++	struct drm_bridge bridge;
++	struct syna_tcm *tcm;
++};
++
+ struct syna_tcm {
+ 
+ 	/* TouchComm device core context */
+@@ -570,7 +575,7 @@ struct syna_tcm {
+ 	u8 next_enable_fw_palm;
+ 
+ #if defined(USE_DRM_BRIDGE)
+-	struct drm_bridge panel_bridge;
++	struct drm_bridge *panel_bridge;
+ 	struct drm_connector *connector;
+ 	bool is_panel_lp_mode;
+ #endif
 diff --git a/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_i2c.c b/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_i2c.c
-index 9826ee7af8e0349bb96b0a04a19b8b447724eb6a..3014f3fd969b488ab2924337396caa7df242399b 100644
+index 9826ee7..3014f3f 100644
 --- a/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_i2c.c
 +++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_i2c.c
 @@ -126,7 +126,8 @@ static int syna_i2c_request_gpio(int gpio, bool config, int dir,
@@ -60,7 +139,7 @@ index 9826ee7af8e0349bb96b0a04a19b8b447724eb6a..3014f3fd969b488ab2924337396caa7d
  		retval = gpio_request(gpio, label);
  #endif
 diff --git a/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_spi.c b/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_spi.c
-index fedbafbaa283fbc3cb60dd245d231469433c9b18..0abf3121e29f1db6200a26621a28c4ddc8df8bfb 100644
+index fedbafb..0abf312 100644
 --- a/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_spi.c
 +++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_spi.c
 @@ -134,7 +134,8 @@ static int syna_spi_request_gpio(int gpio, bool config, int dir,
@@ -74,7 +153,7 @@ index fedbafbaa283fbc3cb60dd245d231469433c9b18..0abf3121e29f1db6200a26621a28c4dd
  		retval = gpio_request(gpio, label);
  #endif
 diff --git a/google-modules/touch/synaptics/syna_c10/syna_tcm2_runtime.h b/google-modules/touch/synaptics/syna_c10/syna_tcm2_runtime.h
-index e26a162fe34acc98a74908eef659cb2352842c79..0485a05af74e483034fa451595e1cc8aa6e05497 100644
+index e26a162..0485a05 100644
 --- a/google-modules/touch/synaptics/syna_c10/syna_tcm2_runtime.h
 +++ b/google-modules/touch/synaptics/syna_c10/syna_tcm2_runtime.h
 @@ -139,15 +139,19 @@ extern struct device *syna_request_managed_device(void);

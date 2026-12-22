@@ -4,8 +4,52 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 11/38] soc: google: adapt power management and debug drivers
 
 
+diff --git a/google-modules/soc/gs/drivers/soc/google/acpm/acpm_ipc.c b/google-modules/soc/gs/drivers/soc/google/acpm/acpm_ipc.c
+index cdbf541..60d9ea9 100644
+--- a/google-modules/soc/gs/drivers/soc/google/acpm/acpm_ipc.c
++++ b/google-modules/soc/gs/drivers/soc/google/acpm/acpm_ipc.c
+@@ -591,15 +591,20 @@ EXPORT_SYMBOL_GPL(acpm_ipc_send_data_sync);
+ #define arch_irq_stat() 0
+ #endif
+ 
+-extern int nr_irqs;
++static unsigned int irq_info_nr;
+ 
+ static void acpm_alloc_irq_info(bool usage)
+ {
+ 	kfree(irq_info);
+-	if (usage)
+-		irq_info = kcalloc(nr_irqs, sizeof(struct cpu_irq_info), GFP_KERNEL);
+-	else
++	if (usage) {
++		irq_info_nr = irq_get_nr_irqs();
++		irq_info = kcalloc(irq_info_nr, sizeof(struct cpu_irq_info), GFP_KERNEL);
++		if (!irq_info)
++			irq_info_nr = 0;
++	} else {
+ 		irq_info = NULL;
++		irq_info_nr = 0;
++	}
+ }
+ 
+ static void cpu_irq_info_dump(u32 retry)
+@@ -645,12 +650,12 @@ static void cpu_irq_info_dump(u32 retry)
+ 		else
+ 			name = "???";
+ 
+-		if (irq_info && retry == 1) {
++		if (irq_info && i < irq_info_nr && retry == 1) {
+ 			irq_info[i].irq_num = i;
+ 			irq_info[i].hwirq_num = desc->irq_data.hwirq;
+ 			irq_info[i].irq_stat = irq_cnt;
+ 			irq_info[i].name = name;
+-		} else if (irq_info && retry == 5) {
++		} else if (irq_info && i < irq_info_nr && retry == 5) {
+ 			delta = irq_cnt - irq_info[i].irq_stat;
+ 			if (delta > 0) {
+ 				pr_info("irq-%-4d(hwirq-%-3d) delta of irqs: %8u %s\n",
 diff --git a/google-modules/soc/gs/drivers/soc/google/debug/debug-snapshot-log.c b/google-modules/soc/gs/drivers/soc/google/debug/debug-snapshot-log.c
-index 8432935f094c2a1dfc0504b2b720862d208338fa..0cae89a6f0bac50cf209b4c14326d41efb8602e0 100644
+index 8432935..0cae89a 100644
 --- a/google-modules/soc/gs/drivers/soc/google/debug/debug-snapshot-log.c
 +++ b/google-modules/soc/gs/drivers/soc/google/debug/debug-snapshot-log.c
 @@ -317,7 +317,7 @@ static void dbg_snapshot_task(int cpu, struct task_struct *v_task)
@@ -27,7 +71,7 @@ index 8432935f094c2a1dfc0504b2b720862d208338fa..0cae89a6f0bac50cf209b4c14326d41e
  	dss_log->acpm[i].data = data;
  }
 diff --git a/google-modules/soc/gs/drivers/soc/google/debug/etm2dram.c b/google-modules/soc/gs/drivers/soc/google/debug/etm2dram.c
-index 0df5bbc2e6c003ff34faa2b17bb1da260f039036..91bf0cc6f63ee3520a14190db06dd264aa17cd29 100644
+index 0df5bbc..91bf0cc 100644
 --- a/google-modules/soc/gs/drivers/soc/google/debug/etm2dram.c
 +++ b/google-modules/soc/gs/drivers/soc/google/debug/etm2dram.c
 @@ -19,6 +19,7 @@
@@ -39,7 +83,7 @@ index 0df5bbc2e6c003ff34faa2b17bb1da260f039036..91bf0cc6f63ee3520a14190db06dd264
  #include <soc/google/exynos-adv-tracer.h>
  
 diff --git a/google-modules/soc/gs/drivers/soc/google/debug/exynos-adv-tracer.c b/google-modules/soc/gs/drivers/soc/google/debug/exynos-adv-tracer.c
-index ef5720b3f455887bffffed43d782235db9a8642c..791ea06237f8bc3e5a2d43bbe6f103ac933f28df 100644
+index ef5720b..791ea06 100644
 --- a/google-modules/soc/gs/drivers/soc/google/debug/exynos-adv-tracer.c
 +++ b/google-modules/soc/gs/drivers/soc/google/debug/exynos-adv-tracer.c
 @@ -42,7 +42,6 @@ static void adv_tracer_ipc_sscd_release(struct device *dev)
@@ -70,7 +114,7 @@ index ef5720b3f455887bffffed43d782235db9a8642c..791ea06237f8bc3e5a2d43bbe6f103ac
  #endif
  
 diff --git a/google-modules/soc/gs/drivers/soc/google/debug/exynos-coresight-etm.c b/google-modules/soc/gs/drivers/soc/google/debug/exynos-coresight-etm.c
-index ebf8c89fcef9f93ae644a363dc2cdf2edcb3fc2a..b5e95a5849c4f83f698e7657d010b6bfd6668ef8 100644
+index ebf8c89..b5e95a5 100644
 --- a/google-modules/soc/gs/drivers/soc/google/debug/exynos-coresight-etm.c
 +++ b/google-modules/soc/gs/drivers/soc/google/debug/exynos-coresight-etm.c
 @@ -869,7 +869,7 @@ static DEVICE_ATTR_RO(port_status);
@@ -92,7 +136,7 @@ index ebf8c89fcef9f93ae644a363dc2cdf2edcb3fc2a..b5e95a5849c4f83f698e7657d010b6bf
  	NULL,
  };
 diff --git a/google-modules/soc/gs/drivers/soc/google/debug/exynos-ehld.c b/google-modules/soc/gs/drivers/soc/google/debug/exynos-ehld.c
-index 2cd142e135de2331135fdd1b40d62d56da1a93ce..44a57a70111e078cba812fdd66110618db4d3b7c 100644
+index 2cd142e..44a57a7 100644
 --- a/google-modules/soc/gs/drivers/soc/google/debug/exynos-ehld.c
 +++ b/google-modules/soc/gs/drivers/soc/google/debug/exynos-ehld.c
 @@ -336,8 +336,7 @@ static int exynos_ehld_start_cpu(unsigned int cpu)
@@ -115,7 +159,7 @@ index 2cd142e135de2331135fdd1b40d62d56da1a93ce..44a57a70111e078cba812fdd66110618
  		ehld_info(0, "%s: cpu%u - enabled: %llu, running: %llu, total: %llu\n",
  				__func__, cpu, enabled, running, total);
 diff --git a/google-modules/soc/gs/drivers/soc/google/debug/sjtag-driver.c b/google-modules/soc/gs/drivers/soc/google/debug/sjtag-driver.c
-index ef28dd286d4bd6ae567284e62d5a3d09e1dbb1e7..02722776d0969fa6e7062e2ea37ad33f4f859f61 100644
+index ef28dd2..0272277 100644
 --- a/google-modules/soc/gs/drivers/soc/google/debug/sjtag-driver.c
 +++ b/google-modules/soc/gs/drivers/soc/google/debug/sjtag-driver.c
 @@ -4,6 +4,7 @@
@@ -127,7 +171,7 @@ index ef28dd286d4bd6ae567284e62d5a3d09e1dbb1e7..02722776d0969fa6e7062e2ea37ad33f
  #include <linux/kernel.h>
  #include <linux/module.h>
 diff --git a/google-modules/soc/gs/drivers/soc/google/exynos-cpupm.c b/google-modules/soc/gs/drivers/soc/google/exynos-cpupm.c
-index 647a4efc2d6295f8be4f3948b0b6be57845606d0..23f75cb9c6ed62be84389e8d165a079857617c2a 100644
+index 647a4ef..23f75cb 100644
 --- a/google-modules/soc/gs/drivers/soc/google/exynos-cpupm.c
 +++ b/google-modules/soc/gs/drivers/soc/google/exynos-cpupm.c
 @@ -1242,7 +1242,7 @@ static int exynos_cpupm_mode_init(struct platform_device *pdev)
@@ -140,7 +184,7 @@ index 647a4efc2d6295f8be4f3948b0b6be57845606d0..23f75cb9c6ed62be84389e8d165a0798
  		ret = of_property_read_u32(dn, "target-residency",
  					   &mode->target_residency);
 diff --git a/google-modules/soc/gs/drivers/soc/google/exynos-dm.c b/google-modules/soc/gs/drivers/soc/google/exynos-dm.c
-index 3455d6a288089beece396ee2c0e5b8ea90c51392..dcd728bfa5861b459b9f1d37d59ec4d15a9f2a48 100644
+index 3455d6a..dcd728b 100644
 --- a/google-modules/soc/gs/drivers/soc/google/exynos-dm.c
 +++ b/google-modules/soc/gs/drivers/soc/google/exynos-dm.c
 @@ -335,7 +335,7 @@ static int exynos_dm_parse_dt(struct device_node *np, struct exynos_dm_device *d
@@ -171,7 +215,7 @@ index 3455d6a288089beece396ee2c0e5b8ea90c51392..dcd728bfa5861b459b9f1d37d59ec4d1
  			EXYNOS_DM_TYPE_NAME_LEN);
  
 diff --git a/google-modules/soc/gs/drivers/soc/google/exynos-pm.c b/google-modules/soc/gs/drivers/soc/google/exynos-pm.c
-index eb68071b3e894061fede3beb4834e04dbbd90125..6fe216e4be0265e11d9234f59b154654bf44017d 100644
+index eb68071..6fe216e 100644
 --- a/google-modules/soc/gs/drivers/soc/google/exynos-pm.c
 +++ b/google-modules/soc/gs/drivers/soc/google/exynos-pm.c
 @@ -273,7 +273,7 @@ static void exynos_wakeup_sys_powerdown(enum sys_powerdown mode, bool early_wake
@@ -234,7 +278,7 @@ index eb68071b3e894061fede3beb4834e04dbbd90125..6fe216e4be0265e11d9234f59b154654
  		.name = "exynos-pm",
  		.of_match_table = of_exynos_pm_match,
 diff --git a/google-modules/soc/gs/drivers/soc/google/exynos-seclog.c b/google-modules/soc/gs/drivers/soc/google/exynos-seclog.c
-index f3f5b0c13f0da0d6c77316559c24bcbb02f3a74d..d7eeef0593609d572ae2bda10246ccb327d4332c 100644
+index f3f5b0c..d7eeef0 100644
 --- a/google-modules/soc/gs/drivers/soc/google/exynos-seclog.c
 +++ b/google-modules/soc/gs/drivers/soc/google/exynos-seclog.c
 @@ -198,20 +198,6 @@ static irqreturn_t exynos_seclog_irq_handler(int irq, void *dev_id)
@@ -259,7 +303,7 @@ index f3f5b0c13f0da0d6c77316559c24bcbb02f3a74d..d7eeef0593609d572ae2bda10246ccb3
  static int exynos_seclog_probe(struct platform_device *pdev)
  {
 diff --git a/google-modules/soc/gs/drivers/soc/google/gsa/gsa_gsc.c b/google-modules/soc/gs/drivers/soc/google/gsa/gsa_gsc.c
-index 1bd45f90fa6e8722b148c98babbbdf25df45a2c0..f8b68f5c0a422a4d9abf2de9051331b6ea94c291 100644
+index 1bd45f9..48aa5f7 100644
 --- a/google-modules/soc/gs/drivers/soc/google/gsa/gsa_gsc.c
 +++ b/google-modules/soc/gs/drivers/soc/google/gsa/gsa_gsc.c
 @@ -373,7 +373,7 @@ static int gsa_gsc_probe(struct platform_device *pdev)
@@ -271,8 +315,17 @@ index 1bd45f90fa6e8722b148c98babbbdf25df45a2c0..f8b68f5c0a422a4d9abf2de9051331b6
  	if (ret) {
  		dev_err(dev, "devm_gpio_request failed (%d)\n", ret);
  		return ret;
+@@ -382,7 +382,7 @@ static int gsa_gsc_probe(struct platform_device *pdev)
+ 	ret = devm_request_irq(dev,
+ 			       gpio_to_irq(s->ctdl_ap_irq),
+ 			       gsc_irq_handler,
+-			       IRQF_TRIGGER_RISING | IRQF_ONESHOT,
++			       IRQF_TRIGGER_RISING,
+ 			       dev_name(dev), s);
+ 	if (ret) {
+ 		dev_err(s->dev, "devm_request_irq failed (%d)\n", ret);
 diff --git a/google-modules/soc/gs/drivers/soc/google/hardlockup-debug.c b/google-modules/soc/gs/drivers/soc/google/hardlockup-debug.c
-index 12aa0803788dba8b3b507d1bc16f1d6c2c287cca..38b543929b0ecd722e6b4485a6a77e394f3c09c5 100644
+index 12aa080..38b5439 100644
 --- a/google-modules/soc/gs/drivers/soc/google/hardlockup-debug.c
 +++ b/google-modules/soc/gs/drivers/soc/google/hardlockup-debug.c
 @@ -23,6 +23,7 @@
@@ -333,7 +386,7 @@ index 12aa0803788dba8b3b507d1bc16f1d6c2c287cca..38b543929b0ecd722e6b4485a6a77e39
 -MODULE_IMPORT_NS(MINIDUMP);
 +MODULE_IMPORT_NS("MINIDUMP");
 diff --git a/google-modules/soc/gs/drivers/soc/google/hardlockup-watchdog.c b/google-modules/soc/gs/drivers/soc/google/hardlockup-watchdog.c
-index 7d7dd5092ef9d03aff8bb4dc4c9e83958c863bce..d90d0100fe5019e57bbd9aee55825f38577917b9 100644
+index 7d7dd50..d90d010 100644
 --- a/google-modules/soc/gs/drivers/soc/google/hardlockup-watchdog.c
 +++ b/google-modules/soc/gs/drivers/soc/google/hardlockup-watchdog.c
 @@ -228,8 +228,7 @@ static void hardlockup_watchdog_enable(unsigned int cpu)
@@ -347,7 +400,7 @@ index 7d7dd5092ef9d03aff8bb4dc4c9e83958c863bce..d90d0100fe5019e57bbd9aee55825f38
  
  	/* Initialize timestamp */
 diff --git a/google-modules/soc/gs/drivers/watchdog/s3c2410_wdt.c b/google-modules/soc/gs/drivers/watchdog/s3c2410_wdt.c
-index d88204f7468ce7eaeb8df00890df60c555aa1396..57b79b48ff20089a8eb396777b13c0128353ffde 100644
+index d88204f..57b79b4 100644
 --- a/google-modules/soc/gs/drivers/watchdog/s3c2410_wdt.c
 +++ b/google-modules/soc/gs/drivers/watchdog/s3c2410_wdt.c
 @@ -1445,7 +1445,7 @@ static int s3c2410wdt_dev_resume(struct device *dev)
@@ -404,47 +457,3 @@ index d88204f7468ce7eaeb8df00890df60c555aa1396..57b79b48ff20089a8eb396777b13c012
  	if (wdt->drv_data->pmu_reset_func &&
  	    wdt->drv_data->pmu_reset_func(wdt, true) < 0)
  		return;
-diff --git a/google-modules/soc/gs/drivers/soc/google/acpm/acpm_ipc.c b/google-modules/soc/gs/drivers/soc/google/acpm/acpm_ipc.c
-index cdbf541..60d9ea9 100644
---- a/google-modules/soc/gs/drivers/soc/google/acpm/acpm_ipc.c
-+++ b/google-modules/soc/gs/drivers/soc/google/acpm/acpm_ipc.c
-@@ -591,15 +591,20 @@ EXPORT_SYMBOL_GPL(acpm_ipc_send_data_sync);
- #define arch_irq_stat() 0
- #endif
- 
--extern int nr_irqs;
-+static unsigned int irq_info_nr;
- 
- static void acpm_alloc_irq_info(bool usage)
- {
- 	kfree(irq_info);
--	if (usage)
--		irq_info = kcalloc(nr_irqs, sizeof(struct cpu_irq_info), GFP_KERNEL);
--	else
-+	if (usage) {
-+		irq_info_nr = irq_get_nr_irqs();
-+		irq_info = kcalloc(irq_info_nr, sizeof(struct cpu_irq_info), GFP_KERNEL);
-+		if (!irq_info)
-+			irq_info_nr = 0;
-+	} else {
- 		irq_info = NULL;
-+		irq_info_nr = 0;
-+	}
- }
- 
- static void cpu_irq_info_dump(u32 retry)
-@@ -645,12 +650,12 @@ static void cpu_irq_info_dump(u32 retry)
- 		else
- 			name = "???";
- 
--		if (irq_info && retry == 1) {
-+		if (irq_info && i < irq_info_nr && retry == 1) {
- 			irq_info[i].irq_num = i;
- 			irq_info[i].hwirq_num = desc->irq_data.hwirq;
- 			irq_info[i].irq_stat = irq_cnt;
- 			irq_info[i].name = name;
--		} else if (irq_info && retry == 5) {
-+		} else if (irq_info && i < irq_info_nr && retry == 5) {
- 			delta = irq_cnt - irq_info[i].irq_stat;
- 			if (delta > 0) {
- 				pr_info("irq-%-4d(hwirq-%-3d) delta of irqs: %8u %s\n",

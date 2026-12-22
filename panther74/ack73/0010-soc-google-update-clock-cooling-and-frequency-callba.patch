@@ -6,7 +6,7 @@ Subject: [PATCH 10/38] soc: google: update clock, cooling and frequency
 
 
 diff --git a/google-modules/soc/gs/drivers/bts/exynos-bts.c b/google-modules/soc/gs/drivers/bts/exynos-bts.c
-index 6f0090bfce63966fad18f39d87ad0b06731229ac..4e5f6c2b9e6a4ebe97103fa9385898b8a1537daa 100644
+index 6f0090b..4e5f6c2 100644
 --- a/google-modules/soc/gs/drivers/bts/exynos-bts.c
 +++ b/google-modules/soc/gs/drivers/bts/exynos-bts.c
 @@ -1335,12 +1335,12 @@ int exynos_bts_debugfs_init(void)
@@ -59,7 +59,7 @@ index 6f0090bfce63966fad18f39d87ad0b06731229ac..4e5f6c2b9e6a4ebe97103fa9385898b8
  	platform_set_drvdata(pdev, NULL);
  }
 diff --git a/google-modules/soc/gs/drivers/clk/gs/composite.c b/google-modules/soc/gs/drivers/clk/gs/composite.c
-index 2b6d6d133bd6185a8ba03e51b009f771ea95efec..700dcde88608ca4674863669ff794a241b780815 100644
+index 2b6d6d1..700dcde 100644
 --- a/google-modules/soc/gs/drivers/clk/gs/composite.c
 +++ b/google-modules/soc/gs/drivers/clk/gs/composite.c
 @@ -222,6 +222,16 @@ static long samsung_pll_round_rate(struct clk_hw *hw,
@@ -182,7 +182,7 @@ index 2b6d6d133bd6185a8ba03e51b009f771ea95efec..700dcde88608ca4674863669ff794a24
  };
  
 diff --git a/google-modules/soc/gs/drivers/cpufreq/exynos-acme.c b/google-modules/soc/gs/drivers/cpufreq/exynos-acme.c
-index e23b0528c8e5710f5f03e54d166be2ef80338356..d5af68ccffb31bd0ab8dff64e3a9d118c18d0e9d 100644
+index e23b052..d5af68c 100644
 --- a/google-modules/soc/gs/drivers/cpufreq/exynos-acme.c
 +++ b/google-modules/soc/gs/drivers/cpufreq/exynos-acme.c
 @@ -286,7 +286,7 @@ static int exynos_cpufreq_verify(struct cpufreq_policy_data *new_policy)
@@ -240,7 +240,7 @@ index e23b0528c8e5710f5f03e54d166be2ef80338356..d5af68ccffb31bd0ab8dff64e3a9d118
  	ret = __exynos_cpufreq_target(policy, target_freq);
  
 diff --git a/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c b/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c
-index 8fbb5dbfff00a851b987c132d85c3e63f5d35628..c2f7bdd52ac6adb96fe13c0466cffc8d7c2add0a 100644
+index 8fbb5db..c2f7bdd 100644
 --- a/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c
 +++ b/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c
 @@ -30,7 +30,7 @@
@@ -253,7 +253,7 @@ index 8fbb5dbfff00a851b987c132d85c3e63f5d35628..c2f7bdd52ac6adb96fe13c0466cffc8d
  
  static DEFINE_PER_CPU(bool, is_idle);
 diff --git a/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c b/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
-index 2fd4e5e6ff08df5d1fb1a0a9642fa9e2a72aaa75..410b2f8ddadb37cb351240fc4065a6e74e1d675a 100644
+index 2fd4e5e..410b2f8 100644
 --- a/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
 +++ b/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
 @@ -26,7 +26,7 @@
@@ -266,7 +266,7 @@ index 2fd4e5e6ff08df5d1fb1a0a9642fa9e2a72aaa75..410b2f8ddadb37cb351240fc4065a6e7
  
  #define CREATE_TRACE_POINTS
 diff --git a/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c b/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c
-index ef92e0bbb43718a6e49410de1a4a232fba6554dd..20d1c17ba1346ffff4fc92a8cecb1f52ef0cd4ee 100644
+index ef92e0b..20d1c17 100644
 --- a/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c
 +++ b/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c
 @@ -19,7 +19,7 @@
@@ -382,7 +382,7 @@ index 8980bb6..2383326 100644
  
  	if (IS_ERR(data->cooling_dev)) {
 diff --git a/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c b/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
-index 171b6bf1a8e2ad97b0ee103d7eb0119b18a1aa9b..0958ccbf2330b1ffe17583e51a2e556ac276ed8c 100644
+index 171b6bf..0958ccb 100644
 --- a/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
 +++ b/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
 @@ -20,7 +20,7 @@
@@ -395,7 +395,7 @@ index 171b6bf1a8e2ad97b0ee103d7eb0119b18a1aa9b..0958ccbf2330b1ffe17583e51a2e556a
  
  #define MEMLAT_DEVFREQ_MODULE_NAME	"gs101-memlat-devfreq"
 diff --git a/google-modules/soc/gs/drivers/power/reset/debug-reboot.c b/google-modules/soc/gs/drivers/power/reset/debug-reboot.c
-index 5e67ec25b727abd024999a72126af098a1e5146c..3072cefdc00efcc80d09dc679423796dd30d1e55 100644
+index 5e67ec2..3072cef 100644
 --- a/google-modules/soc/gs/drivers/power/reset/debug-reboot.c
 +++ b/google-modules/soc/gs/drivers/power/reset/debug-reboot.c
 @@ -165,7 +165,7 @@ static void __exit debug_reboot_exit(void)
@@ -407,8 +407,34 @@ index 5e67ec25b727abd024999a72126af098a1e5146c..3072cefdc00efcc80d09dc679423796d
  }
  
  module_init(debug_reboot_init);
+diff --git a/google-modules/soc/gs/drivers/thermal/google/gs101_spmic_thermal.c b/google-modules/soc/gs/drivers/thermal/google/gs101_spmic_thermal.c
+index cbb1d94..2b42406 100644
+--- a/google-modules/soc/gs/drivers/thermal/google/gs101_spmic_thermal.c
++++ b/google-modules/soc/gs/drivers/thermal/google/gs101_spmic_thermal.c
+@@ -720,7 +720,7 @@ static int gs101_spmic_thermal_probe(struct platform_device *pdev)
+ #endif
+ 	}
+ 
+-	chip->wq = kthread_create_worker(0, "spmic-init");
++	chip->wq = kthread_run_worker(0, "spmic-init");
+ 	if (IS_ERR_OR_NULL(chip->wq)) {
+ 		ret = PTR_ERR(chip->wq);
+ 		goto free_irq_tz;
+diff --git a/google-modules/soc/gs/drivers/thermal/google/s2mpg13_spmic_thermal.c b/google-modules/soc/gs/drivers/thermal/google/s2mpg13_spmic_thermal.c
+index 89ba107..0b35633 100644
+--- a/google-modules/soc/gs/drivers/thermal/google/s2mpg13_spmic_thermal.c
++++ b/google-modules/soc/gs/drivers/thermal/google/s2mpg13_spmic_thermal.c
+@@ -803,7 +803,7 @@ static int s2mpg13_spmic_thermal_probe(struct platform_device *pdev)
+ #endif
+ 	}
+ 
+-	chip->wq = kthread_create_worker(0, "spmic-init");
++	chip->wq = kthread_run_worker(0, "spmic-init");
+ 	if (IS_ERR_OR_NULL(chip->wq)) {
+ 		ret = PTR_ERR(chip->wq);
+ 		goto free_irq_tz;
 diff --git a/google-modules/soc/gs/drivers/thermal/samsung/exynos_cpu_cooling.c b/google-modules/soc/gs/drivers/thermal/samsung/exynos_cpu_cooling.c
-index b5044fd0def855bb0ddc1dd4957fcc03269d0f41..118428394a17a83ab21a922b0dc5751290bfe708 100644
+index b5044fd..1184283 100644
 --- a/google-modules/soc/gs/drivers/thermal/samsung/exynos_cpu_cooling.c
 +++ b/google-modules/soc/gs/drivers/thermal/samsung/exynos_cpu_cooling.c
 @@ -1023,7 +1023,7 @@ __exynos_cpu_cooling_register(struct device_node *np,
@@ -448,7 +474,7 @@ index b5044fd0def855bb0ddc1dd4957fcc03269d0f41..118428394a17a83ab21a922b0dc57512
  	if (of_property_read_bool(np, "use-em-coeff"))
  		goto regist;
 diff --git a/google-modules/soc/gs/drivers/thermal/samsung/gpu_cooling.c b/google-modules/soc/gs/drivers/thermal/samsung/gpu_cooling.c
-index c41ccea94225404f55bfa9786b9a93a3f1d18be3..3adbd3b5a474c57129c5a1b03f171f2e1f93de0d 100644
+index c41ccea..3adbd3b 100644
 --- a/google-modules/soc/gs/drivers/thermal/samsung/gpu_cooling.c
 +++ b/google-modules/soc/gs/drivers/thermal/samsung/gpu_cooling.c
 @@ -1019,7 +1019,7 @@ static struct thermal_cooling_device *__gpufreq_cooling_register(struct device_n
@@ -461,7 +487,7 @@ index c41ccea94225404f55bfa9786b9a93a3f1d18be3..3adbd3b5a474c57129c5a1b03f171f2e
  	if (IS_ERR(cool_dev)) {
  		pr_warn("%s: register cooling device %s failed\n", __func__,
 diff --git a/google-modules/soc/gs/drivers/thermal/samsung/gs_tmu_v2.c b/google-modules/soc/gs/drivers/thermal/samsung/gs_tmu_v2.c
-index 04fd3616cb09a326a79713c6755b295e6e4aaae7..117305e93f65d28c45cbc568b679f1c537f1b1f9 100644
+index 04fd361..117305e 100644
 --- a/google-modules/soc/gs/drivers/thermal/samsung/gs_tmu_v2.c
 +++ b/google-modules/soc/gs/drivers/thermal/samsung/gs_tmu_v2.c
 @@ -1458,7 +1458,7 @@ static int gs_map_dt_data(struct platform_device *pdev)

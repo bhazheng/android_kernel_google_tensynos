@@ -5,7 +5,7 @@ Subject: [PATCH 07/38] scsi: ufs: adapt Exynos variant operations to ACK 7.3
 
 
 diff --git a/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c b/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c
-index 0b49932783f02f1f812d2f062280f2538ceec9d2..a843f011fc98591bcd7c9ec651daefc209cb70f8 100644
+index 0b49932..a843f01 100644
 --- a/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c
 +++ b/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c
 @@ -295,7 +295,7 @@ static void exynos_ufs_fit_aggr_timeout(struct exynos_ufs *ufs)
@@ -55,7 +55,7 @@ index 0b49932783f02f1f812d2f062280f2538ceec9d2..a843f011fc98591bcd7c9ec651daefc2
  	.setup_xfer_req = exynos_ufs_set_nexus_t_xfer_req,
  	.setup_task_mgmt = exynos_ufs_set_nexus_t_task_mgmt,
 diff --git a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c
-index cf398e8ce71334ebd01a92db2c9a0f7153854e57..697ffb3352ecbd94e350de057ef3400516591c92 100644
+index cf398e8..697ffb3 100644
 --- a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c
 +++ b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c
 @@ -22,7 +22,7 @@
@@ -112,7 +112,7 @@ index cf398e8ce71334ebd01a92db2c9a0f7153854e57..697ffb3352ecbd94e350de057ef34005
  		(struct pixel_ufs_prdt_entry *)lrbp->ucd_prdt_ptr;
  	unsigned int i;
 diff --git a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel.c b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel.c
-index f375aab085bd2abcb4d95df812f4d68f63df52b5..4a3baf51bd1868f63946bc76c1137d023adcb140 100644
+index f375aab..8870805 100644
 --- a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel.c
 +++ b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel.c
 @@ -9,6 +9,7 @@
@@ -434,18 +434,27 @@ index f375aab085bd2abcb4d95df812f4d68f63df52b5..4a3baf51bd1868f63946bc76c1137d02
  	if (rq)
  		rq->cmd_flags &= ~REQ_FAILFAST_MASK;
  
-@@ -778,8 +782,9 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
+@@ -778,25 +782,30 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
  }
  
  static void pixel_ufs_prepare_command(void *data, struct ufs_hba *hba,
 -			struct request *rq, struct ufshcd_lrb *lrbp, int *err)
 +			struct scsi_cmnd *cmd, int *err)
  {
-+	struct request *rq = scsi_cmd_to_rq(cmd);
++	struct request *rq;
  	struct exynos_ufs *ufs = to_exynos_ufs(hba);
  
  	u8 opcode;
-@@ -792,11 +797,11 @@ static void pixel_ufs_prepare_command(void *data, struct ufs_hba *hba,
+ 
+ 	*err = 0;
+ 
++	if (!ufshcd_is_scsi_cmd(cmd))
++		return;
++
++	rq = scsi_cmd_to_rq(cmd);
+ 	if (!(rq->cmd_flags & (REQ_META | REQ_IDLE)) && !ufs->always_use_wb)
+ 		return;
+ 
  	if (hba->dev_info.wspecversion <= 0x300)
  		return;
  
@@ -460,7 +469,7 @@ index f375aab085bd2abcb4d95df812f4d68f63df52b5..4a3baf51bd1868f63946bc76c1137d02
  }
  
  static ssize_t life_time_estimation_c_show(struct device *dev,
-@@ -1022,8 +1027,8 @@ void pixel_init_manual_gc(struct ufs_hba *hba)
+@@ -1022,8 +1031,8 @@ void pixel_init_manual_gc(struct ufs_hba *hba)
  	mgc->hagc_support = true;
  	mgc->delay_ms = UFSHCD_MANUAL_GC_HOLD_HIBERN8;
  

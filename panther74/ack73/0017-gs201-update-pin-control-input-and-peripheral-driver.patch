@@ -5,7 +5,7 @@ Subject: [PATCH 17/38] gs201: update pin control, input and peripheral drivers
 
 
 diff --git a/google-modules/soc/gs/drivers/iio/power/odpm.c b/google-modules/soc/gs/drivers/iio/power/odpm.c
-index fb569aaa6c4dd469b1f386e2d37b63108fad51a1..40d21e4e96ad2c5207435dcd5322464add5d6afd 100644
+index fb569aa..40d21e4 100644
 --- a/google-modules/soc/gs/drivers/iio/power/odpm.c
 +++ b/google-modules/soc/gs/drivers/iio/power/odpm.c
 @@ -370,7 +370,7 @@ int odpm_configure_start_measurement(struct odpm_info *info)
@@ -53,7 +53,7 @@ index fb569aaa6c4dd469b1f386e2d37b63108fad51a1..40d21e4e96ad2c5207435dcd5322464a
  	return ret;
  }
 diff --git a/google-modules/soc/gs/drivers/input/fingerprint/platform.c b/google-modules/soc/gs/drivers/input/fingerprint/platform.c
-index 97ea5e0d5a1a45faadd72340192e56f6f6f3f167..fb0c9ce846c672b4425c2fc08ba4b4f83c373dd5 100644
+index 97ea5e0..fb0c9ce 100644
 --- a/google-modules/soc/gs/drivers/input/fingerprint/platform.c
 +++ b/google-modules/soc/gs/drivers/input/fingerprint/platform.c
 @@ -33,12 +33,11 @@ int gf_parse_dts(struct gf_dev *gf_dev)
@@ -85,7 +85,7 @@ index 97ea5e0d5a1a45faadd72340192e56f6f6f3f167..fb0c9ce846c672b4425c2fc08ba4b4f8
  	return rc;
  }
 diff --git a/google-modules/soc/gs/drivers/input/keycombo.c b/google-modules/soc/gs/drivers/input/keycombo.c
-index 58612d9a5c4277382a91ffcc8a0be7ce3f4e9583..0ac80b19256d784436f67f891f449c111938a107 100644
+index 58612d9..0ac80b1 100644
 --- a/google-modules/soc/gs/drivers/input/keycombo.c
 +++ b/google-modules/soc/gs/drivers/input/keycombo.c
 @@ -213,10 +213,12 @@ static int keycombo_probe(struct platform_device *pdev)
@@ -138,8 +138,21 @@ index 58612d9a5c4277382a91ffcc8a0be7ce3f4e9583..0ac80b19256d784436f67f891f449c11
  	kfree(state);
  }
  
+diff --git a/google-modules/soc/gs/drivers/input/keydebug-core.c b/google-modules/soc/gs/drivers/input/keydebug-core.c
+index 0021d79..676ee7c 100644
+--- a/google-modules/soc/gs/drivers/input/keydebug-core.c
++++ b/google-modules/soc/gs/drivers/input/keydebug-core.c
+@@ -249,7 +249,7 @@ static int keydebug_probe(struct platform_device *pdev)
+ 	} else if (!pdata)
+ 		return -EINVAL;
+ 
+-	kdbg_wq = alloc_workqueue("kdbgd", WQ_MEM_RECLAIM | WQ_HIGHPRI, 0);
++	kdbg_wq = alloc_workqueue("kdbgd", WQ_PERCPU | WQ_MEM_RECLAIM | WQ_HIGHPRI, 0);
+ 
+ 	INIT_DELAYED_WORK(&pdata->delayed_work, do_keydebug);
+ 
 diff --git a/google-modules/soc/gs/drivers/input/misc/vl53l1/inc/vl53l1_ll_def.h b/google-modules/soc/gs/drivers/input/misc/vl53l1/inc/vl53l1_ll_def.h
-index f44f799afc8437fff0aca00a5a95eb507f370c5b..8f86bb43673a0afc081c9b42504150e034daa016 100644
+index f44f799..8f86bb4 100644
 --- a/google-modules/soc/gs/drivers/input/misc/vl53l1/inc/vl53l1_ll_def.h
 +++ b/google-modules/soc/gs/drivers/input/misc/vl53l1/inc/vl53l1_ll_def.h
 @@ -1096,7 +1096,7 @@ struct VL53L1_additional_data_t {
@@ -152,7 +165,7 @@ index f44f799afc8437fff0aca00a5a95eb507f370c5b..8f86bb43673a0afc081c9b42504150e0
  
  #endif /* _VL53L1_LL_DEF_H_ */
 diff --git a/google-modules/soc/gs/drivers/input/misc/vl53l1/src/vl53l1_api.c b/google-modules/soc/gs/drivers/input/misc/vl53l1/src/vl53l1_api.c
-index 673ba933de5951a3f48dc1ef4fa8f1db5f9ab18a..3422e2fc52c34e78c720986f1398a324dfdf96f8 100644
+index 673ba93..3422e2f 100644
 --- a/google-modules/soc/gs/drivers/input/misc/vl53l1/src/vl53l1_api.c
 +++ b/google-modules/soc/gs/drivers/input/misc/vl53l1/src/vl53l1_api.c
 @@ -332,8 +332,8 @@ VL53L1_Error VL53L1_GetDeviceInfo(VL53L1_DEV Dev,
@@ -190,7 +203,7 @@ index 673ba933de5951a3f48dc1ef4fa8f1db5f9ab18a..3422e2fc52c34e78c720986f1398a324
  	if (pVL53L1_DeviceInfo->ProductType == 0xAA) {
  		pVL53L1_DeviceInfo->Name[5] = '3';
 diff --git a/google-modules/soc/gs/drivers/input/misc/vl53l1/stmvl53l1_module.c b/google-modules/soc/gs/drivers/input/misc/vl53l1/stmvl53l1_module.c
-index 34648caf2d23d0a70311a57a4b7a2b924a609349..228c1999555cdbebd5bb91e915d302ddfe9f1a87 100644
+index 34648ca..228c199 100644
 --- a/google-modules/soc/gs/drivers/input/misc/vl53l1/stmvl53l1_module.c
 +++ b/google-modules/soc/gs/drivers/input/misc/vl53l1/stmvl53l1_module.c
 @@ -106,7 +106,7 @@
@@ -248,11 +261,56 @@ index 34648caf2d23d0a70311a57a4b7a2b924a609349..228c1999555cdbebd5bb91e915d302dd
  	&bin_attr_zone_calibration_data,
  	NULL
 diff --git a/google-modules/soc/gs/drivers/mfd/s2mpg1x-gpio-gs201.c b/google-modules/soc/gs/drivers/mfd/s2mpg1x-gpio-gs201.c
-index 3e194a4dab8ce75703e5a254464cab4b49c5cb7f..4471c000ade9baa850e5d8279646703f9da6951c 100644
+index 3e194a4..c95bfd9 100644
 --- a/google-modules/soc/gs/drivers/mfd/s2mpg1x-gpio-gs201.c
 +++ b/google-modules/soc/gs/drivers/mfd/s2mpg1x-gpio-gs201.c
-@@ -154,14 +154,19 @@ static int s2mpg1x_gpio_get(struct gpio_chip *chip, unsigned int offset)
- 						GPIO_OUT_MASK);
+@@ -108,7 +108,11 @@ static int s2mpg1x_read_gpio_ctrl_bit(struct s2mpg1x_gpio *gc,
+ 				      unsigned int offset,
+ 				      unsigned int bit_mask)
+ {
+-	return s2mpg1x_read_gpio_ctrl_reg(gc, offset) & bit_mask;
++	int ret = s2mpg1x_read_gpio_ctrl_reg(gc, offset);
++
++	if (ret < 0)
++		return ret;
++	return !!(ret & bit_mask);
+ }
+ 
+ static int s2mpg1x_update_gpio_ctrl_reg(struct s2mpg1x_gpio *gc,
+@@ -137,31 +141,43 @@ static int s2mpg1x_gpio_get_direction(struct gpio_chip *chip,
+ 				      unsigned int offset)
+ {
+ 	struct s2mpg1x_gpio *data = gpiochip_get_data(chip);
++	int ret = s2mpg1x_read_gpio_ctrl_bit(data, offset, GPIO_OEN_MASK);
+ 
+-	return (s2mpg1x_read_gpio_ctrl_bit(data, offset, GPIO_OEN_MASK)
+-		? GPIO_LINE_DIRECTION_OUT
+-		: GPIO_LINE_DIRECTION_IN);
++	if (ret < 0)
++		return ret;
++	return ret ? GPIO_LINE_DIRECTION_OUT : GPIO_LINE_DIRECTION_IN;
+ }
+ 
+ static int s2mpg1x_gpio_get(struct gpio_chip *chip, unsigned int offset)
+ {
+ 	struct s2mpg1x_gpio *data = gpiochip_get_data(chip);
++	int dir = s2mpg1x_gpio_get_direction(chip, offset);
++	int ret;
+ 
+-	if (s2mpg1x_gpio_get_direction(chip, offset) == GPIO_LINE_DIRECTION_IN)
+-		return (s2mpg1x_read_gpio_status_reg(data) >> offset) & 0x1;
+-	else
+-		return s2mpg1x_read_gpio_ctrl_bit(data, offset,
+-						GPIO_OUT_MASK);
++	if (dir < 0)
++		return dir;
++	if (dir == GPIO_LINE_DIRECTION_IN) {
++		ret = s2mpg1x_read_gpio_status_reg(data);
++		if (ret < 0)
++			return ret;
++		return !!((ret >> offset) & 0x1);
++	}
++	return s2mpg1x_read_gpio_ctrl_bit(data, offset, GPIO_OUT_MASK);
  }
  
 -static void s2mpg1x_gpio_set(struct gpio_chip *chip, unsigned int offset,
@@ -275,7 +333,7 @@ index 3e194a4dab8ce75703e5a254464cab4b49c5cb7f..4471c000ade9baa850e5d8279646703f
  }
  
  static int s2mpg1x_gpio_direction_input(struct gpio_chip *chip,
-@@ -246,7 +251,7 @@ static int s2mpg1x_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
+@@ -246,7 +262,7 @@ static int s2mpg1x_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
  	case PIN_CONFIG_INPUT_ENABLE:
  		// do nothing
  		break;
@@ -284,7 +342,7 @@ index 3e194a4dab8ce75703e5a254464cab4b49c5cb7f..4471c000ade9baa850e5d8279646703f
  		ret = s2mpg1x_read_reg(gc->id, gc->i2c,
  				       GPIO_CTRL_BASE[gc->id] + pin,
  				       &data);
-@@ -339,7 +344,7 @@ static int s2mpg1x_pinconf_set(struct pinctrl_dev *pctldev, unsigned int pin,
+@@ -339,7 +355,7 @@ static int s2mpg1x_pinconf_set(struct pinctrl_dev *pctldev, unsigned int pin,
  			if (!argument)
  				return -EINVAL;
  			break;
@@ -293,7 +351,7 @@ index 3e194a4dab8ce75703e5a254464cab4b49c5cb7f..4471c000ade9baa850e5d8279646703f
  			data = argument ? GPIO_OUT_MASK : 0;
  			ret = s2mpg1x_update_reg(gc->id, gc->i2c,
  						 GPIO_CTRL_BASE[gc->id] + pin,
-@@ -480,7 +485,7 @@ static int s2mpg1x_gpio_probe(struct platform_device *pdev)
+@@ -480,7 +496,7 @@ static int s2mpg1x_gpio_probe(struct platform_device *pdev)
  		dev_err(&pdev->dev, "Failed to find %s DT node\n", pdev->name);
  		return -EINVAL;
  	}
@@ -303,7 +361,7 @@ index 3e194a4dab8ce75703e5a254464cab4b49c5cb7f..4471c000ade9baa850e5d8279646703f
  		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
  			pdev->name);
 diff --git a/google-modules/soc/gs/drivers/mfd/slg51000-core.c b/google-modules/soc/gs/drivers/mfd/slg51000-core.c
-index cf9ebecd0d89963406cf6884c3011b211a622d1c..84bfcf1fce565bfaf11582fc144b13aa5b9b30c1 100644
+index cf9ebec..84bfcf1 100644
 --- a/google-modules/soc/gs/drivers/mfd/slg51000-core.c
 +++ b/google-modules/soc/gs/drivers/mfd/slg51000-core.c
 @@ -423,7 +423,7 @@ static void slg51000_timeout_work(struct work_struct *work)
@@ -334,7 +392,7 @@ index cf9ebecd0d89963406cf6884c3011b211a622d1c..84bfcf1fce565bfaf11582fc144b13aa
  	if (gpio_is_valid(slg51000->chip_pu_pin)) {
  		desc = gpio_to_desc(slg51000->chip_pu_pin);
 diff --git a/google-modules/soc/gs/drivers/mfd/slg51002-core.c b/google-modules/soc/gs/drivers/mfd/slg51002-core.c
-index b0ad29041794efb2d92570555e9e6b4db957b93a..df5c528a4520985e80db87271966a7cd524f8a7e 100644
+index b0ad290..df5c528 100644
 --- a/google-modules/soc/gs/drivers/mfd/slg51002-core.c
 +++ b/google-modules/soc/gs/drivers/mfd/slg51002-core.c
 @@ -455,7 +455,7 @@ static void slg51002_timeout_work(struct work_struct *work)
@@ -365,7 +423,7 @@ index b0ad29041794efb2d92570555e9e6b4db957b93a..df5c528a4520985e80db87271966a7cd
  	if (gpio_is_valid(slg51002->chip_pu_pin)) {
  		desc = gpio_to_desc(slg51002->chip_pu_pin);
 diff --git a/google-modules/soc/gs/drivers/misc/bbdpl/bbd.c b/google-modules/soc/gs/drivers/misc/bbdpl/bbd.c
-index ac6634be85468f4bbe92553fc61b9399f2b06698..1e5ed6f4559a884082bd56af57e66001b8564047 100644
+index ac6634b..1e5ed6f 100644
 --- a/google-modules/soc/gs/drivers/misc/bbdpl/bbd.c
 +++ b/google-modules/soc/gs/drivers/misc/bbdpl/bbd.c
 @@ -180,7 +180,7 @@ void bbd_disable_stat(struct bbd_device *bbd)
@@ -378,7 +436,7 @@ index ac6634be85468f4bbe92553fc61b9399f2b06698..1e5ed6f4559a884082bd56af57e66001
  	stat1hz->enabled = false;
  }
 diff --git a/google-modules/soc/gs/drivers/misc/gsc-spi.c b/google-modules/soc/gs/drivers/misc/gsc-spi.c
-index 1468d913e87e920c11c136661a98c1ae7fc7d8c1..8e6dbe829efbc41d17665d24f03269aaa8275f39 100644
+index 1468d91..8e6dbe8 100644
 --- a/google-modules/soc/gs/drivers/misc/gsc-spi.c
 +++ b/google-modules/soc/gs/drivers/misc/gsc-spi.c
 @@ -376,7 +376,8 @@ static irqreturn_t gsc_irq_handler(int irq, void *handle)
@@ -427,7 +485,7 @@ index 1468d913e87e920c11c136661a98c1ae7fc7d8c1..8e6dbe829efbc41d17665d24f03269aa
  	dev = device_create(gsc_class, &spi->dev, devt, NULL,
  			    "gsc%u", minor);
 diff --git a/google-modules/soc/gs/drivers/misc/sscoredump/sscoredump.c b/google-modules/soc/gs/drivers/misc/sscoredump/sscoredump.c
-index a66fc3fb1143fa82da40753afe62ad449fb918e6..c73cbf354b57b09d51dc03e316a087068bd83c6b 100644
+index a66fc3f..c73cbf3 100644
 --- a/google-modules/soc/gs/drivers/misc/sscoredump/sscoredump.c
 +++ b/google-modules/soc/gs/drivers/misc/sscoredump/sscoredump.c
 @@ -275,7 +275,7 @@ static void fill_elf##elf_type##_shdr(void *elf_addr, u32 shdr_offset,	\
@@ -476,7 +534,7 @@ index a66fc3fb1143fa82da40753afe62ad449fb918e6..c73cbf354b57b09d51dc03e316a08706
  	put_device(&sdev->dev);
  }
 diff --git a/google-modules/soc/gs/drivers/pinctrl/gs/pinctrl-samsung.c b/google-modules/soc/gs/drivers/pinctrl/gs/pinctrl-samsung.c
-index b05d0ee5445938e9ca58934328b64f9cc75749fa..50e417f774a88e422c7a434eeff006ee16beae6d 100644
+index b05d0ee..50e417f 100644
 --- a/google-modules/soc/gs/drivers/pinctrl/gs/pinctrl-samsung.c
 +++ b/google-modules/soc/gs/drivers/pinctrl/gs/pinctrl-samsung.c
 @@ -656,7 +656,7 @@ static void samsung_gpio_set_value(struct gpio_chip *gc,
@@ -561,11 +619,15 @@ index b05d0ee5445938e9ca58934328b64f9cc75749fa..50e417f774a88e422c7a434eeff006ee
  }
  module_exit(samsung_pinctrl_drv_unregister);
 diff --git a/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51000.c b/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51000.c
-index 90ee78855acccdbca7c49a85c53e5f81f6b49baf..74aed1dc7f9333cded1b3efb2932eb99a0a28064 100644
+index 90ee788..1d17e8e 100644
 --- a/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51000.c
 +++ b/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51000.c
-@@ -151,7 +151,7 @@ static int slg51000_gpio_get(struct gpio_chip *chip, unsigned int offset)
- 	return val;
+@@ -148,10 +148,10 @@ static int slg51000_gpio_get(struct gpio_chip *chip, unsigned int offset)
+ 		return ret;
+ 	}
+ 
+-	return val;
++	return !!val;
  }
  
 -static void slg51000_gpio_set(struct gpio_chip *chip, unsigned int offset,
@@ -594,8 +656,12 @@ index 90ee78855acccdbca7c49a85c53e5f81f6b49baf..74aed1dc7f9333cded1b3efb2932eb99
  }
  
  static int slg51000_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
-@@ -207,7 +210,7 @@ static int slg51000_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
- 	return val & slg51000_ctrl_bit_tbl[offset];
+@@ -204,10 +207,10 @@ static int slg51000_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
+ 		return ret;
+ 	}
+ 
+-	return val & slg51000_ctrl_bit_tbl[offset];
++	return !!(val & slg51000_ctrl_bit_tbl[offset]);
  }
  
 -static void slg51000_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
@@ -612,8 +678,12 @@ index 90ee78855acccdbca7c49a85c53e5f81f6b49baf..74aed1dc7f9333cded1b3efb2932eb99
  }
  
  static int slg51000_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
-@@ -240,7 +243,7 @@ static int slg51000_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
- 	return val & BIT(offset);
+@@ -237,10 +240,10 @@ static int slg51000_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
+ 		return ret;
+ 	}
+ 
+-	return val & BIT(offset);
++	return !!(val & BIT(offset));
  }
  
 -static void slg51000_generic_seq_set(struct gpio_chip *chip,
@@ -640,11 +710,15 @@ index 90ee78855acccdbca7c49a85c53e5f81f6b49baf..74aed1dc7f9333cded1b3efb2932eb99
  		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
  			pdev->name);
 diff --git a/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51002.c b/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51002.c
-index a28306fd53be04861c5849e41dfd570341d19521..f7d28ae248ef66ad86e762401305dae4abd2458c 100644
+index a28306f..9f53cef 100644
 --- a/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51002.c
 +++ b/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51002.c
-@@ -149,7 +149,7 @@ static int slg51002_gpio_get(struct gpio_chip *chip, unsigned int offset)
- 	return val;
+@@ -146,10 +146,10 @@ static int slg51002_gpio_get(struct gpio_chip *chip, unsigned int offset)
+ 		return ret;
+ 	}
+ 
+-	return val;
++	return !!val;
  }
  
 -static void slg51002_gpio_set(struct gpio_chip *chip, unsigned int offset,
@@ -673,8 +747,12 @@ index a28306fd53be04861c5849e41dfd570341d19521..f7d28ae248ef66ad86e762401305dae4
  }
  
  static int slg51002_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
-@@ -202,7 +205,7 @@ static int slg51002_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
- 	return val & slg51002_ctrl_bit_tbl[offset];
+@@ -199,10 +202,10 @@ static int slg51002_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
+ 		return ret;
+ 	}
+ 
+-	return val & slg51002_ctrl_bit_tbl[offset];
++	return !!(val & slg51002_ctrl_bit_tbl[offset]);
  }
  
 -static void slg51002_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
@@ -691,8 +769,12 @@ index a28306fd53be04861c5849e41dfd570341d19521..f7d28ae248ef66ad86e762401305dae4
  }
  
  static int slg51002_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
-@@ -233,7 +236,7 @@ static int slg51002_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
- 	return val & BIT(offset);
+@@ -230,10 +233,10 @@ static int slg51002_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
+ 		return ret;
+ 	}
+ 
+-	return val & BIT(offset);
++	return !!(val & BIT(offset));
  }
  
 -static void slg51002_generic_seq_set(struct gpio_chip *chip,
@@ -719,7 +801,7 @@ index a28306fd53be04861c5849e41dfd570341d19521..f7d28ae248ef66ad86e762401305dae4
  		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
  			pdev->name);
 diff --git a/google-modules/soc/gs/drivers/tty/serial/exynos_tty.c b/google-modules/soc/gs/drivers/tty/serial/exynos_tty.c
-index e3f256e7f6aa43d02a652f21bd4db8211f751566..162c68869ab09a4810d4f3bb5698b173a1cac6ed 100644
+index e3f256e..162c688 100644
 --- a/google-modules/soc/gs/drivers/tty/serial/exynos_tty.c
 +++ b/google-modules/soc/gs/drivers/tty/serial/exynos_tty.c
 @@ -223,6 +223,9 @@ static void wr_reg(struct uart_port *port, int reg, int val)
