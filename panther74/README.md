@@ -15,10 +15,14 @@
 | [Run 50759372631](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50759372631) | The GS201 stage passed. The all-module run stalled with an unset WLAN source root and was cancelled. |
 | [Run 50945517701](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50945517701) | The full module pass terminated with 390 compiler errors after restoring the donor KBUILD_OPTIONS logic. Mali reported 154 errors, WLAN 53, display 47 and BMS 39. The driver selection changed between runs. |
 | [Run 50947616369](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50947616369) | 228 Kbuild module descriptions and 62 compiler errors. AoC 23, WLAN 18, Mali 14, touch 4, amplifiers 3. UWB built with the original warning policy. |
+| [Run 50949334972](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50949334972) | One error remained in the BCM4389 remain-on-channel callback. The USB core and xHCI object checks passed. |
 
 The first six rows cover the GS201 compile stage. The later all-module stage also includes Mali, display, BMS, Wi-Fi, AoC and other sibling trees. A compiled object still needs exported symbols at modpost and probe testing on Panther.
 
 ### Driver review notes
+
+* The 228 Google module targets in run 50947616369 matched 173 of 201 bare vendor_kernel_boot names and 54 of 66 bare vendor_dlkm names. The additional target was drv2624. These counts exclude kernel/ paths and do not establish link or load success. The donor includes CS35L45 entries while Panther uses CS35L41. Its defconfig selects S2MPU passthrough. Review the missing lists against the exact device before packaging.
+* BCM4389 does not implement a separate receive address during remain-on-channel. A request for a different address returns EOPNOTSUPP. Test Wi-Fi Direct discovery and off-channel action frames.
 
 * Mali uses the donor Android default of non-migrating GPU pages. ACK only permits movable operations for specific page types. The legacy migration module parameter and callbacks are removed. Test GPU memory pressure, suspend, SSCD binding and reclaim before considering this fit for device use.
 
