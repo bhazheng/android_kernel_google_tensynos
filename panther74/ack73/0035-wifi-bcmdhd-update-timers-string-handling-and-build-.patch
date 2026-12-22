@@ -182,7 +182,7 @@ index d04d8ac..df21664 100644
  			hrtimer_cancel(&tcpack_sup_mod->tcpack_info_tbl[i].timer.timer);
  #endif /* TCPACK_SUPPRESS_HOLD_HRT */
 diff --git a/google-modules/wlan/bcm4389/dhd_linux.c b/google-modules/wlan/bcm4389/dhd_linux.c
-index 17c8435..9fff5c8 100644
+index 17c8435..9a2fbd7 100644
 --- a/google-modules/wlan/bcm4389/dhd_linux.c
 +++ b/google-modules/wlan/bcm4389/dhd_linux.c
 @@ -3970,7 +3970,7 @@ dhd_schedule_delayed_dpc_on_dpc_cpu(dhd_pub_t *dhdp, ulong delay)
@@ -291,7 +291,56 @@ index 17c8435..9fff5c8 100644
  	DHD_STOP_RPM_TIMER(&dhd->pub);
  
  #ifdef BCMDBUS
-@@ -15316,7 +15316,7 @@ dhd_os_wd_timer(void *bus, uint wdtick)
+@@ -14311,7 +14311,8 @@ void dhd_detach(dhd_pub_t *dhdp)
+ 	}
+ #endif /* WL_NATOE */
+ 
+-	cancel_delayed_work_sync(&dhd->dhd_dpc_dispatcher_work);
++	if (dhd->dhd_dpc_dispatcher_work.work.func)
++		cancel_delayed_work_sync(&dhd->dhd_dpc_dispatcher_work);
+ #ifdef DHD_LB
+ 	if (dhd->dhd_state & DHD_ATTACH_STATE_LB_ATTACH_DONE) {
+ 		/* Clear the flag first to avoid calling the cpu notifier */
+@@ -14338,7 +14339,8 @@ void dhd_detach(dhd_pub_t *dhdp)
+ #endif /* DHD_LB */
+ 
+ #if defined(DNGL_AXI_ERROR_LOGGING) && defined(DHD_USE_WQ_FOR_DNGL_AXI_ERROR)
+-	cancel_work_sync(&dhd->axi_error_dispatcher_work);
++	if (dhd->axi_error_dispatcher_work.func)
++		cancel_work_sync(&dhd->axi_error_dispatcher_work);
+ #endif /* DNGL_AXI_ERROR_LOGGING && DHD_USE_WQ_FOR_DNGL_AXI_ERROR */
+ 
+ 	DHD_SSSR_REG_INFO_DEINIT(&dhd->pub);
+@@ -14366,10 +14368,14 @@ void dhd_detach(dhd_pub_t *dhdp)
+ #endif
+ 
+ #ifdef DHD_PCIE_NATIVE_RUNTIMEPM
+-	destroy_workqueue(dhd->tx_wq);
+-	dhd->tx_wq = NULL;
+-	destroy_workqueue(dhd->rx_wq);
+-	dhd->rx_wq = NULL;
++	if (dhd->tx_wq) {
++		destroy_workqueue(dhd->tx_wq);
++		dhd->tx_wq = NULL;
++	}
++	if (dhd->rx_wq) {
++		destroy_workqueue(dhd->rx_wq);
++		dhd->rx_wq = NULL;
++	}
+ #endif /* DHD_PCIE_NATIVE_RUNTIMEPM */
+ #ifdef BCMDBUS
+ 	if (dhdp->dbus) {
+@@ -14427,7 +14433,8 @@ void dhd_detach(dhd_pub_t *dhdp)
+ 	}
+ #endif /* SHOW_LOGTRACE */
+ #ifdef BTLOG
+-	skb_queue_purge(&dhd->bt_log_queue);
++	if (dhd->bt_log_queue.next)
++		skb_queue_purge(&dhd->bt_log_queue);
+ #endif	/* BTLOG */
+ #ifdef PNO_SUPPORT
+ 	if (dhdp->pno_state)
+@@ -15316,7 +15323,7 @@ dhd_os_wd_timer(void *bus, uint wdtick)
  	if (!wdtick && dhd->wd_timer_valid == TRUE) {
  		dhd->wd_timer_valid = FALSE;
  		DHD_GENERAL_UNLOCK(pub, flags);
@@ -300,7 +349,7 @@ index 17c8435..9fff5c8 100644
  #ifdef BCMSDIO
  		DHD_OS_WD_WAKE_UNLOCK(pub);
  #endif /* BCMSDIO */
-@@ -15404,7 +15404,7 @@ dhd_os_runtimepm_timer(void *bus, uint tick)
+@@ -15404,7 +15411,7 @@ dhd_os_runtimepm_timer(void *bus, uint tick)
  		if (dhd->rpm_timer_valid == TRUE) {
  			dhd->rpm_timer_valid = FALSE;
  			DHD_GENERAL_UNLOCK(pub, flags);
@@ -309,7 +358,7 @@ index 17c8435..9fff5c8 100644
  			DHD_ERROR(("DHD Runtime PM Timer OFF \n"));
  			/* we have already released the lock, so just go to exit */
  			goto exit;
-@@ -23291,7 +23291,7 @@ dhd_dump_file_manage_idx(dhd_dump_file_manage_t *fm_ptr, char *fname)
+@@ -23291,7 +23298,7 @@ dhd_dump_file_manage_idx(dhd_dump_file_manage_t *fm_ptr, char *fname)
  	}
  
  	if (strlen(fm_ptr->elems[fm_idx].type_name) == 0) {
@@ -318,7 +367,7 @@ index 17c8435..9fff5c8 100644
  		fm_ptr->elems[fm_idx].type_name[DHD_DUMP_TYPE_NAME_SIZE - 1] = '\0';
  		fm_ptr->elems[fm_idx].file_idx = 0;
  	}
-@@ -23344,7 +23344,7 @@ dhd_dump_file_manage_enqueue(dhd_pub_t *dhd, char *dump_path, char *fname)
+@@ -23344,7 +23351,7 @@ dhd_dump_file_manage_enqueue(dhd_pub_t *dhd, char *dump_path, char *fname)
  	}
  
  	/* save dump file path */
@@ -367,6 +416,20 @@ index 2fb0983..f69ae19 100644
  	pktcnts->reason = 0;
  	bzero(&pktcnts->arp_cnt, sizeof(pkt_cnt_t));
  	bzero(&pktcnts->dns_cnt, sizeof(pkt_cnt_t));
+diff --git a/google-modules/wlan/bcm4389/dhd_linux_rx.c b/google-modules/wlan/bcm4389/dhd_linux_rx.c
+index 5d587a8..9d6ba89 100644
+--- a/google-modules/wlan/bcm4389/dhd_linux_rx.c
++++ b/google-modules/wlan/bcm4389/dhd_linux_rx.c
+@@ -1620,7 +1620,8 @@ dhd_rx_pktpool_deinit(dhd_info_t *dhd)
+ 	/* skb list manipulation functions use internal
+ 	 * spin lock, so no need to take separate lock
+ 	 */
+-	skb_queue_purge(&rx_pool->skb_q);
++	if (rx_pool->skb_q.next)
++		skb_queue_purge(&rx_pool->skb_q);
+ 	rx_pool->max_size = 0;
+ 	DHD_ERROR(("%s: de-alloc'd rx buffers in pool \n",
+ 		__FUNCTION__));
 diff --git a/google-modules/wlan/bcm4389/dhd_msgbuf.c b/google-modules/wlan/bcm4389/dhd_msgbuf.c
 index 8905707..c3cb674 100644
 --- a/google-modules/wlan/bcm4389/dhd_msgbuf.c

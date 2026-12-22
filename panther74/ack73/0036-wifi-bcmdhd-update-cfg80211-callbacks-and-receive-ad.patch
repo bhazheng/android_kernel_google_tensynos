@@ -6,7 +6,7 @@ Subject: [PATCH 36/38] wifi: bcmdhd: update cfg80211 callbacks and receive
 
 
 diff --git a/google-modules/wlan/bcm4389/wl_cfg80211.c b/google-modules/wlan/bcm4389/wl_cfg80211.c
-index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73466cf1f7 100644
+index c1cf0ee..0da8497 100644
 --- a/google-modules/wlan/bcm4389/wl_cfg80211.c
 +++ b/google-modules/wlan/bcm4389/wl_cfg80211.c
 @@ -512,7 +512,7 @@ static int wl_cfg80211_is_wfa_cap_ie(wlcfg_assoc_info_t *info, struct bcm_cfg802
@@ -72,7 +72,18 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	struct cfg80211_chan_def *chandef);
  #endif /* WL_CFG80211_MONITOR */
  #ifdef GTK_OFFLOAD_SUPPORT
-@@ -3345,7 +3345,7 @@ static s32 wl_set_retry(struct net_device *dev, u32 retry, bool l)
+@@ -1323,8 +1323,10 @@ static const u32 __wl_cipher_suites[] = {
+ #ifdef WL_GCMP
+ 	WLAN_CIPHER_SUITE_GCMP,
+ 	WLAN_CIPHER_SUITE_GCMP_256,
++#if !defined(MFP) || (LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0))
+ 	WLAN_CIPHER_SUITE_BIP_GMAC_128,
+ 	WLAN_CIPHER_SUITE_BIP_GMAC_256,
++#endif /* !MFP || LINUX_VERSION_CODE < 4.0.0 */
+ #endif /* WL_GCMP */
+ };
+ 
+@@ -3345,7 +3347,7 @@ static s32 wl_set_retry(struct net_device *dev, u32 retry, bool l)
  	return err;
  }
  
@@ -81,7 +92,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  {
  	struct bcm_cfg80211 *cfg = (struct bcm_cfg80211 *)wiphy_priv(wiphy);
  	struct net_device *ndev = bcmcfg_to_prmry_ndev(cfg);
-@@ -7360,7 +7360,7 @@ exit:
+@@ -7360,7 +7362,7 @@ exit:
  #if defined(WL_CFG80211_P2P_DEV_IF)
  static s32
  wl_cfg80211_set_tx_power(struct wiphy *wiphy, struct wireless_dev *wdev,
@@ -90,7 +101,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  #else
  static s32
  wl_cfg80211_set_tx_power(struct wiphy *wiphy,
-@@ -7409,7 +7409,7 @@ wl_cfg80211_set_tx_power(struct wiphy *wiphy,
+@@ -7409,7 +7411,7 @@ wl_cfg80211_set_tx_power(struct wiphy *wiphy,
  
  #if defined(WL_CFG80211_P2P_DEV_IF)
  static s32 wl_cfg80211_get_tx_power(struct wiphy *wiphy,
@@ -99,7 +110,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  #else
  static s32 wl_cfg80211_get_tx_power(struct wiphy *wiphy, s32 *dbm)
  #endif /* WL_CFG80211_P2P_DEV_IF */
-@@ -7658,7 +7658,7 @@ wl_cfg80211_block_arp(struct net_device *dev, int enable)
+@@ -7658,7 +7660,7 @@ wl_cfg80211_block_arp(struct net_device *dev, int enable)
  
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)) || defined(WL_MLO_BKPORT)
  static s32
@@ -108,7 +119,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	int link_id, u8 key_idx, bool pairwise, const u8 *mac_addr,
  	struct key_params *params)
  #else
-@@ -7668,6 +7668,11 @@ wl_cfg80211_add_key(struct wiphy *wiphy, struct net_device *dev,
+@@ -7668,6 +7670,11 @@ wl_cfg80211_add_key(struct wiphy *wiphy, struct net_device *dev,
  	struct key_params *params)
  #endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0) || WL_MLO_BKPORT */
  {
@@ -120,7 +131,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	struct wl_wsec_key key = {0};
  	s32 val = 0;
  	s32 wsec = 0;
-@@ -7891,7 +7896,7 @@ exit:
+@@ -7891,7 +7898,7 @@ exit:
  
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)) || defined(WL_MLO_BKPORT)
  static s32
@@ -129,7 +140,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	int link_id, u8 key_idx, bool pairwise, const u8 *mac_addr)
  #else
  static s32
-@@ -7899,6 +7904,11 @@ wl_cfg80211_del_key(struct wiphy *wiphy, struct net_device *dev,
+@@ -7899,6 +7906,11 @@ wl_cfg80211_del_key(struct wiphy *wiphy, struct net_device *dev,
  	u8 key_idx, bool pairwise, const u8 *mac_addr)
  #endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0) || WL_MLO_BKPORT */
  {
@@ -141,7 +152,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	struct wl_wsec_key key = {0};
  	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
  	s32 err = 0;
-@@ -7962,7 +7972,7 @@ wl_cfg80211_del_key(struct wiphy *wiphy, struct net_device *dev,
+@@ -7962,7 +7974,7 @@ wl_cfg80211_del_key(struct wiphy *wiphy, struct net_device *dev,
  /* NOTE : this function cannot work as is and is never called */
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)) || defined(WL_MLO_BKPORT)
  static s32
@@ -150,7 +161,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	int link_id, u8 key_idx, bool pairwise, const u8 *mac_addr, void *cookie,
  	void (*callback) (void *cookie, struct key_params * params))
  #else
-@@ -7972,6 +7982,11 @@ wl_cfg80211_get_key(struct wiphy *wiphy, struct net_device *dev,
+@@ -7972,6 +7984,11 @@ wl_cfg80211_get_key(struct wiphy *wiphy, struct net_device *dev,
  	void (*callback) (void *cookie, struct key_params * params))
  #endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0) || WL_MLO_BKPORT */
  {
@@ -162,7 +173,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	struct key_params params;
  	struct wl_wsec_key key;
  	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
-@@ -8044,13 +8059,18 @@ wl_cfg80211_get_key(struct wiphy *wiphy, struct net_device *dev,
+@@ -8044,13 +8061,18 @@ wl_cfg80211_get_key(struct wiphy *wiphy, struct net_device *dev,
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)) || defined(WL_MLO_BKPORT)
  static s32
  wl_cfg80211_config_default_mgmt_key(struct wiphy *wiphy,
@@ -182,7 +193,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  #ifdef MFP
  	/* Firmware seems to use hard coded index for Group Mgmt Key.
  	 * TODO/Need to check whether something else needs to be
-@@ -8484,7 +8504,7 @@ fail:
+@@ -8484,7 +8506,7 @@ fail:
  #undef IF_COUNTERS_PARAM_CONTAINER_LEN_MAX
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 16, 0))
  static s32
@@ -191,7 +202,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
          const u8 *mac, struct station_info *sinfo)
  #else
  static s32
-@@ -8492,6 +8512,11 @@ wl_cfg80211_get_station(struct wiphy *wiphy, struct net_device *dev,
+@@ -8492,6 +8514,11 @@ wl_cfg80211_get_station(struct wiphy *wiphy, struct net_device *dev,
          u8 *mac, struct station_info *sinfo)
  #endif
  {
@@ -203,7 +214,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
  	s32 rssi = 0;
  #if defined(SUPPORT_RSSI_SUM_REPORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 11, \
-@@ -8851,9 +8876,14 @@ error:
+@@ -8851,9 +8878,14 @@ error:
  }
  
  static int
@@ -219,7 +230,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
  	struct maclist *assoc_maclist = (struct maclist *)&(cfg->assoclist);
  	int err;
-@@ -8873,7 +8903,7 @@ wl_cfg80211_dump_station(struct wiphy *wiphy, struct net_device *ndev,
+@@ -8873,7 +8905,7 @@ wl_cfg80211_dump_station(struct wiphy *wiphy, struct net_device *ndev,
  
  	if (idx < le32_to_cpu(cfg->assoclist.count)) {
  		(void)memcpy_s(mac, ETH_ALEN, cfg->assoclist.mac[idx], ETH_ALEN);
@@ -228,7 +239,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	}
  
  	return -ENOENT;
-@@ -10981,7 +11011,7 @@ wl_cfg80211_macaddr_sync_reqd(struct net_device *dev)
+@@ -10981,7 +11013,7 @@ wl_cfg80211_macaddr_sync_reqd(struct net_device *dev)
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))
  static s32
  wl_cfg80211_del_station(
@@ -237,7 +248,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  		struct station_del_parameters *params)
  #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 16, 0))
  static s32
-@@ -10997,6 +11027,11 @@ wl_cfg80211_del_station(
+@@ -10997,6 +11029,11 @@ wl_cfg80211_del_station(
  	u8* mac_addr)
  #endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0)) */
  {
@@ -249,7 +260,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	struct net_device *dev;
  	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
  	scb_val_t scb_val;
-@@ -11130,7 +11165,7 @@ wl_cfg80211_post_scb_auth(struct bcm_cfg80211 *cfg, struct net_device *dev)
+@@ -11130,7 +11167,7 @@ wl_cfg80211_post_scb_auth(struct bcm_cfg80211 *cfg, struct net_device *dev)
  static s32
  wl_cfg80211_change_station(
  	struct wiphy *wiphy,
@@ -258,7 +269,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	const u8 *mac,
  	struct station_parameters *params)
  #else
-@@ -11142,6 +11177,11 @@ wl_cfg80211_change_station(
+@@ -11142,6 +11179,11 @@ wl_cfg80211_change_station(
  	struct station_parameters *params)
  #endif
  {
@@ -270,7 +281,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	int err = BCME_OK;
  	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
  #ifdef BCMSUP_4WAY_HANDSHAKE
-@@ -15358,7 +15398,7 @@ wl_stop_wait_next_action_frame(struct bcm_cfg80211 *cfg, struct net_device *ndev
+@@ -15358,7 +15400,7 @@ wl_stop_wait_next_action_frame(struct bcm_cfg80211 *cfg, struct net_device *ndev
  	s32 err = 0;
  
  	if (wl_get_drv_status_all(cfg, FINDING_COMMON_CHANNEL)) {
@@ -279,7 +290,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  		if (cfg->afx_hdl != NULL) {
  			if (cfg->afx_hdl->dev != NULL) {
  				wl_clr_drv_status(cfg, SCANNING, cfg->afx_hdl->dev);
-@@ -16356,7 +16396,7 @@ static void wl_del_roam_timeout(struct bcm_cfg80211 *cfg)
+@@ -16356,7 +16398,7 @@ static void wl_del_roam_timeout(struct bcm_cfg80211 *cfg)
  
  	/* restore prec_map to ALLPRIO */
  	dhdp->dequeue_prec_map = ALLPRIO;
@@ -288,7 +299,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  #if defined(BCMDONGLEHOST)
  	DHD_ENABLE_RUNTIME_PM(dhdp);
  #endif /* BCMDONGLEHOST && OEM_ANDROID */
-@@ -17000,9 +17040,9 @@ static void wl_deinit_priv(struct bcm_cfg80211 *cfg)
+@@ -17000,9 +17042,9 @@ static void wl_deinit_priv(struct bcm_cfg80211 *cfg)
  #ifdef WL_SCHED_SCAN
  	cancel_delayed_work_sync(&cfg->sched_scan_stop_work);
  #endif /* WL_SCHED_SCAN */
@@ -300,7 +311,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  #endif
  #ifdef WL_CELLULAR_CHAN_AVOID
  	wl_cellavoid_deinit(cfg);
-@@ -17301,9 +17341,9 @@ void wl_cfg80211_detach(struct bcm_cfg80211 *cfg)
+@@ -17301,9 +17343,9 @@ void wl_cfg80211_detach(struct bcm_cfg80211 *cfg)
  	wl_deinit_wps_reauth_sm(cfg);
  #endif /* WL_WPS_SYNC */
  
@@ -312,7 +323,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  #endif /* DHD_LOSSLESS_ROAMING */
  
  #ifdef WL_STATIC_IF
-@@ -18753,7 +18793,7 @@ static s32 __wl_cfg80211_up(struct bcm_cfg80211 *cfg)
+@@ -18753,7 +18795,7 @@ static s32 __wl_cfg80211_up(struct bcm_cfg80211 *cfg)
  #endif /* WL_RAV_MSCS_NEG_IN_ASSOC */
  
  #ifdef DHD_LOSSLESS_ROAMING
@@ -321,7 +332,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  #endif /* DHD_LOSSLESS_ROAMING */
  
  	err = dhd_monitor_init(cfg->pub);
-@@ -18942,7 +18982,7 @@ static s32 __wl_cfg80211_down(struct bcm_cfg80211 *cfg)
+@@ -18942,7 +18984,7 @@ static s32 __wl_cfg80211_down(struct bcm_cfg80211 *cfg)
  	/* Force clear of scan_suppress */
  	if (cfg->scan_suppressed)
  		wl_cfg80211_scan_suppress(ndev, 0);
@@ -330,7 +341,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	cancel_work_sync(&cfg->wlan_work);
  #endif /* DHCP_SCAN_SUPPRESS */
  
-@@ -19084,11 +19124,11 @@ static s32 __wl_cfg80211_down(struct bcm_cfg80211 *cfg)
+@@ -19084,11 +19126,11 @@ static s32 __wl_cfg80211_down(struct bcm_cfg80211 *cfg)
  	wl_flush_eq(cfg);
  	wl_link_down(cfg);
  	if (cfg->p2p_supported) {
@@ -344,7 +355,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  
  	wl_cfg80211_clear_mgmt_vndr_ies(cfg);
  
-@@ -22359,7 +22399,7 @@ static void wl_deinit_wps_reauth_sm(struct bcm_cfg80211 *cfg)
+@@ -22359,7 +22401,7 @@ static void wl_deinit_wps_reauth_sm(struct bcm_cfg80211 *cfg)
  	for (i = 0; i < WPS_MAX_SESSIONS; i++) {
  		cfg->wps_session[i].in_use = false;
  		cfg->wps_session[i].state = WPS_STATE_IDLE;
@@ -353,7 +364,7 @@ index c1cf0ee1b60a6f5a5d0495513b5997f9a1b85f2e..651f098c8d4818a686e581890492ef73
  	}
  
  }
-@@ -22451,7 +22491,7 @@ wl_wps_session_del(struct net_device *ndev)
+@@ -22451,7 +22493,7 @@ wl_wps_session_del(struct net_device *ndev)
  	WL_CFG_WPS_SYNC_UNLOCK(&cfg->wps_sync, flags);
  
  	/* Ensure this API is called from sleepable context. */

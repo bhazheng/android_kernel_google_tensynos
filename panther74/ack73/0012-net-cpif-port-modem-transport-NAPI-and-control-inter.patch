@@ -430,6 +430,19 @@ index 62fa7df..1aafa76 100644
  
  	allocate_data_in_advance(zdptr);
  
+diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/mcu_ipc.c b/google-modules/soc/gs/drivers/soc/google/cpif/mcu_ipc.c
+index 06b4e87..1199680 100644
+--- a/google-modules/soc/gs/drivers/soc/google/cpif/mcu_ipc.c
++++ b/google-modules/soc/gs/drivers/soc/google/cpif/mcu_ipc.c
+@@ -540,7 +540,7 @@ static int cp_mbox_probe(struct platform_device *pdev)
+ 		/* Request IRQ */
+ 		irq = platform_get_irq(pdev, irq_data->idx);
+ 		err = devm_request_irq(&pdev->dev, irq, cp_mbox_irq_handler,
+-					IRQF_ONESHOT, irq_data->name, irq_data);
++					0, irq_data->name, irq_data);
+ 		if (err) {
+ 			mif_err("devm_request_irq() error:%d\n", err);
+ 			goto fail;
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl.c b/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl.c
 index 819022f..fd4f921 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl.c

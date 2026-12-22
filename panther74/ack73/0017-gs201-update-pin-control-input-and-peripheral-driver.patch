@@ -436,7 +436,7 @@ index ac6634b..1e5ed6f 100644
  	stat1hz->enabled = false;
  }
 diff --git a/google-modules/soc/gs/drivers/misc/gsc-spi.c b/google-modules/soc/gs/drivers/misc/gsc-spi.c
-index 1468d91..8e6dbe8 100644
+index 1468d91..2d3a944 100644
 --- a/google-modules/soc/gs/drivers/misc/gsc-spi.c
 +++ b/google-modules/soc/gs/drivers/misc/gsc-spi.c
 @@ -376,7 +376,8 @@ static irqreturn_t gsc_irq_handler(int irq, void *handle)
@@ -467,6 +467,15 @@ index 1468d91..8e6dbe8 100644
  	if (ret) {
  		dev_err(&spi->dev,
  			"gsc_request_named_gpio gsc,ctdl_ap_irq failed.\n");
+@@ -445,7 +446,7 @@ static int gsc_probe(struct spi_device *spi)
+ 	ret = devm_request_irq(&gsc->spi->dev,
+ 			       gpio_to_irq(gsc->ctdl_ap_irq),
+ 			       gsc_irq_handler,
+-			       IRQF_TRIGGER_RISING | IRQF_ONESHOT,
++			       IRQF_TRIGGER_RISING,
+ 			       dev_name(&spi->dev),
+ 			       gsc);
+ 	if (ret) {
 @@ -458,15 +459,13 @@ static int gsc_probe(struct spi_device *spi)
  
  	/* setup ctdl_rst */
@@ -619,7 +628,7 @@ index b05d0ee..50e417f 100644
  }
  module_exit(samsung_pinctrl_drv_unregister);
 diff --git a/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51000.c b/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51000.c
-index 90ee788..1d17e8e 100644
+index 90ee788..c44fdb4 100644
 --- a/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51000.c
 +++ b/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51000.c
 @@ -148,10 +148,10 @@ static int slg51000_gpio_get(struct gpio_chip *chip, unsigned int offset)
@@ -700,6 +709,15 @@ index 90ee788..1d17e8e 100644
  }
  
  static int slg51000_gpio_direction_input(struct gpio_chip *chip,
+@@ -449,7 +452,7 @@ static int slg51000_pinctrl_probe(struct platform_device *pdev)
+ 	int ret;
+ 	struct slg51000_pinctrl *slg51000_pctl;
+ 	struct pinctrl_dev *pctl;
+-	struct device_node *dp;
++	struct device_node *dp, *pinctrl_np;
+ 	u32 ngpios;
+ 
+ 	slg51000_pctl = devm_kzalloc(&pdev->dev,
 @@ -508,7 +511,7 @@ static int slg51000_pinctrl_probe(struct platform_device *pdev)
  		dev_err(&pdev->dev, "Failed to find %s DT node\n", pdev->name);
  		return -EINVAL;
@@ -709,8 +727,22 @@ index 90ee788..1d17e8e 100644
  	if (of_property_read_u32(dp, "ngpios", &ngpios)) {
  		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
  			pdev->name);
+@@ -556,6 +559,13 @@ static int slg51000_pinctrl_probe(struct platform_device *pdev)
+ 	slg51000_pctl->pctrl.owner = THIS_MODULE;
+ 	slg51000_pctl->pctrl.name = dev_name(&pdev->dev);
+ 
++	/* Bind pinctrl DT node so gpio-ranges can resolve this controller */
++	of_node_get(pdev->dev.parent->of_node);
++	pinctrl_np = of_find_node_by_name(pdev->dev.parent->of_node,
++					  "slg51000_pinctrl");
++	if (pinctrl_np)
++		pdev->dev.of_node = pinctrl_np;
++
+ 	ret = devm_pinctrl_register_and_init(&pdev->dev,
+ 		&slg51000_pctl->pctrl, slg51000_pctl, &pctl);
+ 	if (ret < 0) {
 diff --git a/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51002.c b/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51002.c
-index a28306f..9f53cef 100644
+index a28306f..bee6118 100644
 --- a/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51002.c
 +++ b/google-modules/soc/gs/drivers/pinctrl/pinctrl-slg51002.c
 @@ -146,10 +146,10 @@ static int slg51002_gpio_get(struct gpio_chip *chip, unsigned int offset)
@@ -791,6 +823,15 @@ index a28306f..9f53cef 100644
  }
  
  static int slg51002_gpio_direction_input(struct gpio_chip *chip,
+@@ -438,7 +441,7 @@ static int slg51002_pinctrl_probe(struct platform_device *pdev)
+ 	int ret;
+ 	struct slg51002_pinctrl *slg51002_pctl;
+ 	struct pinctrl_dev *pctl;
+-	struct device_node *dp;
++	struct device_node *dp, *pinctrl_np;
+ 	u32 ngpios;
+ 
+ 	slg51002_pctl = devm_kzalloc(&pdev->dev,
 @@ -497,7 +500,7 @@ static int slg51002_pinctrl_probe(struct platform_device *pdev)
  		dev_err(&pdev->dev, "Failed to find %s DT node\n", pdev->name);
  		return -EINVAL;
@@ -800,6 +841,20 @@ index a28306f..9f53cef 100644
  	if (of_property_read_u32(dp, "ngpios", &ngpios)) {
  		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
  			pdev->name);
+@@ -545,6 +548,13 @@ static int slg51002_pinctrl_probe(struct platform_device *pdev)
+ 	slg51002_pctl->pctrl.owner = THIS_MODULE;
+ 	slg51002_pctl->pctrl.name = dev_name(&pdev->dev);
+ 
++	/* Bind pinctrl DT node so gpio-ranges can resolve this controller */
++	of_node_get(pdev->dev.parent->of_node);
++	pinctrl_np = of_find_node_by_name(pdev->dev.parent->of_node,
++					  "slg51002_pinctrl");
++	if (pinctrl_np)
++		pdev->dev.of_node = pinctrl_np;
++
+ 	ret = devm_pinctrl_register_and_init(&pdev->dev,
+ 		&slg51002_pctl->pctrl, slg51002_pctl, &pctl);
+ 	if (ret < 0) {
 diff --git a/google-modules/soc/gs/drivers/spi/spi-s3c64xx.c b/google-modules/soc/gs/drivers/spi/spi-s3c64xx.c
 index b7b823c..09ac4fe 100644
 --- a/google-modules/soc/gs/drivers/spi/spi-s3c64xx.c
