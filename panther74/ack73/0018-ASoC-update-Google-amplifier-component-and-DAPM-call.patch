@@ -5,7 +5,7 @@ Subject: [PATCH 18/38] ASoC: update Google amplifier component and DAPM calls
 
 
 diff --git a/google-modules/amplifiers/cs35l41/cs35l41.c b/google-modules/amplifiers/cs35l41/cs35l41.c
-index 434723c2f97c3c4b89dc62e7cb0a5a64f4ea90ac..4f551b623ec8895799931f528c1f0b823e8de712 100644
+index 434723c..4f551b6 100644
 --- a/google-modules/amplifiers/cs35l41/cs35l41.c
 +++ b/google-modules/amplifiers/cs35l41/cs35l41.c
 @@ -320,7 +320,7 @@ static int cs35l41_bp_current_limit_get(struct snd_kcontrol *kcontrol,
@@ -445,7 +445,7 @@ index 434723c2f97c3c4b89dc62e7cb0a5a64f4ea90ac..4f551b623ec8895799931f528c1f0b82
  
  	for (i = 0; i < ARRAY_SIZE(dapm_names); i++) {
 diff --git a/google-modules/amplifiers/cs40l26/cs40l26-codec.c b/google-modules/amplifiers/cs40l26/cs40l26-codec.c
-index 325cc38dd567b17a83132bf9f51c033fec44b8a4..85a11e1e5cdc39f133c8e3b732f1ca09a9f5a4e9 100644
+index 325cc38..85a11e1 100644
 --- a/google-modules/amplifiers/cs40l26/cs40l26-codec.c
 +++ b/google-modules/amplifiers/cs40l26/cs40l26-codec.c
 @@ -278,7 +278,7 @@ err_mutex:
@@ -645,7 +645,7 @@ index 325cc38dd567b17a83132bf9f51c033fec44b8a4..85a11e1e5cdc39f133c8e3b732f1ca09
  		return -EINVAL;
  	}
 diff --git a/google-modules/amplifiers/cs40l26/cs40l26.c b/google-modules/amplifiers/cs40l26/cs40l26.c
-index e0c10ccb17cbfae937c50bdd590db9ea6ab5a482..7431ef8599fe3306d8056d1e4e77b1ea02177546 100644
+index e0c10cc..7431ef8 100644
 --- a/google-modules/amplifiers/cs40l26/cs40l26.c
 +++ b/google-modules/amplifiers/cs40l26/cs40l26.c
 @@ -5056,7 +5056,7 @@ err_free:
@@ -667,7 +667,7 @@ index e0c10ccb17cbfae937c50bdd590db9ea6ab5a482..7431ef8599fe3306d8056d1e4e77b1ea
  	if (vp_consumer)
  		regulator_disable(vp_consumer);
 diff --git a/google-modules/amplifiers/drv2624/drv2624.c b/google-modules/amplifiers/drv2624/drv2624.c
-index 0ff93716a015fc66fd67425e76c44556cd159536..1389478ae680f5d242acb7d8758422fe4dd6d5f4 100644
+index 0ff9371..1389478 100644
 --- a/google-modules/amplifiers/drv2624/drv2624.c
 +++ b/google-modules/amplifiers/drv2624/drv2624.c
 @@ -1713,9 +1713,9 @@ static int drv2624_i2c_probe(struct i2c_client *client)
@@ -695,7 +695,7 @@ index 0ff93716a015fc66fd67425e76c44556cd159536..1389478ae680f5d242acb7d8758422fe
  			dev_err(drv2624->dev,
  				"%s: GPIO %d request INT error\n",
 diff --git a/google-modules/amplifiers/snd_soc_wm_adsp/wm_adsp.c b/google-modules/amplifiers/snd_soc_wm_adsp/wm_adsp.c
-index 38d4eaa70663d6af2fd9619ed5782fe5e2bfdce3..11f9ee09e6caf497ae7905a62a865068257776ae 100644
+index 38d4eaa..6f361fb 100644
 --- a/google-modules/amplifiers/snd_soc_wm_adsp/wm_adsp.c
 +++ b/google-modules/amplifiers/snd_soc_wm_adsp/wm_adsp.c
 @@ -782,7 +782,7 @@ static inline void wm_adsp_debugfs_clear(struct wm_adsp *dsp)
@@ -758,6 +758,15 @@ index 38d4eaa70663d6af2fd9619ed5782fe5e2bfdce3..11f9ee09e6caf497ae7905a62a865068
  		snd_soc_dapm_sync(dapm);
  	}
  
+@@ -3218,7 +3218,7 @@ int wm_adsp_early_event(struct snd_soc_dapm_widget *w,
+ 
+ 	switch (event) {
+ 	case SND_SOC_DAPM_PRE_PMU:
+-		queue_work(system_unbound_wq, &dsp->boot_work);
++		queue_work(system_dfl_wq, &dsp->boot_work);
+ 		break;
+ 	case SND_SOC_DAPM_PRE_PMD:
+ 		mutex_lock(&dsp->pwr_lock);
 @@ -3388,7 +3388,7 @@ int wm_adsp2_component_probe(struct wm_adsp *dsp, struct snd_soc_component *comp
  
  	//if (!dsp->no_preloader) {

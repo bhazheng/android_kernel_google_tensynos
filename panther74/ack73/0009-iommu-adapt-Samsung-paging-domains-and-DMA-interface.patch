@@ -5,7 +5,7 @@ Subject: [PATCH 09/38] iommu: adapt Samsung paging domains and DMA interfaces
 
 
 diff --git a/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c b/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c
-index 431371bcaa97fb7dc80bbb5ea3e44e8bf13bebfe..8c80c4ca3996dda0442a52101670efa899444c07 100644
+index 431371b..f45f3f9 100644
 --- a/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c
 +++ b/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c
 @@ -417,5 +417,6 @@ static void __exit samsung_dma_heap_exit(void)
@@ -17,7 +17,7 @@ index 431371bcaa97fb7dc80bbb5ea3e44e8bf13bebfe..8c80c4ca3996dda0442a52101670efa8
 +MODULE_IMPORT_NS("DMA_BUF_HEAP");
  MODULE_LICENSE("GPL v2");
 diff --git a/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu-exp.h b/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu-exp.h
-index 9b92c4327bc9a8fdf60ae7c95fbaa5c1dbe8d27e..4e590baa01b786f504e209ab62e9ec269c1a6df4 100644
+index 9b92c43..4e590ba 100644
 --- a/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu-exp.h
 +++ b/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu-exp.h
 @@ -20,4 +20,9 @@ void pcie_sysmmu_disable(int hsi_block_num);
@@ -31,7 +31,7 @@ index 9b92c4327bc9a8fdf60ae7c95fbaa5c1dbe8d27e..4e590baa01b786f504e209ab62e9ec26
 +
  #endif /* _EXYNOS_PCIE_IOMMU_EXP_H_ */
 diff --git a/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu.h b/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu.h
-index 851603ed4f05b82e435e357c1c241438262fee63..1e797bc9f3240456ec60b1195ce710f4aebd652c 100644
+index 851603e..1e797bc 100644
 --- a/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu.h
 +++ b/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu.h
 @@ -491,7 +491,7 @@ static inline struct exynos_iovmm *exynos_get_iovmm(struct device *dev)
@@ -44,7 +44,7 @@ index 851603ed4f05b82e435e357c1c241438262fee63..1e797bc9f3240456ec60b1195ce710f4
  {
  	return NULL;
 diff --git a/google-modules/soc/gs/drivers/iommu/samsung-iommu.c b/google-modules/soc/gs/drivers/iommu/samsung-iommu.c
-index 2e8bd1b137a0b3cd60fc4e66e145e876ce19c096..06fa51d18ddb259b88d85d92a31adcfb64c742f0 100644
+index 2e8bd1b..01beadf 100644
 --- a/google-modules/soc/gs/drivers/iommu/samsung-iommu.c
 +++ b/google-modules/soc/gs/drivers/iommu/samsung-iommu.c
 @@ -5,6 +5,7 @@
@@ -92,7 +92,7 @@ index 2e8bd1b137a0b3cd60fc4e66e145e876ce19c096..06fa51d18ddb259b88d85d92a31adcfb
  {
  	struct sysmmu_clientdata *client;
  	struct samsung_sysmmu_domain *domain;
-@@ -918,12 +914,17 @@ static struct iommu_group *samsung_sysmmu_device_group(struct device *dev)
+@@ -918,12 +914,19 @@ static struct iommu_group *samsung_sysmmu_device_group(struct device *dev)
  
  	if (need_unmanaged_domain) {
  		int ret;
@@ -102,6 +102,7 @@ index 2e8bd1b137a0b3cd60fc4e66e145e876ce19c096..06fa51d18ddb259b88d85d92a31adcfb
 +
 +		if (IS_ERR(domain)) {
 +			dev_err(dev, "can't alloc iommu domain\n");
++			iommu_group_put(group);
 +			return ERR_CAST(domain);
 +		}
  
@@ -109,10 +110,11 @@ index 2e8bd1b137a0b3cd60fc4e66e145e876ce19c096..06fa51d18ddb259b88d85d92a31adcfb
  		if (ret) {
  			dev_err(dev, "failed to attach group, ret:%d\n", ret);
 +			iommu_domain_free(domain);
++			iommu_group_put(group);
  			return ERR_PTR(ret);
  		}
  	}
-@@ -982,7 +983,7 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
+@@ -982,7 +985,7 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
  }
  
  static int samsung_sysmmu_set_dev_pasid(struct iommu_domain *dom, struct device *dev,
@@ -121,10 +123,37 @@ index 2e8bd1b137a0b3cd60fc4e66e145e876ce19c096..06fa51d18ddb259b88d85d92a31adcfb
  {
  	struct sysmmu_clientdata *client;
  	struct samsung_sysmmu_domain *domain;
-@@ -1194,16 +1195,30 @@ static void samsung_sysmmu_get_resv_regions(struct device *dev, struct list_head
+@@ -1194,16 +1197,58 @@ static void samsung_sysmmu_get_resv_regions(struct device *dev, struct list_head
  	}
  }
  
++static int blocked_domain_attach_dev(struct iommu_domain *dom,
++				     struct device *dev,
++				     struct iommu_domain *old)
++{
++	struct sysmmu_clientdata *client = dev_iommu_priv_get(dev);
++	struct iommu_group *group = dev->iommu_group;
++	struct sysmmu_groupdata *groupdata;
++	unsigned long flags;
++	int i;
++
++	if (!old || old == dom || !client || !group)
++		return 0;
++
++	groupdata = iommu_group_get_iommudata(group);
++	if (!groupdata)
++		return 0;
++
++	spin_lock_irqsave(&groupdata->sysmmu_list_lock[0], flags);
++	for (i = 0; i < (int)client->sysmmu_count; i++) {
++		if (client->sysmmus[i]->attached_count[0] > 0)
++			samsung_sysmmu_detach_drvdata(client->sysmmus[i]);
++	}
++	spin_unlock_irqrestore(&groupdata->sysmmu_list_lock[0], flags);
++
++	return 0;
++}
++
 +static int blocked_domain_set_dev_pasid(struct iommu_domain *domain,
 +					struct device *dev, ioasid_t pasid,
 +					struct iommu_domain *old)
@@ -136,6 +165,7 @@ index 2e8bd1b137a0b3cd60fc4e66e145e876ce19c096..06fa51d18ddb259b88d85d92a31adcfb
 +static struct iommu_domain samsung_sysmmu_blocked_domain = {
 +	.type	= IOMMU_DOMAIN_BLOCKED,
 +	.ops	= &(const struct iommu_domain_ops) {
++		.attach_dev = blocked_domain_attach_dev,
 +		.set_dev_pasid = blocked_domain_set_dev_pasid,
 +	}
 +};

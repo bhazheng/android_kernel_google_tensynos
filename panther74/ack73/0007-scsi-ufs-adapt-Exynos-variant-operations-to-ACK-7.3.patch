@@ -55,7 +55,7 @@ index 0b49932..a843f01 100644
  	.setup_xfer_req = exynos_ufs_set_nexus_t_xfer_req,
  	.setup_task_mgmt = exynos_ufs_set_nexus_t_task_mgmt,
 diff --git a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c
-index cf398e8..697ffb3 100644
+index cf398e8..1a9d7c5 100644
 --- a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c
 +++ b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c
 @@ -22,7 +22,7 @@
@@ -67,39 +67,83 @@ index cf398e8..697ffb3 100644
  				       unsigned int segments, int *err);
  
  #define CRYPTO_DATA_UNIT_SIZE 4096
-@@ -71,8 +71,9 @@ static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
+@@ -62,7 +62,7 @@ struct pixel_ufs_prdt_entry {
+  * requests to complete.   Modified from ufshcd_clock_scaling_prepare().
+  * Must be paired with ufshcd_put_exclusive_access().
+  */
+-static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
++static bool ufshcd_get_exclusive_access(struct ufs_hba *hba)
+ {
+ 	#define DOORBELL_CLR_WARN_US		(5 * 1000 * 1000) /* 5 secs */
+ 	#define	DEFAULT_IO_TIMEOUT		(msecs_to_jiffies(20))
+@@ -70,9 +70,13 @@ static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
+ 	u32 tr_doorbell;
  	ktime_t start;
  	unsigned long flags;
++	bool quiesced = false;
  
 -	if (atomic_inc_return(&hba->scsi_block_reqs_cnt) == 1)
 -		scsi_block_requests(hba->host);
 +	/* No I/O can be issued before SCSI allocates the tag set. */
-+	if (hba->host->tag_set.tags)
++	if (hba->host->tag_set.tags) {
 +		blk_mq_quiesce_tagset(&hba->host->tag_set);
++		quiesced = true;
++	}
  
  	down_write(&hba->clk_scaling_lock);
  
-@@ -104,8 +105,8 @@ static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
- static void ufshcd_put_exclusive_access(struct ufs_hba *hba)
+@@ -99,13 +103,14 @@ static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
+ 
+ 	spin_unlock_irqrestore(hba->host->host_lock, flags);
+ 	ufshcd_release(hba);
++	return quiesced;
+ }
+ 
+-static void ufshcd_put_exclusive_access(struct ufs_hba *hba)
++static void ufshcd_put_exclusive_access(struct ufs_hba *hba, bool quiesced)
  {
  	up_write(&hba->clk_scaling_lock);
 -	if (atomic_dec_and_test(&hba->scsi_block_reqs_cnt))
 -		scsi_unblock_requests(hba->host);
-+	if (hba->host->tag_set.tags)
++	if (quiesced && hba->host->tag_set.tags)
 +		blk_mq_unquiesce_tagset(&hba->host->tag_set);
  }
  
  static int pixel_ufs_keyslot_program(struct blk_crypto_profile *profile,
-@@ -126,7 +127,7 @@ static int pixel_ufs_keyslot_program(struct blk_crypto_profile *profile,
+@@ -124,13 +129,13 @@ static int pixel_ufs_keyslot_program(struct blk_crypto_profile *profile,
+ 	 * This hardware doesn't allow any encrypted I/O at all while a keyslot
+ 	 * is being modified.
  	 */
- 	ufshcd_get_exclusive_access(hba);
+-	ufshcd_get_exclusive_access(hba);
++	bool quiesced = ufshcd_get_exclusive_access(hba);
  
 -	err = gsa_kdn_program_key(ufs->gsa_dev, slot, key->raw, key->size);
 +	err = gsa_kdn_program_key(ufs->gsa_dev, slot, key->bytes, key->size);
  	if (err)
  		dev_err(ufs->dev, "kdn: failed to program key; err=%d\n", err);
  
-@@ -425,9 +426,10 @@ void pixel_ufs_crypto_resume(struct ufs_hba *hba)
+-	ufshcd_put_exclusive_access(hba);
++	ufshcd_put_exclusive_access(hba, quiesced);
+ 
+ 	return err;
+ }
+@@ -149,13 +154,13 @@ static int pixel_ufs_keyslot_evict(struct blk_crypto_profile *profile,
+ 	 * This hardware doesn't allow any encrypted I/O at all while a keyslot
+ 	 * is being modified.
+ 	 */
+-	ufshcd_get_exclusive_access(hba);
++	bool quiesced = ufshcd_get_exclusive_access(hba);
+ 
+ 	err = gsa_kdn_program_key(ufs->gsa_dev, slot, NULL, 0);
+ 	if (err)
+ 		dev_err(ufs->dev, "kdn: failed to evict key; err=%d\n", err);
+ 
+-	ufshcd_put_exclusive_access(hba);
++	ufshcd_put_exclusive_access(hba, quiesced);
+ 
+ 	return err;
+ }
+@@ -425,9 +430,14 @@ void pixel_ufs_crypto_resume(struct ufs_hba *hba)
  
  /* Configure inline encryption (or decryption) on requests that require it. */
  static void pixel_ufs_crypto_fill_prdt(void *unused, struct ufs_hba *hba,
@@ -107,12 +151,16 @@ index cf398e8..697ffb3 100644
 +				       struct scsi_cmnd *cmd,
  				       unsigned int segments, int *err)
  {
-+	struct ufshcd_lrb *lrbp = scsi_cmd_priv(cmd);
++	struct ufshcd_lrb *lrbp;
++
++	if (!cmd)
++		return;
++	lrbp = scsi_cmd_priv(cmd);
  	struct pixel_ufs_prdt_entry *prdt =
  		(struct pixel_ufs_prdt_entry *)lrbp->ucd_prdt_ptr;
  	unsigned int i;
 diff --git a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel.c b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel.c
-index f375aab..8870805 100644
+index f375aab..0808662 100644
 --- a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel.c
 +++ b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel.c
 @@ -9,6 +9,7 @@
@@ -171,18 +219,25 @@ index f375aab..8870805 100644
  	switch (scsi_op_code) {
  	case READ_10:
  	case READ_16:
-@@ -247,8 +248,9 @@ static inline void record_ufs_stats(struct ufs_hba *hba)
+@@ -247,18 +248,25 @@ static inline void record_ufs_stats(struct ufs_hba *hba)
  	}
  }
  
 -void pixel_ufs_update_req_stats(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
 +void pixel_ufs_update_req_stats(struct ufs_hba *hba, struct scsi_cmnd *cmd)
  {
-+	struct ufshcd_lrb *lrbp = scsi_cmd_priv(cmd);
++	struct ufshcd_lrb *lrbp;
  	struct exynos_ufs *ufs = to_exynos_ufs(hba);
  	struct pixel_req_stats *rst;
  	enum req_type_stats cmd_type;
-@@ -256,9 +258,9 @@ void pixel_ufs_update_req_stats(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
+-	u64 delta = (u64)ktime_us_delta(lrbp->compl_time_stamp,
++	u64 delta;
++
++	if (!cmd)
++		return;
++
++	lrbp = scsi_cmd_priv(cmd);
++	delta = (u64)ktime_us_delta(lrbp->compl_time_stamp,
  		lrbp->issue_time_stamp);
  
  	/* Log for slow I/O */
@@ -194,7 +249,7 @@ index f375aab..8870805 100644
  		return;
  
  	/* Update request statistic if need */
-@@ -323,20 +325,20 @@ static inline void __update_io_stats(struct ufs_hba *hba,
+@@ -323,20 +331,20 @@ static inline void __update_io_stats(struct ufs_hba *hba,
  }
  
  static void pixel_ufs_update_io_stats(struct ufs_hba *hba,
@@ -218,7 +273,7 @@ index f375aab..8870805 100644
  
  	affected_bytes = blk_rq_bytes(rq);
  
-@@ -388,77 +390,77 @@ static int pixel_ufs_init_cmd_log(struct ufs_hba *hba)
+@@ -388,77 +396,77 @@ static int pixel_ufs_init_cmd_log(struct ufs_hba *hba)
  							GFP_KERNEL);
  
  	/* set command type string*/
@@ -331,24 +386,28 @@ index f375aab..8870805 100644
  		MAX_EVENT_STR_LEN);
  
  	ufs->enable_cmd_log = 0;
-@@ -601,25 +603,26 @@ static void pixel_ufs_trace_fdeviceinit(struct ufs_hba *hba,
+@@ -601,25 +609,30 @@ static void pixel_ufs_trace_fdeviceinit(struct ufs_hba *hba,
  }
  
  static void pixel_ufs_trace_upiu_cmd(struct ufs_hba *hba,
 -		struct ufshcd_lrb *lrbp, bool is_start)
 +		struct scsi_cmnd *cmd, bool is_start)
  {
-+	struct ufshcd_lrb *lrbp = scsi_cmd_priv(cmd);
++	struct ufshcd_lrb *lrbp;
  	u8 event = 0, lun = 0, opcode = 0, idn = 0, tag = 0, group_id = 0;
  	sector_t sector = 0;
  	int affected_bytes = 0;
  
++	if (!cmd)
++		return;
++
++	lrbp = scsi_cmd_priv(cmd);
  	lun = lrbp->lun;
 -	tag = lrbp->task_tag;
-+	tag = scsi_cmd_to_rq(cmd)->tag;
  
 -	if (lrbp->cmd) {
 +	if (ufshcd_is_scsi_cmd(cmd)) {
++		tag = scsi_cmd_to_rq(cmd)->tag;
  		event = (is_start) ? EVENT_SCSI_SEND : EVENT_SCSI_COMPL;
 -		opcode = lrbp->cmd->cmnd[0];
 -		sector = blk_rq_pos(scsi_cmd_to_rq(lrbp->cmd));
@@ -366,7 +425,7 @@ index f375aab..8870805 100644
  	} else {
  		if (hba->dev_cmd.type == DEV_CMD_TYPE_NOP)
  			event = (is_start) ? EVENT_NOP_OUT : EVENT_NOP_IN;
-@@ -695,10 +698,10 @@ static void pixel_ufs_check_int_errors(void *data, struct ufs_hba *hba,
+@@ -695,10 +708,13 @@ static void pixel_ufs_check_int_errors(void *data, struct ufs_hba *hba,
  }
  
  static void pixel_ufs_send_command(void *data, struct ufs_hba *hba,
@@ -375,25 +434,31 @@ index f375aab..8870805 100644
  {
 -	pixel_ufs_update_io_stats(hba, lrbp, true);
 -	pixel_ufs_trace_upiu_cmd(hba, lrbp, true);
++	if (!cmd)
++		return;
++
 +	pixel_ufs_update_io_stats(hba, cmd, true);
 +	pixel_ufs_trace_upiu_cmd(hba, cmd, true);
  }
  
  static inline enum utp_ocs ufshcd_get_tr_ocs(struct ufshcd_lrb *lrbp)
-@@ -712,8 +715,9 @@ static inline int ufshcd_get_req_rsp(struct utp_upiu_rsp *ucd_rsp_ptr)
+@@ -712,24 +728,30 @@ static inline int ufshcd_get_req_rsp(struct utp_upiu_rsp *ucd_rsp_ptr)
  }
  
  static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
 -					struct ufshcd_lrb *lrbp)
 +					struct scsi_cmnd *cmd)
  {
-+	struct ufshcd_lrb *lrbp = scsi_cmd_priv(cmd);
++	struct ufshcd_lrb *lrbp;
  	int scsi_status;
  	u8 response_code, opcode;
  	u8 *asc, *sense_buffer;
-@@ -721,15 +725,15 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
+ 	enum utp_ocs ocs;
  	struct request *rq;
  
++	if (!cmd)
++		return;
++
  	if (IS_ENABLED(ENABLE_UFS_STATS)) {
 -		pixel_ufs_update_io_stats(hba, lrbp, false);
 -		pixel_ufs_update_req_stats(hba, lrbp);
@@ -408,11 +473,13 @@ index f375aab..8870805 100644
  		return;
  
 -	opcode = lrbp->cmd->cmnd[0];
++	lrbp = scsi_cmd_priv(cmd);
++
 +	opcode = cmd->cmnd[0];
  	if (opcode != SYNCHRONIZE_CACHE && opcode != START_STOP &&
  			opcode != WRITE_10 && opcode != READ_10)
  		return;
-@@ -737,7 +741,7 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
+@@ -737,7 +759,7 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
  	ocs = ufshcd_get_tr_ocs(lrbp);
  	if (hba->quirks & UFSHCD_QUIRK_BROKEN_OCS_FATAL_ERROR) {
  		if (lrbp->ucd_rsp_ptr->header.response ||
@@ -421,7 +488,7 @@ index f375aab..8870805 100644
  			ocs = OCS_SUCCESS;
  	}
  	if (ocs != OCS_SUCCESS)
-@@ -752,10 +756,10 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
+@@ -752,10 +774,10 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
  
  	/*
  	 * Clear the failfast flags to make the SCSI core retry
@@ -434,7 +501,7 @@ index f375aab..8870805 100644
  	if (rq)
  		rq->cmd_flags &= ~REQ_FAILFAST_MASK;
  
-@@ -778,25 +782,30 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
+@@ -778,25 +800,30 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
  }
  
  static void pixel_ufs_prepare_command(void *data, struct ufs_hba *hba,
@@ -448,7 +515,7 @@ index f375aab..8870805 100644
  
  	*err = 0;
  
-+	if (!ufshcd_is_scsi_cmd(cmd))
++	if (!cmd || !ufshcd_is_scsi_cmd(cmd))
 +		return;
 +
 +	rq = scsi_cmd_to_rq(cmd);
@@ -469,7 +536,7 @@ index f375aab..8870805 100644
  }
  
  static ssize_t life_time_estimation_c_show(struct device *dev,
-@@ -1022,8 +1031,8 @@ void pixel_init_manual_gc(struct ufs_hba *hba)
+@@ -1022,8 +1049,8 @@ void pixel_init_manual_gc(struct ufs_hba *hba)
  	mgc->hagc_support = true;
  	mgc->delay_ms = UFSHCD_MANUAL_GC_HOLD_HIBERN8;
  

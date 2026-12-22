@@ -5,7 +5,7 @@ Subject: [PATCH 29/38] gxp: adapt GS201 coprocessor and GCIP interfaces
 
 
 diff --git a/google-modules/gxp/gs201/amalthea-platform.c b/google-modules/gxp/gs201/amalthea-platform.c
-index e37774d178286af8bb7c57e3c934e451dbd4ff5d..53bda467ec46c1eed5b2f7c841ee34556e8714f4 100644
+index e37774d..53bda46 100644
 --- a/google-modules/gxp/gs201/amalthea-platform.c
 +++ b/google-modules/gxp/gs201/amalthea-platform.c
 @@ -45,7 +45,7 @@ MODULE_DEVICE_TABLE(of, gxp_of_match);
@@ -18,7 +18,7 @@ index e37774d178286af8bb7c57e3c934e451dbd4ff5d..53bda467ec46c1eed5b2f7c841ee3455
  			.name = GXP_DRIVER_NAME,
  			.of_match_table = of_match_ptr(gxp_of_match),
 diff --git a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-dma-fence.c b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-dma-fence.c
-index d171a1238aaae0b30390fdfd92d84c033f4a720a..d716e380dcb2061ffb7b7606b4dded8775e1c20e 100644
+index d171a12..d716e38 100644
 --- a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-dma-fence.c
 +++ b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-dma-fence.c
 @@ -44,15 +44,16 @@ int gcip_signal_dma_fence_with_status(struct dma_fence *fence, int error, bool i
@@ -60,7 +60,7 @@ index d171a1238aaae0b30390fdfd92d84c033f4a720a..d716e380dcb2061ffb7b7606b4dded87
  
  EXPORT_SYMBOL(gcip_signal_dma_fence_with_status);
 diff --git a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-domain-pool.c b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-domain-pool.c
-index 97683823321b9e17c8a6e5068a57313a266dd26c..7b0650ff645e65e81fa81e55d095ff9f64410598 100644
+index 9768382..7b0650f 100644
 --- a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-domain-pool.c
 +++ b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-domain-pool.c
 @@ -39,12 +39,12 @@ int gcip_domain_pool_init(struct device *dev, struct gcip_domain_pool *pool, uns
@@ -91,7 +91,7 @@ index 97683823321b9e17c8a6e5068a57313a266dd26c..7b0650ff645e65e81fa81e55d095ff9f
  			return NULL;
  		}
 diff --git a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-iommu.c b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-iommu.c
-index ec40e125f2ed21b2016114b8afa03173d9db09a4..9416ae3b03b565c4340b1d8fc789d90a908d923f 100644
+index ec40e12..9416ae3 100644
 --- a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-iommu.c
 +++ b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-iommu.c
 @@ -1369,5 +1369,5 @@ EXPORT_SYMBOL(gcip_iommu_free_iova);
@@ -102,7 +102,7 @@ index ec40e125f2ed21b2016114b8afa03173d9db09a4..9416ae3b03b565c4340b1d8fc789d90a
 +MODULE_IMPORT_NS("DMA_BUF");
  MODULE_LICENSE("GPL v2");
 diff --git a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-thermal.c b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-thermal.c
-index e0ef79868fe37e2c5657c12641adbf6d26f3aa40..6a5b85de921230ac2fc5824a7bc85cb5e01cf2c4 100644
+index e0ef798..6a5b85d 100644
 --- a/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-thermal.c
 +++ b/google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-thermal.c
 @@ -396,7 +396,7 @@ static int gcip_thermal_cooling_register(struct gcip_thermal *thermal, const cha
@@ -115,7 +115,7 @@ index e0ef79868fe37e2c5657c12641adbf6d26f3aa40..6a5b85de921230ac2fc5824a7bc85cb5
  	of_node_put(node);
  	if (IS_ERR(thermal->cdev))
 diff --git a/google-modules/gxp/gs201/gxp-common-platform.c b/google-modules/gxp/gs201/gxp-common-platform.c
-index 6948a338bbed5d5c0068063406e41cd460b24ddb..29578e763dad4c7e925e789c9d6a58cabf43a0f2 100644
+index 6948a33..a7de6df 100644
 --- a/google-modules/gxp/gs201/gxp-common-platform.c
 +++ b/google-modules/gxp/gs201/gxp-common-platform.c
 @@ -97,7 +97,6 @@ static void gxp_sscd_release(struct device *dev)
@@ -126,18 +126,22 @@ index 6948a338bbed5d5c0068063406e41cd460b24ddb..29578e763dad4c7e925e789c9d6a58ca
  	.id = -1,
  	.dev = {
  		.platform_data = &gxp_sscd_pdata,
-@@ -109,7 +108,8 @@ static void gxp_common_platform_reg_sscd(void)
+@@ -109,8 +108,12 @@ static void gxp_common_platform_reg_sscd(void)
  {
  	/* Registers SSCD platform device */
  	if (gxp_debug_dump_is_enabled()) {
 -		if (platform_device_register(&gxp_sscd_dev))
++		device_initialize(&gxp_sscd_dev.dev);
 +		if (device_set_driver_override(&gxp_sscd_dev.dev, SSCD_NAME) ||
-+	    platform_device_register(&gxp_sscd_dev))
++		    platform_device_add(&gxp_sscd_dev)) {
++			put_device(&gxp_sscd_dev.dev);
  			pr_err("Unable to register SSCD platform device\n");
++		}
  	}
  }
+ 
 diff --git a/google-modules/gxp/gs201/gxp-dmabuf.c b/google-modules/gxp/gs201/gxp-dmabuf.c
-index b88c6967b3ac55a34a9e27770d3292c274b66d83..67598711468cec50c3c6b0c8d4a2561c3fee03cb 100644
+index b88c696..6759871 100644
 --- a/google-modules/gxp/gs201/gxp-dmabuf.c
 +++ b/google-modules/gxp/gs201/gxp-dmabuf.c
 @@ -89,4 +89,4 @@ err_dma_buf_put:

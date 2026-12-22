@@ -6,7 +6,7 @@ Subject: [PATCH 35/38] wifi: bcmdhd: update timers, string handling and build
 
 
 diff --git a/google-modules/wlan/bcm4389/Kbuild b/google-modules/wlan/bcm4389/Kbuild
-index 29501b773a3db23f061600d0f917a88f0ec79043..5d17a9139617dc0f2977e5b944d7fe3edb9e9273 100644
+index 29501b7..5d17a91 100644
 --- a/google-modules/wlan/bcm4389/Kbuild
 +++ b/google-modules/wlan/bcm4389/Kbuild
 @@ -36,6 +36,9 @@ endif
@@ -20,7 +20,7 @@ index 29501b773a3db23f061600d0f917a88f0ec79043..5d17a9139617dc0f2977e5b944d7fe3e
    # Unset these CONFIG_ARCH_* configs if it is defined in kernel layer
    $(foreach var, $(ARCH_CONFIGS), $(eval $(var) :=))
 diff --git a/google-modules/wlan/bcm4389/bcmutils.c b/google-modules/wlan/bcm4389/bcmutils.c
-index 3f44db2cd49d2b87a7bb12a492497aec88e0e689..a0ef0e9cf98ee25435ab1510b5faacfc860c4e03 100644
+index 3f44db2..a0ef0e9 100644
 --- a/google-modules/wlan/bcm4389/bcmutils.c
 +++ b/google-modules/wlan/bcm4389/bcmutils.c
 @@ -2079,7 +2079,7 @@ void
@@ -33,7 +33,7 @@ index 3f44db2cd49d2b87a7bb12a492497aec88e0e689..a0ef0e9cf98ee25435ab1510b5faacfc
  	mwbmap_p = BCM_MWBMAP_PTR(mwbmap_hdl);
  
 diff --git a/google-modules/wlan/bcm4389/dhd_common.c b/google-modules/wlan/bcm4389/dhd_common.c
-index a39c7708d100617672b75ffc9d2e19f1345a6fcd..93686b480438ce7c913f8a3e7f5ba09318789859 100644
+index a39c770..4468b82 100644
 --- a/google-modules/wlan/bcm4389/dhd_common.c
 +++ b/google-modules/wlan/bcm4389/dhd_common.c
 @@ -2579,8 +2579,7 @@ dhd_doiovar(dhd_pub_t *dhd_pub, const bcm_iovar_t *vi, uint32 actionid, const ch
@@ -46,25 +46,33 @@ index a39c7708d100617672b75ffc9d2e19f1345a6fcd..93686b480438ce7c913f8a3e7f5ba093
  		break;
  
  	case IOV_GVAL(IOV_BCMERROR):
-@@ -6018,7 +6017,7 @@ wl_pattern_atoh(char *src, char *dst)
+@@ -6018,10 +6017,9 @@ wl_pattern_atoh(char *src, char *dst)
  	}
  	for (i = 0; *src != '\0'; i++) {
  		char num[3];
 -		bcm_strncpy_s(num, sizeof(num), src, 2);
-+		memcpy(num, src, 2);
- 		num[2] = '\0';
+-		num[2] = '\0';
++		strscpy(num, src, sizeof(num));
  		dst[i] = (uint8)strtoul(num, NULL, 16);
- 		src += 2;
-@@ -6047,7 +6046,7 @@ pattern_atoh_len(char *src, char *dst, int len)
+-		src += 2;
++		src += strlen(num);
+ 	}
+ 	return i;
+ }
+@@ -6047,10 +6045,9 @@ pattern_atoh_len(char *src, char *dst, int len)
  			DHD_ERROR(("pattern not in range, idx: %d len: %d\n", i, len));
  			return -1;
  		}
 -		bcm_strncpy_s(num, sizeof(num), src, HD_BYTE_SIZE);
-+		memcpy(num, src, HD_BYTE_SIZE);
- 		num[HD_BYTE_SIZE] = '\0';
+-		num[HD_BYTE_SIZE] = '\0';
++		strscpy(num, src, sizeof(num));
  		dst[i] = (uint8)strtoul(num, NULL, 16);
- 		src += HD_BYTE_SIZE;
-@@ -6091,7 +6090,7 @@ dhd_pktfilter_offload_enable(dhd_pub_t * dhd, char *arg, int enable, int master_
+-		src += HD_BYTE_SIZE;
++		src += strlen(num);
+ 	}
+ 	return i;
+ }
+@@ -6091,7 +6088,7 @@ dhd_pktfilter_offload_enable(dhd_pub_t * dhd, char *arg, int enable, int master_
  
  	str = "pkt_filter_enable";
  	str_len = strlen(str);
@@ -73,7 +81,7 @@ index a39c7708d100617672b75ffc9d2e19f1345a6fcd..93686b480438ce7c913f8a3e7f5ba093
  	buf[ sizeof(buf) - 1 ] = '\0';
  	buf_len = str_len + 1;
  
-@@ -6230,7 +6229,7 @@ dhd_pktfilter_offload_set(dhd_pub_t * dhd, char *arg)
+@@ -6230,7 +6227,7 @@ dhd_pktfilter_offload_set(dhd_pub_t * dhd, char *arg)
  
  	str = "pkt_filter_add";
  	str_len = strlen(str);
@@ -83,7 +91,7 @@ index a39c7708d100617672b75ffc9d2e19f1345a6fcd..93686b480438ce7c913f8a3e7f5ba093
  	buf_len = str_len + 1;
  
 diff --git a/google-modules/wlan/bcm4389/dhd_custom_cis.c b/google-modules/wlan/bcm4389/dhd_custom_cis.c
-index 08a5f613fcaf4156241588edd898b3c95c5ba4f2..61e8c4a792381aa4c387312cc11e908f8f57acad 100644
+index 08a5f61..61e8c4a 100644
 --- a/google-modules/wlan/bcm4389/dhd_custom_cis.c
 +++ b/google-modules/wlan/bcm4389/dhd_custom_cis.c
 @@ -412,7 +412,7 @@ dhd_find_naming_info_by_cid(dhd_pub_t *dhdp, char *cid_info)
@@ -96,7 +104,7 @@ index 08a5f613fcaf4156241588edd898b3c95c5ba4f2..61e8c4a792381aa4c387312cc11e908f
  	naming_info_t *info = NULL;
  	char *cid_info = NULL;
 diff --git a/google-modules/wlan/bcm4389/dhd_dbg_ring.c b/google-modules/wlan/bcm4389/dhd_dbg_ring.c
-index 2a59c030670c019592994f0b4766a41793aa8add..c3a10c609519ec0772e40e306d304d5791b310a4 100644
+index 2a59c03..c3a10c6 100644
 --- a/google-modules/wlan/bcm4389/dhd_dbg_ring.c
 +++ b/google-modules/wlan/bcm4389/dhd_dbg_ring.c
 @@ -252,7 +252,7 @@ dhd_dbg_ring_push(dhd_dbg_ring_t *ring, dhd_dbg_ring_entry_t *hdr, void *data)
@@ -109,7 +117,7 @@ index 2a59c030670c019592994f0b4766a41793aa8add..c3a10c609519ec0772e40e306d304d57
  	}
  #endif /* defined(__linux__) */
 diff --git a/google-modules/wlan/bcm4389/dhd_ip.c b/google-modules/wlan/bcm4389/dhd_ip.c
-index d04d8acca77efc681dd97c359ae00bfc288a245f..df216649ca6f7c16c742d06db197e03123a88f5b 100644
+index d04d8ac..df21664 100644
 --- a/google-modules/wlan/bcm4389/dhd_ip.c
 +++ b/google-modules/wlan/bcm4389/dhd_ip.c
 @@ -456,7 +456,7 @@ int dhd_tcpack_suppress_set(dhd_pub_t *dhdp, uint8 mode)
@@ -149,9 +157,18 @@ index d04d8acca77efc681dd97c359ae00bfc288a245f..df216649ca6f7c16c742d06db197e031
  			hrtimer_cancel(&tcpack_sup_mod->tcpack_info_tbl[i].timer.timer);
  #endif /* TCPACK_SUPPRESS_HOLD_HRT */
 diff --git a/google-modules/wlan/bcm4389/dhd_linux.c b/google-modules/wlan/bcm4389/dhd_linux.c
-index 17c84354b5f835af97bf778e24ef33988e19c1a3..ca30f7b69c976ac396b05a6b7b66d9b197a8fc1d 100644
+index 17c8435..9fff5c8 100644
 --- a/google-modules/wlan/bcm4389/dhd_linux.c
 +++ b/google-modules/wlan/bcm4389/dhd_linux.c
+@@ -3970,7 +3970,7 @@ dhd_schedule_delayed_dpc_on_dpc_cpu(dhd_pub_t *dhdp, ulong delay)
+ 
+ 	if (dhd->thr_dpc_ctl.thr_pid >= 0) {
+ 		if (delay)
+-			queue_delayed_work(system_unbound_wq, &dhd->dhd_dpc_dispatcher_work, delay);
++			queue_delayed_work(system_dfl_wq, &dhd->dhd_dpc_dispatcher_work, delay);
+ 		else
+ 			dhd_dpc_tasklet_dispatcher_work(&dhd->dhd_dpc_dispatcher_work.work);
+ 	} else {
 @@ -7793,9 +7793,9 @@ dhd_update_iflist_info(dhd_pub_t *dhdp, struct net_device *ndev, int ifidx,
  		dhd_dev_priv_save(ndev, dhdinfo, ifp, ifidx);
  		/* initialize the dongle provided if name */
@@ -286,7 +303,7 @@ index 17c84354b5f835af97bf778e24ef33988e19c1a3..ca30f7b69c976ac396b05a6b7b66d9b1
  
  	/* change file index to next file index */
 diff --git a/google-modules/wlan/bcm4389/dhd_linux_pktdump.c b/google-modules/wlan/bcm4389/dhd_linux_pktdump.c
-index 2fb098340fedfbf2f91c1483e158ceb1f58ed975..f69ae193a8d12738edd429261fa413ccedd309cd 100644
+index 2fb0983..f69ae19 100644
 --- a/google-modules/wlan/bcm4389/dhd_linux_pktdump.c
 +++ b/google-modules/wlan/bcm4389/dhd_linux_pktdump.c
 @@ -162,7 +162,7 @@ typedef struct pkt_cnt_log {
@@ -326,7 +343,7 @@ index 2fb098340fedfbf2f91c1483e158ceb1f58ed975..f69ae193a8d12738edd429261fa413cc
  	bzero(&pktcnts->arp_cnt, sizeof(pkt_cnt_t));
  	bzero(&pktcnts->dns_cnt, sizeof(pkt_cnt_t));
 diff --git a/google-modules/wlan/bcm4389/dhd_msgbuf.c b/google-modules/wlan/bcm4389/dhd_msgbuf.c
-index 89057071ca2501f1865f0f10733223c4f0b9bb6c..c3cb6747bfd8476fe4c24b68c5ac1f05f0cfdb02 100644
+index 8905707..c3cb674 100644
 --- a/google-modules/wlan/bcm4389/dhd_msgbuf.c
 +++ b/google-modules/wlan/bcm4389/dhd_msgbuf.c
 @@ -4111,9 +4111,9 @@ dhd_msgbuf_agg_h2d_db_timer_init(dhd_pub_t *dhd)
@@ -361,7 +378,7 @@ index 89057071ca2501f1865f0f10733223c4f0b9bb6c..c3cb6747bfd8476fe4c24b68c5ac1f05
  	DHD_TRACE(("%s: d2h_dma_indx_rd_buf %p, d2h_dma_indx_wr_buf %p\n",
  		__FUNCTION__, (uint32 *)(dhd->prot->d2h_dma_indx_rd_buf.va),
 diff --git a/google-modules/wlan/bcm4389/dhd_rtt.c b/google-modules/wlan/bcm4389/dhd_rtt.c
-index 3cedb617a64582017e13a1924fe35f3d0655de69..b271a8a9246a5c06067f424a18f9d8a1ae3a72a0 100644
+index 3cedb61..b271a8a 100644
 --- a/google-modules/wlan/bcm4389/dhd_rtt.c
 +++ b/google-modules/wlan/bcm4389/dhd_rtt.c
 @@ -2138,7 +2138,7 @@ exit:
@@ -383,7 +400,7 @@ index 3cedb617a64582017e13a1924fe35f3d0655de69..b271a8a9246a5c06067f424a18f9d8a1
  	char *ftm_frame_types[] =  FTM_FRAME_TYPES;
  	rtt_report_t *rtt_report = &(rtt_result->report);
 diff --git a/google-modules/wlan/bcm4389/dhd_statlog.c b/google-modules/wlan/bcm4389/dhd_statlog.c
-index 8a9b1e3f6e9364413fee79decbafe36d38191e27..58db216a38bc6f524035ee41dc7a710a56fa53dd 100644
+index 8a9b1e3..58db216 100644
 --- a/google-modules/wlan/bcm4389/dhd_statlog.c
 +++ b/google-modules/wlan/bcm4389/dhd_statlog.c
 @@ -662,7 +662,7 @@ dhd_statlog_stat_name(char *buf, uint32 buflen, uint32 state, uint8 dir)
@@ -396,7 +413,7 @@ index 8a9b1e3f6e9364413fee79decbafe36d38191e27..58db216a38bc6f524035ee41dc7a710a
  }
  
 diff --git a/google-modules/wlan/bcm4389/include/linuxver.h b/google-modules/wlan/bcm4389/include/linuxver.h
-index 37cc4fceed6785954a2459b99d050641c7ba70c2..e96389759f019e39555bf4a27e85891c61cd2d16 100644
+index 37cc4fc..e963897 100644
 --- a/google-modules/wlan/bcm4389/include/linuxver.h
 +++ b/google-modules/wlan/bcm4389/include/linuxver.h
 @@ -190,9 +190,6 @@ typedef irqreturn_t(*FN_ISR) (int irq, void *dev_id, struct pt_regs *ptregs);
@@ -432,7 +449,7 @@ index 37cc4fceed6785954a2459b99d050641c7ba70c2..e96389759f019e39555bf4a27e85891c
  #else
  
 diff --git a/google-modules/wlan/bcm4389/linux_osl.c b/google-modules/wlan/bcm4389/linux_osl.c
-index 0c619c0ca63521e4ade777da9f24b6c744fb600a..7a29eb75a2fa7166d83547efbd940a05ee1bf6bb 100644
+index 0c619c0..7a29eb7 100644
 --- a/google-modules/wlan/bcm4389/linux_osl.c
 +++ b/google-modules/wlan/bcm4389/linux_osl.c
 @@ -2136,7 +2136,7 @@ osl_timer_del(osl_t *osh, osl_timer_t *t)
@@ -490,7 +507,7 @@ index 0c619c0ca63521e4ade777da9f24b6c744fb600a..7a29eb75a2fa7166d83547efbd940a05
  	} else {
  		spin_lock_bh(&osh->dma_lock);
 diff --git a/google-modules/wlan/bcm4389/linux_pkt.c b/google-modules/wlan/bcm4389/linux_pkt.c
-index 804fb8c82126736ac4406d29bab2865577393bb1..616f689e608a5a905e238ab2bf8bee8df69cddbb 100644
+index 804fb8c..616f689 100644
 --- a/google-modules/wlan/bcm4389/linux_pkt.c
 +++ b/google-modules/wlan/bcm4389/linux_pkt.c
 @@ -394,7 +394,7 @@ BCMFASTPATH(linux_pktfree)(osl_t *osh, void *p, bool send)
@@ -503,7 +520,7 @@ index 804fb8c82126736ac4406d29bab2865577393bb1..616f689e608a5a905e238ab2bf8bee8d
  			 */
  			dev_kfree_skb(skb);
 diff --git a/google-modules/wlan/bcm4389/wl_android.c b/google-modules/wlan/bcm4389/wl_android.c
-index 8a41ddd3baa5a387101ea607d6c7e82c4a76671e..1cd7c46f4d545e6d7cfb39d8064796d62b205b38 100644
+index 8a41ddd..1cd7c46 100644
 --- a/google-modules/wlan/bcm4389/wl_android.c
 +++ b/google-modules/wlan/bcm4389/wl_android.c
 @@ -1397,7 +1397,7 @@ int wl_android_get_chanspec(struct net_device *dev, char *command, int total_len

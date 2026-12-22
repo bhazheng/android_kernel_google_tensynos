@@ -8,13 +8,16 @@ diff --git a/drivers/usb/typec/tcpm/tcpm.c b/drivers/usb/typec/tcpm/tcpm.c
 index 06692feb6d4653bf0cf33b76fc28d90e16254fd3..2d346bb51173204dbdc450ccfed211a13b0a1445 100644
 --- a/drivers/usb/typec/tcpm/tcpm.c
 +++ b/drivers/usb/typec/tcpm/tcpm.c
-@@ -8068,6 +8068,21 @@ void tcpm_tcpc_reset(struct tcpm_port *port)
+@@ -8068,6 +8068,24 @@ void tcpm_tcpc_reset(struct tcpm_port *port)
  }
  EXPORT_SYMBOL_GPL(tcpm_tcpc_reset);
  
 +int tcpm_get_partner_source_caps(struct tcpm_port *port, u32 *pdo, unsigned int max)
 +{
 +	unsigned int cnt = 0;
++
++	if (!port || !pdo)
++		return -EINVAL;
 +
 +	mutex_lock(&port->lock);
 +	if (port->attached) {

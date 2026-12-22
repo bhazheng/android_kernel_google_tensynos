@@ -800,6 +800,24 @@ index a28306f..9f53cef 100644
  	if (of_property_read_u32(dp, "ngpios", &ngpios)) {
  		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
  			pdev->name);
+diff --git a/google-modules/soc/gs/drivers/spi/spi-s3c64xx.c b/google-modules/soc/gs/drivers/spi/spi-s3c64xx.c
+index b7b823c..33299c3 100644
+--- a/google-modules/soc/gs/drivers/spi/spi-s3c64xx.c
++++ b/google-modules/soc/gs/drivers/spi/spi-s3c64xx.c
+@@ -1810,9 +1810,10 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
+ 	pm_runtime_put_sync(&pdev->dev);
+ #endif
+ 
+-	if (spi_register_controller(host)) {
+-		dev_err(&pdev->dev, "cannot register SPI host\n");
+-		ret = -EBUSY;
++	ret = spi_register_controller(host);
++	if (ret) {
++		if (ret != -EPROBE_DEFER)
++			dev_err(&pdev->dev, "cannot register SPI host (%d)\n", ret);
+ 		goto err3;
+ 	}
+ 
 diff --git a/google-modules/soc/gs/drivers/tty/serial/exynos_tty.c b/google-modules/soc/gs/drivers/tty/serial/exynos_tty.c
 index e3f256e..162c688 100644
 --- a/google-modules/soc/gs/drivers/tty/serial/exynos_tty.c

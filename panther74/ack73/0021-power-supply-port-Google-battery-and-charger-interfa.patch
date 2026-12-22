@@ -6,7 +6,7 @@ Subject: [PATCH 21/38] power: supply: port Google battery and charger
 
 
 diff --git a/google-modules/bms/google_battery.c b/google-modules/bms/google_battery.c
-index b68d106622ff60e2e66b7a8401b5d918abe4e552..7d2e1baa889d56ab9a5b0d780e3c76f3651615f4 100644
+index b68d106..7d2e1ba 100644
 --- a/google-modules/bms/google_battery.c
 +++ b/google-modules/bms/google_battery.c
 @@ -12683,7 +12683,7 @@ static int google_battery_probe(struct platform_device *pdev)
@@ -19,7 +19,7 @@ index b68d106622ff60e2e66b7a8401b5d918abe4e552..7d2e1baa889d56ab9a5b0d780e3c76f3
  	batt_drv->psy = devm_power_supply_register(batt_drv->device,
  						   &gbatt_psy_desc.psy_dsc, &psy_cfg);
 diff --git a/google-modules/bms/google_ccd.c b/google-modules/bms/google_ccd.c
-index e4b992abfc52fdb7cf4c8d38e93590128fedf6b9..ec12b2819f965986c79f279846720bd2a61a5403 100644
+index e4b992a..ec12b28 100644
 --- a/google-modules/bms/google_ccd.c
 +++ b/google-modules/bms/google_ccd.c
 @@ -646,7 +646,7 @@ static int google_ccd_probe(struct platform_device *pdev)
@@ -32,7 +32,7 @@ index e4b992abfc52fdb7cf4c8d38e93590128fedf6b9..ec12b2819f965986c79f279846720bd2
  	gccd->psy = devm_power_supply_register(gccd->device,
  					       &gccd_psy_desc.psy_dsc, &psy_cfg);
 diff --git a/google-modules/bms/google_charger.c b/google-modules/bms/google_charger.c
-index a84f7b29c78580ce791fa81e610c9ac340d1551f..bb78419522a6344921cf011da785f072b1cf1bb2 100644
+index a84f7b2..bb78419 100644
 --- a/google-modules/bms/google_charger.c
 +++ b/google-modules/bms/google_charger.c
 @@ -375,7 +375,7 @@ static void reschedule_chg_work(struct chg_drv *chg_drv)
@@ -131,7 +131,7 @@ index a84f7b29c78580ce791fa81e610c9ac340d1551f..bb78419522a6344921cf011da785f072
  						ARRAY_SIZE(psy));
  	if (ret < 0 && !chg_drv->usb_skip_probe) {
 diff --git a/google-modules/bms/google_cpm.c b/google-modules/bms/google_cpm.c
-index 36e26df494f68e274ab89aaabd8f73b025315256..8a1e47cceef3bfc3f7aa1e0e107bf5aeaa8c6c08 100644
+index 36e26df..8a1e47c 100644
 --- a/google-modules/bms/google_cpm.c
 +++ b/google-modules/bms/google_cpm.c
 @@ -3229,6 +3229,7 @@ static int mdis_tdev_register(const char *of_name, const char *tcd_name,
@@ -161,7 +161,7 @@ index 36e26df494f68e274ab89aaabd8f73b025315256..8a1e47cceef3bfc3f7aa1e0e107bf5ae
  						   &gcpm_pps_psy_desc,
  						   &gcpm_pps_psy_cfg);
 diff --git a/google-modules/bms/google_dc_pps.c b/google-modules/bms/google_dc_pps.c
-index 5649d77e741473ff6b1342207e3283711fe0473d..8c781fa7e01c7f2190c238d673eed961410522e3 100644
+index 5649d77..8c781fa 100644
 --- a/google-modules/bms/google_dc_pps.c
 +++ b/google-modules/bms/google_dc_pps.c
 @@ -882,7 +882,7 @@ struct power_supply *pps_get_tcpm_psy(struct device_node *node, size_t size)
@@ -174,7 +174,7 @@ index 5649d77e741473ff6b1342207e3283711fe0473d..8c781fa7e01c7f2190c238d673eed961
  	if (ret < 0)
  		return ERR_PTR(-EAGAIN);
 diff --git a/google-modules/bms/google_dock.c b/google-modules/bms/google_dock.c
-index 84633d6238745f10bb03ea6c232b5a705c6c1a25..383231a5c88c8610af4b4784e76d95239377b477 100644
+index 84633d6..383231a 100644
 --- a/google-modules/bms/google_dock.c
 +++ b/google-modules/bms/google_dock.c
 @@ -224,7 +224,7 @@ static void google_dock_vote_defaults(struct dock_drv *dock)
@@ -216,7 +216,7 @@ index 84633d6238745f10bb03ea6c232b5a705c6c1a25..383231a5c88c8610af4b4784e76d9523
  	if (of_property_read_bool(pdev->dev.of_node, "google,psy-type-unknown"))
  		dock_psy_desc.type = POWER_SUPPLY_TYPE_UNKNOWN;
 diff --git a/google-modules/bms/google_dual_batt_gauge.c b/google-modules/bms/google_dual_batt_gauge.c
-index 25a7df8bc574ceb41714b360820c4bc432049c4e..f62ee54fd209b8cd1c64abd6529c7f4df3841dcd 100644
+index 25a7df8..f62ee54 100644
 --- a/google-modules/bms/google_dual_batt_gauge.c
 +++ b/google-modules/bms/google_dual_batt_gauge.c
 @@ -1256,7 +1256,7 @@ static int google_dual_batt_gauge_probe(struct platform_device *pdev)
@@ -229,7 +229,7 @@ index 25a7df8bc574ceb41714b360820c4bc432049c4e..f62ee54fd209b8cd1c64abd6529c7f4d
  	if (of_property_read_bool(pdev->dev.of_node, "google,psy-type-unknown"))
  		gdbatt_psy_desc.psy_dsc.type = POWER_SUPPLY_TYPE_UNKNOWN;
 diff --git a/google-modules/bms/ln8411_driver.c b/google-modules/bms/ln8411_driver.c
-index 0e736a17e936f702364105e721b077b04d7ce11e..40c7884603c09ae3da4415941dac8befdce5fd4f 100644
+index 0e736a1..40c7884 100644
 --- a/google-modules/bms/ln8411_driver.c
 +++ b/google-modules/bms/ln8411_driver.c
 @@ -4783,7 +4783,7 @@ static int ln8411_gpio_get(struct gpio_chip *chip, unsigned int offset)
@@ -260,7 +260,7 @@ index 0e736a17e936f702364105e721b077b04d7ce11e..40c7884603c09ae3da4415941dac8bef
  	ret = devm_gpiochip_add_data(&client->dev, &ln8411_charger->gpio, ln8411_charger);
  	dev_info(&client->dev, "%d GPIOs registered ret: %d\n", ln8411_charger->gpio.ngpio, ret);
 diff --git a/google-modules/bms/max1720x_battery.c b/google-modules/bms/max1720x_battery.c
-index 97e8e0d751ab41b9fbc9993de4e51defc1ea6a2d..de70d36a8819f2cba1d11b7a2ab52fab32acd9c9 100644
+index 97e8e0d..de70d36 100644
 --- a/google-modules/bms/max1720x_battery.c
 +++ b/google-modules/bms/max1720x_battery.c
 @@ -5817,8 +5817,9 @@ static void max17x0x_read_serial_number(struct max1720x_chip *chip)
@@ -285,11 +285,15 @@ index 97e8e0d751ab41b9fbc9993de4e51defc1ea6a2d..de70d36a8819f2cba1d11b7a2ab52fab
  	ret = of_property_read_string(dev->of_node,
  				      "maxim,dual-battery", &psy_name);
 diff --git a/google-modules/bms/max20339.c b/google-modules/bms/max20339.c
-index 58512382ba80b57ba31e283d73b3ac6452ecf6aa..49cc8e3815b0ebef3d95dd0420b6fb736364f84f 100644
+index 5851238..fd9ff15 100644
 --- a/google-modules/bms/max20339.c
 +++ b/google-modules/bms/max20339.c
-@@ -297,8 +297,8 @@ static int max20339_gpio_get(struct gpio_chip *chip, unsigned int offset)
- 	return (val & mask) >> shift;
+@@ -294,11 +294,11 @@ static int max20339_gpio_get(struct gpio_chip *chip, unsigned int offset)
+ 		return max20339_is_vin_valid(ovp) ? 1 : 0;
+ 	}
+ 
+-	return (val & mask) >> shift;
++	return !!((val & mask) >> shift);
  }
  
 -static void max20339_gpio_set(struct gpio_chip *chip,
@@ -320,7 +324,7 @@ index 58512382ba80b57ba31e283d73b3ac6452ecf6aa..49cc8e3815b0ebef3d95dd0420b6fb73
  #endif
  
 diff --git a/google-modules/bms/max77729_pmic.c b/google-modules/bms/max77729_pmic.c
-index 5661f7f27acd9f6f7c3012aa4949811b33fa5d16..6d8651434945e741c80308ba801d6391f566c181 100644
+index 5661f7f..6d86514 100644
 --- a/google-modules/bms/max77729_pmic.c
 +++ b/google-modules/bms/max77729_pmic.c
 @@ -918,7 +918,7 @@ static int max77759_gpio_get(struct gpio_chip *chip, unsigned int offset)
@@ -378,7 +382,7 @@ index 5661f7f27acd9f6f7c3012aa4949811b33fa5d16..6d8651434945e741c80308ba801d6391
  
  /* offset is gpionum - 1 */
 diff --git a/google-modules/bms/max77759_charger.c b/google-modules/bms/max77759_charger.c
-index 73cbf5fb5cf25460382ca46b0f3d7212750959be..f1815843d9bd8e0c4601ba59c47bf6aa2b0db01f 100644
+index 73cbf5f..f181584 100644
 --- a/google-modules/bms/max77759_charger.c
 +++ b/google-modules/bms/max77759_charger.c
 @@ -1731,7 +1731,7 @@ static int max77759_gpio_get(struct gpio_chip *chip, unsigned int offset)
@@ -418,7 +422,7 @@ index 73cbf5fb5cf25460382ca46b0f3d7212750959be..f1815843d9bd8e0c4601ba59c47bf6aa
  	ret = devm_gpiochip_add_data(&client->dev, &data->gpio, data);
  	dev_info(&client->dev, "%d GPIOs registered ret: %d\n", data->gpio.ngpio, ret);
 diff --git a/google-modules/bms/max77779_charger.c b/google-modules/bms/max77779_charger.c
-index a1397cad7ffede82266a136fcdc5c9307afa21ad..8709cfdb56e9e8c1776f3c03c67459bf951cf8ea 100644
+index a1397ca..8709cfd 100644
 --- a/google-modules/bms/max77779_charger.c
 +++ b/google-modules/bms/max77779_charger.c
 @@ -1832,7 +1832,7 @@ static int max77779_gpio_get(struct gpio_chip *chip, unsigned int offset)
@@ -467,7 +471,7 @@ index a1397cad7ffede82266a136fcdc5c9307afa21ad..8709cfdb56e9e8c1776f3c03c67459bf
  	ret = devm_gpiochip_add_data(dev, &data->gpio, data);
  	dev_dbg(dev, "%d GPIOs registered ret: %d\n", data->gpio.ngpio, ret);
 diff --git a/google-modules/bms/max77779_fg.c b/google-modules/bms/max77779_fg.c
-index 518da55486fbff53a33355a1c7b2751a57f3e855..58f52cad83b8baabac0159bd597b423a93e13eb0 100644
+index 518da55..58f52ca 100644
 --- a/google-modules/bms/max77779_fg.c
 +++ b/google-modules/bms/max77779_fg.c
 @@ -3613,8 +3613,9 @@ static void max77779_fg_read_serial_number(struct max77779_fg_chip *chip)
@@ -492,7 +496,7 @@ index 518da55486fbff53a33355a1c7b2751a57f3e855..58f52cad83b8baabac0159bd597b423a
  	ret = of_property_read_string(dev->of_node, "max77779,dual-battery", &psy_name);
  	if (ret == 0)
 diff --git a/google-modules/bms/max77779_pmic_irq.c b/google-modules/bms/max77779_pmic_irq.c
-index 839acecd4166f423c9d9864addebf0776c14e593..1851d2093d73ebdf430982618740335c554087a7 100644
+index 839acec..1851d20 100644
 --- a/google-modules/bms/max77779_pmic_irq.c
 +++ b/google-modules/bms/max77779_pmic_irq.c
 @@ -246,7 +246,7 @@ static int max77779_pmic_irq_probe(struct platform_device *pdev)
@@ -505,7 +509,7 @@ index 839acecd4166f423c9d9864addebf0776c14e593..1851d2093d73ebdf430982618740335c
  	if (!info->domain) {
  		dev_err(info->dev, "Unable to get irq domain\n");
 diff --git a/google-modules/bms/max77779_pmic_pinctrl.c b/google-modules/bms/max77779_pmic_pinctrl.c
-index f03886af42a30d048e2542a4f86e7f7be4a0af51..1a60aaab8125d26240fb7c399d47e75a07f0e639 100644
+index f03886a..1a60aaa 100644
 --- a/google-modules/bms/max77779_pmic_pinctrl.c
 +++ b/google-modules/bms/max77779_pmic_pinctrl.c
 @@ -189,7 +189,7 @@ static int max77779_pinconf_set(struct pinctrl_dev *pctldev,
@@ -518,7 +522,7 @@ index f03886af42a30d048e2542a4f86e7f7be4a0af51..1a60aaab8125d26240fb7c399d47e75a
  		{
  			const u8 reg = MAX77779_PMIC_GPIO_SGPIO_CNFG0 + pin;
 diff --git a/google-modules/bms/max77779_pmic_sgpio.c b/google-modules/bms/max77779_pmic_sgpio.c
-index 2a931af025898fe2d903ca24a833bdbf03f86fd4..963117ca664ed47ba1fece92a44e54d1a681e63b 100644
+index 2a931af..963117c 100644
 --- a/google-modules/bms/max77779_pmic_sgpio.c
 +++ b/google-modules/bms/max77779_pmic_sgpio.c
 @@ -137,7 +137,7 @@ static int max77779_pmic_sgpio_get(struct gpio_chip *gc, unsigned int offset)
@@ -544,7 +548,7 @@ index 2a931af025898fe2d903ca24a833bdbf03f86fd4..963117ca664ed47ba1fece92a44e54d1
  
  static void max77779_pmic_sgpio_set_irq_valid_mask(struct gpio_chip *gc,
 diff --git a/google-modules/bms/misc/logbuffer.c b/google-modules/bms/misc/logbuffer.c
-index 0c4dd575373ae1185282910eaa8c76f5adc67217..438f31a1f08e7668b9cd17487cdf9a9df5a398e5 100644
+index 0c4dd57..438f31a 100644
 --- a/google-modules/bms/misc/logbuffer.c
 +++ b/google-modules/bms/misc/logbuffer.c
 @@ -275,19 +275,21 @@ void logbuffer_unregister(struct logbuffer *instance)
@@ -582,7 +586,7 @@ index 0c4dd575373ae1185282910eaa8c76f5adc67217..438f31a1f08e7668b9cd17487cdf9a9d
  early_initcall(logbuffer_dev_init);
  module_exit(logbuffer_dev_exit);
 diff --git a/google-modules/bms/p9221_charger.c b/google-modules/bms/p9221_charger.c
-index e37829808fc26ef4a89e079a21d0167585eb0635..6025f48e1a42bf56df3a0f569efe03d04ed9637c 100644
+index e378298..6025f48 100644
 --- a/google-modules/bms/p9221_charger.c
 +++ b/google-modules/bms/p9221_charger.c
 @@ -976,7 +976,7 @@ static int feature_set_dc_icl(struct p9221_charger_data *charger, u32 ilim_ua)
@@ -779,7 +783,7 @@ index e37829808fc26ef4a89e079a21d0167585eb0635..6025f48e1a42bf56df3a0f569efe03d0
  	device_init_wakeup(charger->dev, false);
  	cancel_delayed_work_sync(&charger->notifier_work);
 diff --git a/google-modules/bms/p9221_chip.c b/google-modules/bms/p9221_chip.c
-index 31c5865020e0a40e0ffdc9e36ef60af104ebf69f..7dd159350efdbfbff5d4800da167b4668fc70c67 100644
+index 31c5865..7dd1593 100644
 --- a/google-modules/bms/p9221_chip.c
 +++ b/google-modules/bms/p9221_chip.c
 @@ -3110,7 +3110,7 @@ static int p9xxx_gpio_get(struct gpio_chip *chip, unsigned int offset)
@@ -809,7 +813,7 @@ index 31c5865020e0a40e0ffdc9e36ef60af104ebf69f..7dd159350efdbfbff5d4800da167b466
  
  void p9xxx_gpio_init(struct p9221_charger_data *charger)
 diff --git a/google-modules/bms/rt9471_charger.c b/google-modules/bms/rt9471_charger.c
-index afcf85d4df3d7290d5962990e1614aeed4a6cc95..b3de9b5343f6eb741a75f3041b46599d03b096b7 100644
+index afcf85d..b3de9b5 100644
 --- a/google-modules/bms/rt9471_charger.c
 +++ b/google-modules/bms/rt9471_charger.c
 @@ -1760,7 +1760,7 @@ static int rt9471_gpio_get(struct gpio_chip *chip, unsigned int offset)

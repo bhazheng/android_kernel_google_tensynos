@@ -5,7 +5,7 @@ Subject: [PATCH 38/38] gps: broadcom: keep local SPI and BBD helpers private
 
 
 diff --git a/google-modules/gps/broadcom/bcm47765/bbd.c b/google-modules/gps/broadcom/bcm47765/bbd.c
-index 1d2b744b7df5a5a41c37713a09427b15873ff6b0..c737e0738217a791bbb42c9a42535b91178000ec 100644
+index 1d2b744..c737e07 100644
 --- a/google-modules/gps/broadcom/bcm47765/bbd.c
 +++ b/google-modules/gps/broadcom/bcm47765/bbd.c
 @@ -180,7 +180,7 @@ void bbd_disable_stat(struct bbd_device *bbd)
@@ -45,7 +45,7 @@ index 1d2b744b7df5a5a41c37713a09427b15873ff6b0..c737e0738217a791bbb42c9a42535b91
  {
  	const int MAX_SIZE = BBD_MAX_PWRSTAT_SIZE;
 diff --git a/google-modules/gps/broadcom/bcm47765/bcm_gps_spi.c b/google-modules/gps/broadcom/bcm47765/bcm_gps_spi.c
-index a5d68fb366cd3a5faafd06fbde48920096b8e0ad..5e05a850121250e2fd6079099ad99cfb30c16ae2 100644
+index a5d68fb..f8dfc64 100644
 --- a/google-modules/gps/broadcom/bcm47765/bcm_gps_spi.c
 +++ b/google-modules/gps/broadcom/bcm47765/bcm_gps_spi.c
 @@ -541,7 +541,7 @@ static const struct file_operations bcm_spi_fops = {
@@ -74,14 +74,17 @@ index a5d68fb366cd3a5faafd06fbde48920096b8e0ad..5e05a850121250e2fd6079099ad99cfb
  		.id              = -1,
  		.dev             = {
  			.platform_data = &priv->sscd_pdata,
-@@ -1489,7 +1488,9 @@ static int bcm_spi_probe(struct spi_device *spi)
+@@ -1489,7 +1488,12 @@ static int bcm_spi_probe(struct spi_device *spi)
  			},
  	};
  
 -	platform_device_register(&priv->sscd_dev);
++	device_initialize(&priv->sscd_dev.dev);
 +	if (device_set_driver_override(&priv->sscd_dev.dev, SSCD_NAME) ||
-+	    platform_device_register(&priv->sscd_dev))
++	    platform_device_add(&priv->sscd_dev)) {
++		put_device(&priv->sscd_dev.dev);
 +		dev_warn(&spi->dev, "Failed to register GPS coredump device\n");
++	}
  
  	if (device_create_file(&spi->dev, &dev_attr_coredump))
  		dev_err(&spi->dev, "Unable to create sysfs coredump entry");

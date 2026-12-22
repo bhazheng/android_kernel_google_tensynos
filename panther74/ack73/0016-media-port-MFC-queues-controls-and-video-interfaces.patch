@@ -5,7 +5,7 @@ Subject: [PATCH 16/38] media: port MFC queues, controls and video interfaces
 
 
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc.c b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc.c
-index 02f61b3eb03f6a776575da65336a47d78be095c2..42cc463e63c5df10b075906c57fa06cafc294d97 100644
+index 02f61b3..42cc463 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc.c
 @@ -221,6 +221,7 @@ static int __mfc_init_dec_ctx(struct mfc_ctx *ctx)
@@ -93,7 +93,7 @@ index 02f61b3eb03f6a776575da65336a47d78be095c2..42cc463e63c5df10b075906c57fa06ca
 -MODULE_IMPORT_NS(DMA_BUF);
 +MODULE_IMPORT_NS("DMA_BUF");
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core.c b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core.c
-index 5f8dc2a83921ecf91760ac69869c1b52dafa3d63..d99ff804cc7057639f82bbbcf2a9e7a2106dcbcb 100644
+index 5f8dc2a..e205b54 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core.c
 @@ -69,7 +69,6 @@ static void mfc_core_sscd_release(struct device *dev)
@@ -104,46 +104,50 @@ index 5f8dc2a83921ecf91760ac69869c1b52dafa3d63..d99ff804cc7057639f82bbbcf2a9e7a2
  	.id              = -1,
  	.dev             = {
  		.platform_data = &mfc_core_sscd_platdata,
-@@ -738,7 +737,8 @@ static int mfc_core_probe(struct platform_device *pdev)
+@@ -738,7 +737,10 @@ static int mfc_core_probe(struct platform_device *pdev)
  #endif
  
  #ifdef CONFIG_MFC_USE_COREDUMP
 -	if (platform_device_register(&mfc_core_sscd_dev)) {
++	device_initialize(&mfc_core_sscd_dev.dev);
 +	if (device_set_driver_override(&mfc_core_sscd_dev.dev, SSCD_NAME) ||
-+	    platform_device_register(&mfc_core_sscd_dev)) {
++	    platform_device_add(&mfc_core_sscd_dev)) {
++		put_device(&mfc_core_sscd_dev.dev);
  		dev_err(&pdev->dev, "failed to register sscd_dev\n");
  	} else {
  		core->sscd_dev = &mfc_core_sscd_dev;
-@@ -761,11 +761,11 @@ err_alloc_debug:
+@@ -760,12 +762,10 @@ err_alloc_debug:
+ #endif
  	destroy_workqueue(core->butler_wq);
  err_butler_wq:
- 	if (timer_pending(&core->mfc_idle_timer))
+-	if (timer_pending(&core->mfc_idle_timer))
 -		del_timer(&core->mfc_idle_timer);
-+		timer_delete(&core->mfc_idle_timer);
++	timer_delete_sync(&core->mfc_idle_timer);
  	destroy_workqueue(core->mfc_idle_wq);
  err_wq_idle:
- 	if (timer_pending(&core->meerkat_timer))
+-	if (timer_pending(&core->meerkat_timer))
 -		del_timer(&core->meerkat_timer);
-+		timer_delete(&core->meerkat_timer);
++	timer_delete_sync(&core->meerkat_timer);
  	destroy_workqueue(core->meerkat_wq);
  err_wq_meerkat:
  	mfc_core_deinit_memlog(core);
-@@ -807,11 +807,11 @@ static void mfc_core_remove(struct platform_device *pdev)
+@@ -806,12 +806,10 @@ static void mfc_core_remove(struct platform_device *pdev)
+ #ifdef CONFIG_MFC_USE_COREDUMP
  	platform_device_unregister(&mfc_core_sscd_dev);
  #endif
- 	if (timer_pending(&core->meerkat_timer))
+-	if (timer_pending(&core->meerkat_timer))
 -		del_timer(&core->meerkat_timer);
-+		timer_delete(&core->meerkat_timer);
++	timer_delete_sync(&core->meerkat_timer);
  	flush_workqueue(core->meerkat_wq);
  	destroy_workqueue(core->meerkat_wq);
- 	if (timer_pending(&core->mfc_idle_timer))
+-	if (timer_pending(&core->mfc_idle_timer))
 -		del_timer(&core->mfc_idle_timer);
-+		timer_delete(&core->mfc_idle_timer);
++	timer_delete_sync(&core->mfc_idle_timer);
  	flush_workqueue(core->mfc_idle_wq);
  	destroy_workqueue(core->mfc_idle_wq);
  	flush_workqueue(core->butler_wq);
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core_ops.c b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core_ops.c
-index ccd61a7edc8783a2e7abfcb9e348068eb2b801e1..ee3cf43bd5aede77f2c9de0193be60a310fc11c3 100644
+index ccd61a7..ee3cf43 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core_ops.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core_ops.c
 @@ -281,8 +281,8 @@ static int __mfc_core_deinit(struct mfc_core *core, struct mfc_ctx *ctx)
@@ -158,7 +162,7 @@ index ccd61a7edc8783a2e7abfcb9e348068eb2b801e1..ee3cf43bd5aede77f2c9de0193be60a3
  		flush_workqueue(core->butler_wq);
  
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_internal.h b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_internal.h
-index 7a304f09f1db3317d0e02abd04a29a85db3a3e46..319fe18a4c73fdcf3a30c47057a5ccf50565c065 100644
+index 7a304f0..319fe18 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_internal.h
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_internal.h
 @@ -364,7 +364,7 @@ struct mfc_fmt dec_formats[] = {
@@ -171,7 +175,7 @@ index 7a304f09f1db3317d0e02abd04a29a85db3a3e46..319fe18a4c73fdcf3a30c47057a5ccf5
  		.id = V4L2_CID_MPEG_MFC51_VIDEO_DECODER_H264_DISPLAY_DELAY,
  		.type = V4L2_CTRL_TYPE_INTEGER,
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_v4l2.c b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_v4l2.c
-index 39113adede5905ef0f253e7c9422a819d793d2fb..28ecc379f3191e0c859199e081998f84536c259a 100644
+index 39113ad..d37030f 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_v4l2.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_v4l2.c
 @@ -65,7 +65,7 @@ static struct mfc_fmt *__mfc_dec_find_format(struct mfc_ctx *ctx,
@@ -218,24 +222,33 @@ index 39113adede5905ef0f253e7c9422a819d793d2fb..28ecc379f3191e0c859199e081998f84
  
  	c = __mfc_dec_get_ctrl(qc->id);
  	if (!c) {
-@@ -1167,6 +1167,8 @@ static int mfc_dec_queryctrl(struct file *file, void *priv,
+@@ -1167,6 +1167,18 @@ static int mfc_dec_queryctrl(struct file *file, void *priv,
  	}
  
  	*qc = *c;
 +	qc->elems = 1;
-+	qc->elem_size = 4;
++	switch (qc->type) {
++	case V4L2_CTRL_TYPE_INTEGER64:
++		qc->elem_size = sizeof(s64);
++		break;
++	case V4L2_CTRL_TYPE_STRING:
++		qc->elem_size = qc->maximum + 1;
++		break;
++	default:
++		qc->elem_size = sizeof(s32);
++		break;
++	}
  	return 0;
  }
  
-@@ -1351,36 +1353,12 @@ static int __mfc_dec_get_ctrl_val(struct mfc_ctx *ctx, struct v4l2_control *ctrl
+@@ -1351,36 +1363,12 @@ static int __mfc_dec_get_ctrl_val(struct mfc_ctx *ctx, struct v4l2_control *ctrl
  	return 0;
  }
  
 -/* Get a ctrl */
 -static int mfc_dec_g_ctrl(struct file *file, void *priv,
 -			struct v4l2_control *ctrl)
-+static int __mfc_dec_set_param(struct mfc_ctx *ctx, struct v4l2_control *ctrl)
- {
+-{
 -	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
 -	int ret = 0;
 -
@@ -249,7 +262,8 @@ index 39113adede5905ef0f253e7c9422a819d793d2fb..28ecc379f3191e0c859199e081998f84
 -/* Set a ctrl */
 -static int mfc_dec_s_ctrl(struct file *file, void *priv,
 -			 struct v4l2_control *ctrl)
--{
++static int __mfc_dec_set_param(struct mfc_ctx *ctx, struct v4l2_control *ctrl)
+ {
 -	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
  	struct mfc_dec *dec = ctx->dec_priv;
  	struct mfc_ctx_ctrl *ctx_ctrl;
@@ -265,7 +279,7 @@ index 39113adede5905ef0f253e7c9422a819d793d2fb..28ecc379f3191e0c859199e081998f84
  	mfc_debug(5, "[CTRLS] set id: %#x, value: %d (%#x)\n",
  			ctrl->id, ctrl->value, ctrl->value);
  
-@@ -1506,8 +1484,6 @@ static int mfc_dec_s_ctrl(struct file *file, void *priv,
+@@ -1506,8 +1494,6 @@ static int mfc_dec_s_ctrl(struct file *file, void *priv,
  		break;
  	}
  
@@ -274,7 +288,7 @@ index 39113adede5905ef0f253e7c9422a819d793d2fb..28ecc379f3191e0c859199e081998f84
  	return 0;
  }
  
-@@ -1583,7 +1559,9 @@ static int mfc_dec_g_ext_ctrls(struct file *file, void *priv,
+@@ -1583,7 +1569,9 @@ static int mfc_dec_g_ext_ctrls(struct file *file, void *priv,
  	int i;
  	int ret = 0;
  
@@ -285,7 +299,7 @@ index 39113adede5905ef0f253e7c9422a819d793d2fb..28ecc379f3191e0c859199e081998f84
  		return -EINVAL;
  
  	for (i = 0; i < f->count; i++) {
-@@ -1606,6 +1584,49 @@ static int mfc_dec_g_ext_ctrls(struct file *file, void *priv,
+@@ -1606,6 +1594,49 @@ static int mfc_dec_g_ext_ctrls(struct file *file, void *priv,
  	return ret;
  }
  
@@ -335,7 +349,7 @@ index 39113adede5905ef0f253e7c9422a819d793d2fb..28ecc379f3191e0c859199e081998f84
  /* v4l2_ioctl_ops */
  static const struct v4l2_ioctl_ops mfc_dec_ioctl_ops = {
  	.vidioc_querycap		= mfc_dec_querycap,
-@@ -1623,11 +1644,10 @@ static const struct v4l2_ioctl_ops mfc_dec_ioctl_ops = {
+@@ -1623,11 +1654,10 @@ static const struct v4l2_ioctl_ops mfc_dec_ioctl_ops = {
  	.vidioc_dqbuf			= mfc_dec_dqbuf,
  	.vidioc_streamon		= mfc_dec_streamon,
  	.vidioc_streamoff		= mfc_dec_streamoff,
@@ -350,7 +364,7 @@ index 39113adede5905ef0f253e7c9422a819d793d2fb..28ecc379f3191e0c859199e081998f84
  
  const struct v4l2_ioctl_ops *mfc_get_dec_v4l2_ioctl_ops(void)
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_vb2.c b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_vb2.c
-index 909a9144425dc0d48b688ddba5d0c76ddb47f30b..7fbc349603a060417e8bf4c53658838027f5d3b9 100644
+index 909a914..7fbc349 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_vb2.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_dec_vb2.c
 @@ -97,22 +97,6 @@ static int mfc_dec_queue_setup(struct vb2_queue *vq,
@@ -386,7 +400,7 @@ index 909a9144425dc0d48b688ddba5d0c76ddb47f30b..7fbc349603a060417e8bf4c536588380
  	.buf_prepare		= mfc_dec_buf_prepare,
  	.buf_finish		= mfc_dec_buf_finish,
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_internal.h b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_internal.h
-index ff16a633668d3f2e764572527ade9044240a3f32..a6447bfafc8c8f28b04c71c20aeab48825ccd5e2 100644
+index ff16a63..a6447bf 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_internal.h
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_internal.h
 @@ -349,7 +349,7 @@ struct mfc_fmt enc_formats[] = {
@@ -399,7 +413,7 @@ index ff16a633668d3f2e764572527ade9044240a3f32..a6447bfafc8c8f28b04c71c20aeab488
  		.id = V4L2_CID_CACHEABLE,
  		.type = V4L2_CTRL_TYPE_INTEGER,
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_v4l2.c b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_v4l2.c
-index 201609e53f834bfa64277893d4b40ab7d1632844..7c34a673100cea38445d59156d3849b9dbe9526d 100644
+index 201609e..736606c 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_v4l2.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_v4l2.c
 @@ -77,7 +77,7 @@ static void __mfc_enc_uncomp_format(struct mfc_ctx *ctx)
@@ -455,16 +469,26 @@ index 201609e53f834bfa64277893d4b40ab7d1632844..7c34a673100cea38445d59156d3849b9
  
  	c = __mfc_enc_get_ctrl(qc->id);
  	if (!c) {
-@@ -1014,6 +1014,8 @@ static int mfc_enc_queryctrl(struct file *file, void *priv,
+@@ -1014,6 +1014,18 @@ static int mfc_enc_queryctrl(struct file *file, void *priv,
  	}
  
  	*qc = *c;
 +	qc->elems = 1;
-+	qc->elem_size = 4;
++	switch (qc->type) {
++	case V4L2_CTRL_TYPE_INTEGER64:
++		qc->elem_size = sizeof(s64);
++		break;
++	case V4L2_CTRL_TYPE_STRING:
++		qc->elem_size = qc->maximum + 1;
++		break;
++	default:
++		qc->elem_size = sizeof(s32);
++		break;
++	}
  	return 0;
  }
  
-@@ -1157,19 +1159,6 @@ static int __mfc_enc_get_ctrl_val(struct mfc_ctx *ctx, struct v4l2_control *ctrl
+@@ -1157,19 +1169,6 @@ static int __mfc_enc_get_ctrl_val(struct mfc_ctx *ctx, struct v4l2_control *ctrl
  	return ret;
  }
  
@@ -484,7 +508,7 @@ index 201609e53f834bfa64277893d4b40ab7d1632844..7c34a673100cea38445d59156d3849b9
  static inline int __mfc_enc_h264_level(enum v4l2_mpeg_video_h264_level lvl)
  {
  	static unsigned int t[V4L2_MPEG_VIDEO_H264_LEVEL_5_2 + 1] = {
-@@ -2186,25 +2175,6 @@ static int __mfc_enc_set_ctrl_val(struct mfc_ctx *ctx, struct v4l2_control *ctrl
+@@ -2186,25 +2185,6 @@ static int __mfc_enc_set_ctrl_val(struct mfc_ctx *ctx, struct v4l2_control *ctrl
  	return ret;
  }
  
@@ -510,7 +534,7 @@ index 201609e53f834bfa64277893d4b40ab7d1632844..7c34a673100cea38445d59156d3849b9
  static int mfc_enc_g_ext_ctrls(struct file *file, void *priv,
  			      struct v4l2_ext_controls *f)
  {
-@@ -2214,7 +2184,9 @@ static int mfc_enc_g_ext_ctrls(struct file *file, void *priv,
+@@ -2214,7 +2194,9 @@ static int mfc_enc_g_ext_ctrls(struct file *file, void *priv,
  	int i;
  	int ret = 0;
  
@@ -521,7 +545,7 @@ index 201609e53f834bfa64277893d4b40ab7d1632844..7c34a673100cea38445d59156d3849b9
  		return -EINVAL;
  
  	for (i = 0; i < f->count; i++) {
-@@ -2246,7 +2218,9 @@ static int mfc_enc_s_ext_ctrls(struct file *file, void *priv,
+@@ -2246,7 +2228,9 @@ static int mfc_enc_s_ext_ctrls(struct file *file, void *priv,
  	int i;
  	int ret = 0;
  
@@ -532,7 +556,7 @@ index 201609e53f834bfa64277893d4b40ab7d1632844..7c34a673100cea38445d59156d3849b9
  		return -EINVAL;
  
  	for (i = 0; i < f->count; i++) {
-@@ -2261,7 +2235,7 @@ static int mfc_enc_s_ext_ctrls(struct file *file, void *priv,
+@@ -2261,7 +2245,7 @@ static int mfc_enc_s_ext_ctrls(struct file *file, void *priv,
  			break;
  		}
  
@@ -541,7 +565,7 @@ index 201609e53f834bfa64277893d4b40ab7d1632844..7c34a673100cea38445d59156d3849b9
  		if (ret != 0) {
  			f->error_idx = i;
  			break;
-@@ -2283,7 +2257,9 @@ static int mfc_enc_try_ext_ctrls(struct file *file, void *priv,
+@@ -2283,7 +2267,9 @@ static int mfc_enc_try_ext_ctrls(struct file *file, void *priv,
  	int i;
  	int ret = 0;
  
@@ -552,7 +576,7 @@ index 201609e53f834bfa64277893d4b40ab7d1632844..7c34a673100cea38445d59156d3849b9
  		return -EINVAL;
  
  	for (i = 0; i < f->count; i++) {
-@@ -2322,9 +2298,7 @@ static const struct v4l2_ioctl_ops mfc_enc_ioctl_ops = {
+@@ -2322,9 +2308,7 @@ static const struct v4l2_ioctl_ops mfc_enc_ioctl_ops = {
  	.vidioc_dqbuf			= mfc_enc_dqbuf,
  	.vidioc_streamon		= mfc_enc_streamon,
  	.vidioc_streamoff		= mfc_enc_streamoff,
@@ -564,7 +588,7 @@ index 201609e53f834bfa64277893d4b40ab7d1632844..7c34a673100cea38445d59156d3849b9
  	.vidioc_s_ext_ctrls		= mfc_enc_s_ext_ctrls,
  	.vidioc_try_ext_ctrls		= mfc_enc_try_ext_ctrls,
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_vb2.c b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_vb2.c
-index 6890213f28dc3bc85f616a9b7854388de1d742c6..471c46a5d99a4276fb838a1e71c1b4f4bc176a33 100644
+index 6890213..471c46a 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_vb2.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_enc_vb2.c
 @@ -105,22 +105,6 @@ static int mfc_enc_queue_setup(struct vb2_queue *vq,
@@ -600,7 +624,7 @@ index 6890213f28dc3bc85f616a9b7854388de1d742c6..471c46a5d99a4276fb838a1e71c1b4f4
  	.buf_prepare		= mfc_enc_buf_prepare,
  	.buf_finish		= mfc_enc_buf_finish,
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_utils.c b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_utils.c
-index eb70c71009ed276f23d5826045dc0e8213229d46..92600eb459b938a6a2fd5ae023a6f82d82a2d58a 100644
+index eb70c71..92600eb 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_utils.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_utils.c
 @@ -685,7 +685,7 @@ void mfc_calc_base_addr(struct mfc_ctx *ctx, struct vb2_buffer *vb,
@@ -622,7 +646,7 @@ index eb70c71009ed276f23d5826045dc0e8213229d46..92600eb459b938a6a2fd5ae023a6f82d
  
  	mfc_core_debug(5, "[MFCIDLE] MFC HW idle checker is ticking!\n");
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-dev.c b/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-dev.c
-index e9b0eb2d6e73bd30c462a155413753bd8ea2fad4..04c2fcbe797aee11032bfd3a4880f89240b28651 100644
+index e9b0eb2..04c2fcb 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-dev.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-dev.c
 @@ -86,7 +86,7 @@ static irqreturn_t exynos_smfc_irq_handler(int irq, void *priv)
@@ -718,7 +742,7 @@ index e9b0eb2d6e73bd30c462a155413753bd8ea2fad4..04c2fcbe797aee11032bfd3a4880f892
 +MODULE_IMPORT_NS("DMA_BUF");
  MODULE_LICENSE("GPL");
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-v4l2-ioctls.c b/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-v4l2-ioctls.c
-index 4be5d828bff91ef64f906209c717e3e0e7e23fdc..831526c0aa544785600d4632a52edca7712da5e1 100644
+index 4be5d82..831526c 100644
 --- a/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-v4l2-ioctls.c
 +++ b/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-v4l2-ioctls.c
 @@ -473,8 +473,8 @@ static int smfc_v4l2_querycap(struct file *filp, void *fh, struct v4l2_capabilit
@@ -742,7 +766,7 @@ index 4be5d828bff91ef64f906209c717e3e0e7e23fdc..831526c0aa544785600d4632a52edca7
  	f->pixelformat = fmt->v4l2_pixfmt;
  	if (fmt->bpp_buf[0] == 0)
 diff --git a/google-modules/video/gchips/bigo.c b/google-modules/video/gchips/bigo.c
-index 2d8ed594186b944f13949ae062562521fc66bca4..54a25c9a1c2e4285032b8bb4a872c45d33b04121 100644
+index 2d8ed59..43b971a 100644
 --- a/google-modules/video/gchips/bigo.c
 +++ b/google-modules/video/gchips/bigo.c
 @@ -66,7 +66,6 @@ static void bigo_sscd_release(struct device *dev)
@@ -753,17 +777,21 @@ index 2d8ed594186b944f13949ae062562521fc66bca4..54a25c9a1c2e4285032b8bb4a872c45d
  	.id              = -1,
  	.dev             = {
  		.platform_data = &bigo_sscd_platdata,
-@@ -834,7 +833,8 @@ static int bigo_probe(struct platform_device *pdev)
+@@ -834,8 +833,12 @@ static int bigo_probe(struct platform_device *pdev)
  		rc = 0;
  	}
  
 -	if(platform_device_register(&bigo_sscd_dev))
-+	if(device_set_driver_override(&bigo_sscd_dev.dev, SSCD_NAME) ||
-+	    platform_device_register(&bigo_sscd_dev))
++	device_initialize(&bigo_sscd_dev.dev);
++	if (device_set_driver_override(&bigo_sscd_dev.dev, SSCD_NAME) ||
++	    platform_device_add(&bigo_sscd_dev)) {
++		put_device(&bigo_sscd_dev.dev);
  		pr_warn("Failed to register bigo_sscd_dev.\n");
++	}
  
  	bigo_init_debugfs(core);
-@@ -895,4 +895,4 @@ module_platform_driver(bigo_driver);
+ 
+@@ -895,4 +898,4 @@ module_platform_driver(bigo_driver);
  MODULE_LICENSE("GPL");
  MODULE_AUTHOR("Vinay Kalia <vinaykalia@google.com>");
  MODULE_DESCRIPTION("BigWave driver");

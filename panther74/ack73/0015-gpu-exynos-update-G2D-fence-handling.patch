@@ -72,7 +72,7 @@ index ddbbaa0..482fe5b 100644
  	if (err) {
  		char name[32];
 diff --git a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c
-index fc02346..e20a9d5 100644
+index fc02346..e8fb759 100644
 --- a/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c
 +++ b/google-modules/soc/gs/drivers/gpu/exynos/g2d/g2d_task.c
 @@ -105,7 +105,7 @@ static void g2d_finish_task(struct g2d_device *g2d_dev,
@@ -93,15 +93,18 @@ index fc02346..e20a9d5 100644
  
  	if (g2d_task_has_error_fence(task))
  		goto err_fence;
-@@ -530,12 +530,14 @@ int g2d_create_tasks(struct g2d_device *g2d_dev)
+@@ -530,12 +530,16 @@ int g2d_create_tasks(struct g2d_device *g2d_dev)
  		return PTR_ERR(g2d_dev->completion_workq);
  
  	sched_setscheduler_nocheck(g2d_dev->completion_workq->task, SCHED_FIFO, &param[0]);
 +	wake_up_process(g2d_dev->completion_workq->task);
  
  	g2d_dev->schedule_workq = kthread_create_worker(0, "g2d_scheduler");
- 	if (IS_ERR(g2d_dev->schedule_workq))
+-	if (IS_ERR(g2d_dev->schedule_workq))
++	if (IS_ERR(g2d_dev->schedule_workq)) {
++		kthread_destroy_worker(g2d_dev->completion_workq);
  		return PTR_ERR(g2d_dev->schedule_workq);
++	}
  
  	sched_setscheduler_nocheck(g2d_dev->schedule_workq->task, SCHED_FIFO, &param[1]);
 +	wake_up_process(g2d_dev->schedule_workq->task);

@@ -6,7 +6,7 @@ Subject: [PATCH 12/38] net: cpif: port modem transport, NAPI and control
 
 
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/bootdump_io_device.c b/google-modules/soc/gs/drivers/soc/google/cpif/bootdump_io_device.c
-index c2a4ba7d1234804c942e22daf879a71649cc2179..d3e296fbe3361bf747ed0a8c19ada1dc104fddc9 100644
+index c2a4ba7..d3e296f 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/bootdump_io_device.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/bootdump_io_device.c
 @@ -391,7 +391,7 @@ static long bootdump_ioctl(struct file *filp, unsigned int cmd, unsigned long ar
@@ -19,7 +19,7 @@ index c2a4ba7d1234804c942e22daf879a71649cc2179..d3e296fbe3361bf747ed0a8c19ada1dc
  		if (ret) {
  			mif_err("copy_to_user() error:%d\n", ret);
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c b/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c
-index caa9ffc9d9df7f7acba3896d772bc03977ef1b6a..b767b9791e8633ce1dea75531e26f2707b8f7568 100644
+index caa9ffc..b767b97 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c
 @@ -534,19 +534,19 @@ static void tpmon_set_gro(struct tpmon_data *data)
@@ -68,7 +68,7 @@ index caa9ffc9d9df7f7acba3896d772bc03977ef1b6a..b767b9791e8633ce1dea75531e26f270
  		tpmon->cpufreq_nb.notifier_call = tpmon_cpufreq_nb;
  		cpufreq_register_notifier(&tpmon->cpufreq_nb, CPUFREQ_POLICY_NOTIFIER);
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.h b/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.h
-index ab4929e77e1ee5981c0644d1680341f4e3d12d2e..e0789f33ad5c99e48a0d61503f8a9b2de64e6c3b 100644
+index ab4929e..e0789f3 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.h
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.h
 @@ -178,4 +178,6 @@ static inline void tpmon_add_net_node(struct list_head *node) { return; }
@@ -79,7 +79,7 @@ index ab4929e77e1ee5981c0644d1680341f4e3d12d2e..e0789f33ad5c99e48a0d61503f8a9b2d
 +
  #endif /* __CPIF_TP_MONITOR_H__ */
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/direct_dm.c b/google-modules/soc/gs/drivers/soc/google/cpif/direct_dm.c
-index 46953712edc033d81f1de08c6758e3885337be73..9575bdaa2a570f2441ad91d664ccfe793785fc7c 100644
+index 4695371..9575bda 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/direct_dm.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/direct_dm.c
 @@ -1064,8 +1064,7 @@ int direct_dm_create(struct platform_device *pdev)
@@ -93,7 +93,7 @@ index 46953712edc033d81f1de08c6758e3885337be73..9575bdaa2a570f2441ad91d664ccfe79
  	dev_set_drvdata(dev, dc);
  
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c b/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c
-index 31e2b00518859ce64492e777d574c7d2f47fbfff..ba4fc4bd16dcdbddc194b2b41068f1648b0494e6 100644
+index 31e2b00..179822e 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_device.c
 @@ -28,6 +28,7 @@
@@ -168,6 +168,15 @@ index 31e2b00518859ce64492e777d574c7d2f47fbfff..ba4fc4bd16dcdbddc194b2b41068f164
  		mif_info("CP boot log[%d] : %s\n", size, str);
  		break;
  	}
+@@ -3152,7 +3154,7 @@ static int parse_ect(struct mem_link_device *mld, char *dvfs_domain_name)
+ static int shmem_rx_setup(struct link_device *ld)
+ {
+ 	ld->rx_wq = alloc_workqueue(
+-			"mem_rx_work", WQ_HIGHPRI | WQ_CPU_INTENSIVE, 1);
++			"mem_rx_work", WQ_PERCPU | WQ_HIGHPRI | WQ_CPU_INTENSIVE, 1);
+ 	if (!ld->rx_wq) {
+ 		mif_err("%s: ERR! fail to create rx_wq\n", ld->name);
+ 		return -ENOMEM;
 @@ -3282,7 +3284,7 @@ static ssize_t rx_napi_list_show(struct device *dev,
  	ssize_t count = 0;
  
@@ -248,7 +257,7 @@ index 31e2b00518859ce64492e777d574c7d2f47fbfff..ba4fc4bd16dcdbddc194b2b41068f164
  	mif_err("xxx\n");
  	return NULL;
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/link_device_memory.h b/google-modules/soc/gs/drivers/soc/google/cpif/link_device_memory.h
-index cf68e35e3ae2182381d7008813602e337f131b98..35244beaefb18bc2769191b0e406fbc32c3965d3 100644
+index cf68e35..35244be 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/link_device_memory.h
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_device_memory.h
 @@ -312,7 +312,7 @@ struct mem_link_device {
@@ -261,7 +270,7 @@ index cf68e35e3ae2182381d7008813602e337f131b98..35244beaefb18bc2769191b0e406fbc3
  	unsigned int rx_int_enable;
  	unsigned int rx_int_count;
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/link_device_pcie_iommu.c b/google-modules/soc/gs/drivers/soc/google/cpif/link_device_pcie_iommu.c
-index a78e60d244f9176b5260abb93823b271be6d807a..e5911d0f8bbd27e47fbb10f852dbfc9017108094 100644
+index a78e60d..e5911d0 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/link_device_pcie_iommu.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_device_pcie_iommu.c
 @@ -104,10 +104,7 @@ void cpif_pcie_iommu_reset(struct pktproc_queue *q)
@@ -341,7 +350,7 @@ index a78e60d244f9176b5260abb93823b271be6d807a..e5911d0f8bbd27e47fbb10f852dbfc90
  
  void cpif_pcie_iommu_try_ummap_va(struct pktproc_queue *q, unsigned long src_pa,
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.c b/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.c
-index 948bfdccb585b309d869850dacc2cfbf733ad133..c71c8a27bb02ef4533205437dc865aac4914a4f2 100644
+index 948bfdc..c71c8a2 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.c
 @@ -2072,8 +2072,12 @@ int pktproc_create(struct platform_device *pdev, struct mem_link_device *mld,
@@ -372,7 +381,7 @@ index 948bfdccb585b309d869850dacc2cfbf733ad133..c71c8a27bb02ef4533205437dc865aac
  			cpif_exit_netrx_mng(ppa->q[i]->manager);
  
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.h b/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.h
-index 0add65b751312cf8f99c3a21236f2c4bfdd9db06..53dfbc3f37a389d9bc40bd16a79fffe4750d4dab 100644
+index 0add65b..53dfbc3 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.h
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_pktproc.h
 @@ -211,7 +211,7 @@ struct pktproc_queue {
@@ -385,7 +394,7 @@ index 0add65b751312cf8f99c3a21236f2c4bfdd9db06..53dfbc3f37a389d9bc40bd16a79fffe4
  	struct napi_struct *napi_ptr;
  
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_zerocopy.c b/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_zerocopy.c
-index 62fa7df179f1c441f74fda1a73345c5028cb78a3..1aafa763efb1596d363236b3a4dd66e2fa6fb97d 100644
+index 62fa7df..1aafa76 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_zerocopy.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/link_rx_zerocopy.c
 @@ -315,9 +315,7 @@ int setup_zerocopy_adaptor(struct sbd_ipc_device *ipc_dev)
@@ -400,7 +409,7 @@ index 62fa7df179f1c441f74fda1a73345c5028cb78a3..1aafa763efb1596d363236b3a4dd66e2
  	allocate_data_in_advance(zdptr);
  
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl.c b/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl.c
-index 819022fb9a7a478d892d1a502ee0feb94c71e357..fd4f9212ae33a1a5b04edd26d562cbbad844fd8b 100644
+index 819022f..fd4f921 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl.c
 @@ -5,6 +5,7 @@
@@ -412,7 +421,7 @@ index 819022fb9a7a478d892d1a502ee0feb94c71e357..fd4f9212ae33a1a5b04edd26d562cbba
  
  void modem_ctrl_set_kerneltime(struct modem_ctl *mc)
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5000ap.c b/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5000ap.c
-index b7270d428e84dc7ce1716866848d0ce740a0df58..cc75c561e4071b043d47d4f21cf4396b5836cc3f 100644
+index b7270d4..cc75c56 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5000ap.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5000ap.c
 @@ -398,7 +398,7 @@ static int power_reset_cp(struct modem_ctl *mc)
@@ -434,7 +443,7 @@ index b7270d428e84dc7ce1716866848d0ce740a0df58..cc75c561e4071b043d47d4f21cf4396b
  
  	if (ld->sbd_ipc && hrtimer_active(&mld->sbd_print_timer))
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5100.c b/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5100.c
-index ea1a347c9c1f5383a5d3e67c42a747e107292e8b..83ba9f45dbb6daa491d278406fb7713994d4c592 100644
+index ea1a347..83ba9f4 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5100.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/modem_ctrl_s5100.c
 @@ -33,6 +33,7 @@
@@ -491,7 +500,7 @@ index ea1a347c9c1f5383a5d3e67c42a747e107292e8b..83ba9f45dbb6daa491d278406fb77139
  	struct modem_data *modem;
  
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/modem_dump.c b/google-modules/soc/gs/drivers/soc/google/cpif/modem_dump.c
-index f0ea5dfabd9a69317afb9861a0e0f8203916a023..655d5e9cb483a8f8df03a52028fbef57a55fc580 100644
+index f0ea5df..655d5e9 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/modem_dump.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/modem_dump.c
 @@ -11,6 +11,7 @@
@@ -503,7 +512,7 @@ index f0ea5dfabd9a69317afb9861a0e0f8203916a023..655d5e9cb483a8f8df03a52028fbef57
  #include "link_device_memory.h"
  
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/modem_utils.c b/google-modules/soc/gs/drivers/soc/google/cpif/modem_utils.c
-index c11a2b631f3ff0e0834e41a6d2573420200b3648..76d479e844d11bbe9459ba292bd4b96e1ac22a3d 100644
+index c11a2b6..76d479e 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/modem_utils.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/modem_utils.c
 @@ -513,7 +513,7 @@ void mif_init_irq(struct modem_irq *irq, unsigned int num, const char *name,
@@ -516,7 +525,7 @@ index c11a2b631f3ff0e0834e41a6d2573420200b3648..76d479e844d11bbe9459ba292bd4b96e
  	mif_info("name:%s num:%d flags:%#08lX\n", name, num, flags);
  }
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/modem_variation.h b/google-modules/soc/gs/drivers/soc/google/cpif/modem_variation.h
-index 523e7ebe06453140879c77cc9ea9f8e35264722c..fb852dd9245f4431cdc5620bac18fec86412c256 100644
+index 523e7eb..fb852dd 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/modem_variation.h
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/modem_variation.h
 @@ -21,13 +21,13 @@
@@ -545,7 +554,7 @@ index 523e7ebe06453140879c77cc9ea9f8e35264722c..fb852dd9245f4431cdc5620bac18fec8
  				u32 link_type)				\
  	{ return NULL; }
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/s51xx_pcie.c b/google-modules/soc/gs/drivers/soc/google/cpif/s51xx_pcie.c
-index 26c979e54ffd08621a73e98d925883fbc9a751b5..7a6d2580eb462b468374f6ef14ce52b4dad58b45 100644
+index 26c979e..7a6d258 100644
 --- a/google-modules/soc/gs/drivers/soc/google/cpif/s51xx_pcie.c
 +++ b/google-modules/soc/gs/drivers/soc/google/cpif/s51xx_pcie.c
 @@ -38,7 +38,7 @@

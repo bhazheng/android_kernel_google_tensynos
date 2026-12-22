@@ -83,7 +83,7 @@ index 0df5bbc..91bf0cc 100644
  #include <soc/google/exynos-adv-tracer.h>
  
 diff --git a/google-modules/soc/gs/drivers/soc/google/debug/exynos-adv-tracer.c b/google-modules/soc/gs/drivers/soc/google/debug/exynos-adv-tracer.c
-index ef5720b..791ea06 100644
+index ef5720b..ccc2173 100644
 --- a/google-modules/soc/gs/drivers/soc/google/debug/exynos-adv-tracer.c
 +++ b/google-modules/soc/gs/drivers/soc/google/debug/exynos-adv-tracer.c
 @@ -42,7 +42,6 @@ static void adv_tracer_ipc_sscd_release(struct device *dev)
@@ -103,16 +103,23 @@ index ef5720b..791ea06 100644
  
  	/* channel->buff_regs -> shared buffer by owns */
  	channel->buff_regs = (void __iomem *)(eat_ipc->mailbox_base + offset);
-@@ -561,6 +560,9 @@ static int adv_tracer_ipc_init(struct platform_device *pdev)
+@@ -561,7 +560,15 @@ static int adv_tracer_ipc_init(struct platform_device *pdev)
  		eat_ipc->intr_bitoffset = INTR_FLAG_OFFSET;
  
  #ifdef ADV_TRACER_SSCOREDUMP
+-	platform_device_register(&sscd_dev);
++	device_initialize(&sscd_dev.dev);
 +	ret = device_set_driver_override(&sscd_dev.dev, SSCD_NAME);
-+	if (ret)
++	if (ret) {
++		put_device(&sscd_dev.dev);
 +		return ret;
- 	platform_device_register(&sscd_dev);
++	}
++	ret = platform_device_add(&sscd_dev);
++	if (ret)
++		put_device(&sscd_dev.dev);
  #endif
  
+ 	dev_info(&pdev->dev, "%s successful.\n", __func__);
 diff --git a/google-modules/soc/gs/drivers/soc/google/debug/exynos-coresight-etm.c b/google-modules/soc/gs/drivers/soc/google/debug/exynos-coresight-etm.c
 index ebf8c89..b5e95a5 100644
 --- a/google-modules/soc/gs/drivers/soc/google/debug/exynos-coresight-etm.c

@@ -240,7 +240,7 @@ index e23b052..d5af68c 100644
  	ret = __exynos_cpufreq_target(policy, target_freq);
  
 diff --git a/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c b/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c
-index 8fbb5db..c2f7bdd 100644
+index 8fbb5db..ca99ce0 100644
 --- a/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c
 +++ b/google-modules/soc/gs/drivers/devfreq/google/arm-memlat-mon.c
 @@ -30,7 +30,7 @@
@@ -252,6 +252,15 @@ index 8fbb5db..c2f7bdd 100644
  #include "governor_memlat.h"
  
  static DEFINE_PER_CPU(bool, is_idle);
+@@ -768,7 +768,7 @@ static int memlat_mon_probe(struct platform_device *pdev)
+ 
+ 	if (!memlat_wq)
+ 		memlat_wq = alloc_workqueue("memlat_wq",
+-		  __WQ_LEGACY | WQ_FREEZABLE | WQ_MEM_RECLAIM, 1);
++		  __WQ_LEGACY | WQ_FREEZABLE | WQ_MEM_RECLAIM | WQ_UNBOUND, 1);
+ 
+ 	if (!memlat_wq) {
+ 		dev_err(dev, "Couldn't create memlat workqueue.\n");
 diff --git a/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c b/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
 index 2fd4e5e..410b2f8 100644
 --- a/google-modules/soc/gs/drivers/devfreq/google/governor_memlat.c
@@ -266,7 +275,7 @@ index 2fd4e5e..410b2f8 100644
  
  #define CREATE_TRACE_POINTS
 diff --git a/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c b/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c
-index ef92e0b..20d1c17 100644
+index ef92e0b..63df9cf 100644
 --- a/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c
 +++ b/google-modules/soc/gs/drivers/devfreq/google/governor_simpleinteractive.c
 @@ -19,7 +19,7 @@
@@ -331,19 +340,22 @@ index ef92e0b..20d1c17 100644
  
  err3:
 -	destroy_timer_on_stack(&data->freq_timer);
-+	timer_destroy_on_stack(&data->freq_timer);
++	timer_delete_sync(&data->freq_timer);
  #if IS_ENABLED(CONFIG_EXYNOS_ALT_DVFS)
 -	destroy_timer_on_stack(&data->freq_slack_timer);
-+	timer_destroy_on_stack(&data->freq_slack_timer);
++	timer_delete_sync(&data->freq_slack_timer);
  #endif
  	exynos_pm_qos_remove_notifier(data->pm_qos_class, &data->nb.nb);
  	if (data->pm_qos_class_max)
-@@ -470,7 +470,7 @@ static int devfreq_simple_interactive_unregister_notifier(struct devfreq *df)
+@@ -470,7 +470,10 @@ static int devfreq_simple_interactive_unregister_notifier(struct devfreq *df)
  
  	ret = exynos_pm_qos_remove_notifier(data->pm_qos_class, &data->nb.nb);
  
 -	destroy_timer_on_stack(&data->freq_timer);
-+	timer_destroy_on_stack(&data->freq_timer);
++	timer_delete_sync(&data->freq_timer);
++#if IS_ENABLED(CONFIG_EXYNOS_ALT_DVFS)
++	timer_delete_sync(&data->freq_slack_timer);
++#endif
  	kthread_stop(data->change_freq_task);
  
  err:

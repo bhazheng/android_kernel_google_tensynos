@@ -5,7 +5,7 @@ Subject: [PATCH 26/38] gpu: mali: adapt Kbuild, memory mapping and Pixel SSCD
 
 
 diff --git a/google-modules/gpu/common/include/linux/version_compat_defs.h b/google-modules/gpu/common/include/linux/version_compat_defs.h
-index 88e284077cefab40af659c18abd57dab8003b370..e66617a70cead941b51f0c113850fb41e0b6db78 100644
+index 88e2840..e66617a 100644
 --- a/google-modules/gpu/common/include/linux/version_compat_defs.h
 +++ b/google-modules/gpu/common/include/linux/version_compat_defs.h
 @@ -29,6 +29,7 @@
@@ -27,7 +27,7 @@ index 88e284077cefab40af659c18abd57dab8003b370..e66617a70cead941b51f0c113850fb41
  	return mm->get_unmapped_area(filp, addr, len, pgoff, flags);
  #endif
 diff --git a/google-modules/gpu/mali_kbase/Kbuild b/google-modules/gpu/mali_kbase/Kbuild
-index bdbdcc67fb59eec50e13baaa21ce68e2e817baf1..c2b991e5025535027307fb9c35a32b310688998a 100644
+index bdbdcc6..c2b991e 100644
 --- a/google-modules/gpu/mali_kbase/Kbuild
 +++ b/google-modules/gpu/mali_kbase/Kbuild
 @@ -26,10 +26,10 @@ ifeq ($(shell expr $(VERSION) \>= 6), 1)
@@ -44,7 +44,7 @@ index bdbdcc67fb59eec50e13baaa21ce68e2e817baf1..c2b991e5025535027307fb9c35a32b31
  else
      src:=$(if $(patsubst /%,,$(src)),$(src),$(src))
 diff --git a/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_irq_linux.c b/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_irq_linux.c
-index 2a9030e64de2f4aa02034af3ffcec1b6b07fe952..df5cb2c6a3bedc0e8ca17530fe0810e122bfbbc2 100644
+index 2a9030e..df5cb2c 100644
 --- a/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_irq_linux.c
 +++ b/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_irq_linux.c
 @@ -424,9 +424,7 @@ static int validate_interrupt(struct kbase_device *const kbdev, u32 tag)
@@ -59,7 +59,7 @@ index 2a9030e64de2f4aa02034af3ffcec1b6b07fe952..df5cb2c6a3bedc0e8ca17530fe0810e1
  			/* trigger interrupt */
  			kbase_reg_write32(kbdev, mask_offset, 0x1);
 diff --git a/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_driver.c b/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_driver.c
-index 9a27073d63d1350d91787e719894717ef92e2650..e183e5c2ed0838048b2c98d413ef0ff725c1de72 100644
+index 9a27073..e183e5c 100644
 --- a/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_driver.c
 +++ b/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_driver.c
 @@ -2679,8 +2679,7 @@ int kbase_pm_state_machine_init(struct kbase_device *kbdev)
@@ -73,7 +73,7 @@ index 9a27073d63d1350d91787e719894717ef92e2650..e183e5c2ed0838048b2c98d413ef0ff7
  	stt->default_ticks = DEFAULT_PM_POWEROFF_TICK_SHADER;
  	stt->configured_ticks = stt->default_ticks;
 diff --git a/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_metrics.c b/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_metrics.c
-index 80cb329b45ff04b622cd5f65b44d6dfc82cfc4ba..2f8fead5144d0d376f3217344c699caf71fdb3d4 100644
+index 80cb329..2f8fead 100644
 --- a/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_metrics.c
 +++ b/google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_pm_metrics.c
 @@ -145,8 +145,7 @@ int kbasep_pm_metrics_init(struct kbase_device *kbdev)
@@ -87,7 +87,7 @@ index 80cb329b45ff04b622cd5f65b44d6dfc82cfc4ba..2f8fead5144d0d376f3217344c699caf
  	atomic_set(&kbdev->pm.backend.metrics.timer_state, TIMER_OFF);
  	kbase_pm_metrics_start(kbdev);
 diff --git a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf.c b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf.c
-index c7af091fb03ababbf23a0370d4ebbbdd440d86c8..fcaf1fce9ce0d908f61ffc9574b41183e062815e 100644
+index c7af091..fcaf1fc 100644
 --- a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf.c
 +++ b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf.c
 @@ -3898,7 +3898,7 @@ int kbase_csf_doorbell_mapping_init(struct kbase_device *kbdev)
@@ -109,7 +109,7 @@ index c7af091fb03ababbf23a0370d4ebbbdd440d86c8..fcaf1fce9ce0d908f61ffc9574b41183
  		dev_err(kbdev->dev, "failed to get an unlinked file for user_reg");
  		return PTR_ERR(filp);
 diff --git a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_kcpu.c b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_kcpu.c
-index e815ff275dfe31739fbeaf906d1ce103b164a90a..94e7400f66a05acd35debf84bca1576acc8c6bfd 100644
+index e815ff2..94e7400 100644
 --- a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_kcpu.c
 +++ b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_kcpu.c
 @@ -36,7 +36,6 @@
@@ -228,8 +228,21 @@ index e815ff275dfe31739fbeaf906d1ce103b164a90a..94e7400f66a05acd35debf84bca1576a
  
  				dev_dbg(kbdev->dev,
  					"Fence wait timeout on KCPU queue(%lu), kctx (%d_%d) was %s on suspend",
+diff --git a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_reset_gpu.c b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_reset_gpu.c
+index 8be370d..591b31a 100644
+--- a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_reset_gpu.c
++++ b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_reset_gpu.c
+@@ -674,7 +674,7 @@ KBASE_EXPORT_TEST_API(kbase_reset_gpu_wait);
+ 
+ int kbase_reset_gpu_init(struct kbase_device *kbdev)
+ {
+-	kbdev->csf.reset.workq = alloc_workqueue("Mali reset workqueue", WQ_HIGHPRI, 1);
++	kbdev->csf.reset.workq = alloc_workqueue("Mali reset workqueue", WQ_UNBOUND | WQ_HIGHPRI, 1);
+ 	if (kbdev->csf.reset.workq == NULL)
+ 		return -ENOMEM;
+ 
 diff --git a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_scheduler.c b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_scheduler.c
-index 1ff89c060d791a0cb26e07791d80228fd7499a4f..a8f29df15e2c20a64ec7ee5bf4985892423a7552 100644
+index 1ff89c0..a8f29df 100644
 --- a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_scheduler.c
 +++ b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_scheduler.c
 @@ -8011,8 +8011,7 @@ int kbase_csf_scheduler_init(struct kbase_device *kbdev)
@@ -253,7 +266,7 @@ index 1ff89c060d791a0cb26e07791d80228fd7499a4f..a8f29df15e2c20a64ec7ee5bf4985892
  	atomic_set(&scheduler->pending_sync_update_works, false);
  	spin_lock_init(&scheduler->sync_update_work_ctxs_lock);
 diff --git a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_sync.c b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_sync.c
-index 6fc21e404192c6aacbee2c0a3b39026fdfb96a61..0242970abd60f062ebff4ab4ef076ddbcbef08c6 100644
+index 6fc21e4..0242970 100644
 --- a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_sync.c
 +++ b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_sync.c
 @@ -114,16 +114,22 @@ static void kbasep_csf_sync_print_kcpu_fence_wait_or_signal(char *buffer, int *l
@@ -285,7 +298,7 @@ index 6fc21e404192c6aacbee2c0a3b39026fdfb96a61..0242970abd60f062ebff4ab4ef076ddb
  	kbase_fence_put(fence);
  }
 diff --git a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_tl_reader.c b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_tl_reader.c
-index ac22c576dd065e0ccffb6d6967d4199fde9a33cd..6e2c95be69f2380a2e0a3dd713e94481db087e9c 100644
+index ac22c57..6e2c95b 100644
 --- a/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_tl_reader.c
 +++ b/google-modules/gpu/mali_kbase/csf/mali_kbase_csf_tl_reader.c
 @@ -348,7 +348,7 @@ void kbase_csf_tl_reader_init(struct kbase_csf_tl_reader *self, struct kbase_tls
@@ -307,7 +320,7 @@ index ac22c576dd065e0ccffb6d6967d4199fde9a33cd..6e2c95be69f2380a2e0a3dd713e94481
  	spin_lock_irqsave(&self->read_lock, flags);
  
 diff --git a/google-modules/gpu/mali_kbase/mali_kbase_core_linux.c b/google-modules/gpu/mali_kbase/mali_kbase_core_linux.c
-index fd0893a5ba75a0c81ec7fae85a6525ab099fedb4..c84c4e7f82e93bf3c67fe79b82cd3ba1697776b7 100644
+index fd0893a..c84c4e7 100644
 --- a/google-modules/gpu/mali_kbase/mali_kbase_core_linux.c
 +++ b/google-modules/gpu/mali_kbase/mali_kbase_core_linux.c
 @@ -4964,7 +4964,7 @@ module_init(kbase_driver_init);
@@ -320,7 +333,7 @@ index fd0893a5ba75a0c81ec7fae85a6525ab099fedb4..c84c4e7f82e93bf3c67fe79b82cd3ba1
  		__stringify(BASE_UK_VERSION_MAJOR) "." \
  		__stringify(BASE_UK_VERSION_MINOR) ")");
 diff --git a/google-modules/gpu/mali_kbase/mali_kbase_fence.h b/google-modules/gpu/mali_kbase/mali_kbase_fence.h
-index c94ef1baa7a30a69eda118fe27e7ca405fc92214..dce6efb7d5149f05234d04056385942ae661e0e3 100644
+index c94ef1b..dce6efb 100644
 --- a/google-modules/gpu/mali_kbase/mali_kbase_fence.h
 +++ b/google-modules/gpu/mali_kbase/mali_kbase_fence.h
 @@ -82,6 +82,7 @@ struct kbase_kcpu_dma_fence_meta {
@@ -350,7 +363,7 @@ index c94ef1baa7a30a69eda118fe27e7ca405fc92214..dce6efb7d5149f05234d04056385942a
  }
  
 diff --git a/google-modules/gpu/mali_kbase/mali_kbase_fence_ops.c b/google-modules/gpu/mali_kbase/mali_kbase_fence_ops.c
-index faaf4f1a82dc0d1433f544a57c866ccda2616b38..d26add6b17550a3019d128220c66acb5f7c57878 100644
+index faaf4f1..d26add6 100644
 --- a/google-modules/gpu/mali_kbase/mali_kbase_fence_ops.c
 +++ b/google-modules/gpu/mali_kbase/mali_kbase_fence_ops.c
 @@ -45,19 +45,6 @@ static bool kbase_fence_enable_signaling(struct dma_fence *fence)
@@ -392,7 +405,7 @@ index faaf4f1a82dc0d1433f544a57c866ccda2616b38..d26add6b17550a3019d128220c66acb5
  
  KBASE_EXPORT_TEST_API(kbase_fence_ops);
 diff --git a/google-modules/gpu/mali_kbase/mali_kbase_kinstr_prfcnt.c b/google-modules/gpu/mali_kbase/mali_kbase_kinstr_prfcnt.c
-index 0111dc81baf681c614d654a1da596d8365014b92..6884a294a163e8312424d6a102313433ccdcd74d 100644
+index 0111dc8..6884a29 100644
 --- a/google-modules/gpu/mali_kbase/mali_kbase_kinstr_prfcnt.c
 +++ b/google-modules/gpu/mali_kbase/mali_kbase_kinstr_prfcnt.c
 @@ -1323,8 +1323,7 @@ int kbase_kinstr_prfcnt_init(struct kbase_hwcnt_virtualizer *hvirt,
@@ -406,7 +419,7 @@ index 0111dc81baf681c614d654a1da596d8365014b92..6884a294a163e8312424d6a102313433
  
  	*out_kinstr_ctx = kinstr_ctx;
 diff --git a/google-modules/gpu/mali_kbase/mali_kbase_vinstr.c b/google-modules/gpu/mali_kbase/mali_kbase_vinstr.c
-index eb6911e3f069ce6fbff39a18441c7adfe45288fa..d0e16cd3fb99996dfb76d517e78b793858a9aa7b 100644
+index eb6911e..d0e16cd 100644
 --- a/google-modules/gpu/mali_kbase/mali_kbase_vinstr.c
 +++ b/google-modules/gpu/mali_kbase/mali_kbase_vinstr.c
 @@ -503,8 +503,7 @@ int kbase_vinstr_init(
@@ -420,7 +433,7 @@ index eb6911e3f069ce6fbff39a18441c7adfe45288fa..d0e16cd3fb99996dfb76d517e78b7938
  
  	*out_vctx = vctx;
 diff --git a/google-modules/gpu/mali_kbase/platform/pixel/pixel_gpu_sscd.c b/google-modules/gpu/mali_kbase/platform/pixel/pixel_gpu_sscd.c
-index cb487a11691f954d97622d33a1a79348c53b01e7..95a9acd4daddf26e33da40642d008bed88ddf4cb 100644
+index cb487a1..95a9acd 100644
 --- a/google-modules/gpu/mali_kbase/platform/pixel/pixel_gpu_sscd.c
 +++ b/google-modules/gpu/mali_kbase/platform/pixel/pixel_gpu_sscd.c
 @@ -30,7 +30,6 @@ static void sscd_release(struct device *dev)
@@ -459,7 +472,7 @@ index cb487a11691f954d97622d33a1a79348c53b01e7..95a9acd4daddf26e33da40642d008bed
  
  /**
 diff --git a/google-modules/gpu/mali_kbase/tl/mali_kbase_timeline.c b/google-modules/gpu/mali_kbase/tl/mali_kbase_timeline.c
-index d315c815286076e3a97eb824ab085ac43317cf36..8cb1ad0a6099310353f0befd486df2b24ddc95fa 100644
+index d315c81..8cb1ad0 100644
 --- a/google-modules/gpu/mali_kbase/tl/mali_kbase_timeline.c
 +++ b/google-modules/gpu/mali_kbase/tl/mali_kbase_timeline.c
 @@ -273,7 +273,7 @@ void kbase_timeline_release(struct kbase_timeline *timeline)
@@ -472,7 +485,7 @@ index d315c815286076e3a97eb824ab085ac43317cf36..8cb1ad0a6099310353f0befd486df2b2
  	atomic_set(timeline->timeline_flags, 0);
  }
 diff --git a/google-modules/gpu/mali_pixel/mali_pixel_mod.c b/google-modules/gpu/mali_pixel/mali_pixel_mod.c
-index 75b6c8727038a599e2419cdc5f27248468e714a4..1f1799576e4257d869aed0d89b00f31bc11cb4b6 100644
+index 75b6c87..1f17995 100644
 --- a/google-modules/gpu/mali_pixel/mali_pixel_mod.c
 +++ b/google-modules/gpu/mali_pixel/mali_pixel_mod.c
 @@ -5,7 +5,7 @@
@@ -485,7 +498,7 @@ index 75b6c8727038a599e2419cdc5f27248468e714a4..1f1799576e4257d869aed0d89b00f31b
  MODULE_VERSION("1.0");
  MODULE_SOFTDEP("pre: slc_pmon");
 diff --git a/google-modules/gpu/mali_pixel/protected_memory_allocator.c b/google-modules/gpu/mali_pixel/protected_memory_allocator.c
-index 67434f61461ea33bc5757c6fb6fe9701a45ba0eb..d863807f0dc5026010a3b7f43fdb4df5729ddf09 100644
+index 67434f6..d863807 100644
 --- a/google-modules/gpu/mali_pixel/protected_memory_allocator.c
 +++ b/google-modules/gpu/mali_pixel/protected_memory_allocator.c
 @@ -15,7 +15,7 @@

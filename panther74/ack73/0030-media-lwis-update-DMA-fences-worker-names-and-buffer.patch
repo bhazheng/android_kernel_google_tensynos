@@ -6,7 +6,7 @@ Subject: [PATCH 30/38] media: lwis: update DMA fences, worker names and buffer
 
 
 diff --git a/google-modules/lwis/lwis_buffer.c b/google-modules/lwis/lwis_buffer.c
-index 2b4cc929f5bc5f4eba58ada39710513591e9a6b5..34f6a1d26f500bc2f1fe87b3f661890b6e2e23c7 100644
+index 2b4cc92..34f6a1d 100644
 --- a/google-modules/lwis/lwis_buffer.c
 +++ b/google-modules/lwis/lwis_buffer.c
 @@ -174,7 +174,6 @@ int lwis_buffer_enroll(struct lwis_client *lwis_client, struct lwis_enrolled_buf
@@ -27,7 +27,7 @@ index 2b4cc929f5bc5f4eba58ada39710513591e9a6b5..34f6a1d26f500bc2f1fe87b3f661890b
  	buffer->dma_buf_attachment = dma_buf_attach(buffer->dma_buf, lwis_client->lwis_dev->k_dev);
  	if (IS_ERR_OR_NULL(buffer->dma_buf_attachment)) {
 diff --git a/google-modules/lwis/lwis_bus_manager.c b/google-modules/lwis/lwis_bus_manager.c
-index de86711c7337e9323e72f73f61880ecc16d73965..f0ba1d0f1f5ad513d189ff1e323b8ebfe30d3c58 100644
+index de86711..f0ba1d0 100644
 --- a/google-modules/lwis/lwis_bus_manager.c
 +++ b/google-modules/lwis/lwis_bus_manager.c
 @@ -226,7 +226,7 @@ static int create_kthread_workers(struct lwis_bus_manager *bus_manager,
@@ -40,7 +40,7 @@ index de86711c7337e9323e72f73f61880ecc16d73965..f0ba1d0f1f5ad513d189ff1e323b8ebf
  		dev_err(lwis_dev->dev, "Creation of bus_worker_thread failed for bus %s\n",
  			bus_manager->bus_name);
 diff --git a/google-modules/lwis/lwis_device.c b/google-modules/lwis/lwis_device.c
-index 14afca728cc163154bd1362fcb7f3f34fbe5be13..e472f16d5d4c00ee18bfc466240b014601f1cf00 100644
+index 14afca7..14c0e61 100644
 --- a/google-modules/lwis/lwis_device.c
 +++ b/google-modules/lwis/lwis_device.c
 @@ -1389,7 +1389,7 @@ static struct lwis_device *find_top_dev(void)
@@ -52,23 +52,24 @@ index 14afca728cc163154bd1362fcb7f3f34fbe5be13..e472f16d5d4c00ee18bfc466240b0146
  	int64_t event_id = LWIS_EVENT_ID_HEARTBEAT | (int64_t)lwis_dev->id
  							     << LWIS_EVENT_ID_EVENT_CODE_LEN;
  
-@@ -1626,7 +1626,7 @@ void lwis_base_unprobe(struct lwis_device *unprobe_lwis_dev)
+@@ -1625,8 +1625,7 @@ void lwis_base_unprobe(struct lwis_device *unprobe_lwis_dev)
+ 
  			list_del(&lwis_dev->dev_list);
  
- 			if (timer_pending(&lwis_dev->heartbeat_timer))
+-			if (timer_pending(&lwis_dev->heartbeat_timer))
 -				del_timer(&lwis_dev->heartbeat_timer);
-+				timer_delete(&lwis_dev->heartbeat_timer);
++			timer_delete_sync(&lwis_dev->heartbeat_timer);
  		}
  	}
  	mutex_unlock(&core.lock);
-@@ -1928,4 +1928,4 @@ module_exit(lwis_driver_exit);
+@@ -1928,4 +1927,4 @@ module_exit(lwis_driver_exit);
  MODULE_LICENSE("GPL v2");
  MODULE_AUTHOR("Google-ACMA");
  MODULE_DESCRIPTION("LWIS Base Device Driver");
 -MODULE_IMPORT_NS(DMA_BUF);
 +MODULE_IMPORT_NS("DMA_BUF");
 diff --git a/google-modules/lwis/lwis_device_i2c.c b/google-modules/lwis/lwis_device_i2c.c
-index 6ea6494a76c2a9297ec2ef7096eb6fc087e223b0..aaaceb0acb03a7db927e2ece25c475863d0bd1d6 100644
+index 6ea6494..aaaceb0 100644
 --- a/google-modules/lwis/lwis_device_i2c.c
 +++ b/google-modules/lwis/lwis_device_i2c.c
 @@ -142,10 +142,10 @@ static int lwis_i2c_register_io(struct lwis_device *lwis_dev, struct lwis_io_ent
@@ -85,7 +86,7 @@ index 6ea6494a76c2a9297ec2ef7096eb6fc087e223b0..aaaceb0acb03a7db927e2ece25c47586
  	/* Return 0 if error, or address doesn't match */
  	if (IS_ERR_OR_NULL(client) || (client->addr != address))
 diff --git a/google-modules/lwis/lwis_event.c b/google-modules/lwis/lwis_event.c
-index 96d444342cce5a8613264434d5e42083f2903fd9..59eeda3c2764e0a0273c6490e403c561557313ca 100644
+index 96d4443..59eeda3 100644
 --- a/google-modules/lwis/lwis_event.c
 +++ b/google-modules/lwis/lwis_event.c
 @@ -779,7 +779,7 @@ int lwis_device_event_enable(struct lwis_device *lwis_dev, int64_t event_id, boo
@@ -98,7 +99,7 @@ index 96d444342cce5a8613264434d5e42083f2903fd9..59eeda3c2764e0a0273c6490e403c561
  		}
  		default: {
 diff --git a/google-modules/lwis/lwis_fence.c b/google-modules/lwis/lwis_fence.c
-index 3383a1186b105e46d1bb21977384401e1523424f..877377472a5617aa13076710c40deca3359f939c 100644
+index 3383a11..8773774 100644
 --- a/google-modules/lwis/lwis_fence.c
 +++ b/google-modules/lwis/lwis_fence.c
 @@ -164,16 +164,22 @@ static unsigned int lwis_fence_poll_legacy(struct file *fp, poll_table *wait)
@@ -137,7 +138,7 @@ index 3383a1186b105e46d1bb21977384401e1523424f..877377472a5617aa13076710c40deca3
  	.get_timeline_name = lwis_fence_get_timeline_name,
  	.release = lwis_dma_fence_release,
 diff --git a/google-modules/lwis/lwis_periodic_io.c b/google-modules/lwis/lwis_periodic_io.c
-index 2425008cd7c00dcf824d5aaacb8849d8d7435b91..e78e6a1d4ba0226fbd0f464277f0da1a48a9c5b8 100644
+index 2425008..e78e6a1 100644
 --- a/google-modules/lwis/lwis_periodic_io.c
 +++ b/google-modules/lwis/lwis_periodic_io.c
 @@ -107,8 +107,7 @@ static struct lwis_periodic_io_list *periodic_io_list_create_locked(struct lwis_
@@ -151,7 +152,7 @@ index 2425008cd7c00dcf824d5aaacb8849d8d7435b91..e78e6a1d4ba0226fbd0f464277f0da1a
  	hrtimer_start(&periodic_io_list->hr_timer, ktime, HRTIMER_MODE_REL);
  
 diff --git a/google-modules/lwis/lwis_util.c b/google-modules/lwis/lwis_util.c
-index 0290fbf90b439ef110f9322ff41d5aec7ebf2c94..26e125e0621749ac2388728a631d3649ea4d01b2 100644
+index 0290fbf..26e125e 100644
 --- a/google-modules/lwis/lwis_util.c
 +++ b/google-modules/lwis/lwis_util.c
 @@ -119,7 +119,7 @@ int lwis_create_kthread_workers(struct lwis_device *lwis_dev)

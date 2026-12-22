@@ -328,7 +328,7 @@ index 51e0636..917c767 100644
  
  static int aoc_pcm_probe(struct platform_device *pdev)
 diff --git a/google-modules/aoc/aoc.c b/google-modules/aoc/aoc.c
-index 7fba630..1af8bb4 100644
+index 7fba630..efd2a5c 100644
 --- a/google-modules/aoc/aoc.c
 +++ b/google-modules/aoc/aoc.c
 @@ -83,7 +83,6 @@ static void sscd_release(struct device *dev);
@@ -339,17 +339,19 @@ index 7fba630..1af8bb4 100644
  					   .id = -1,
  					   .dev = {
  						   .platform_data = &sscd_pdata,
-@@ -2761,7 +2760,8 @@ static int __init aoc_init(void)
+@@ -2761,7 +2760,10 @@ static int __init aoc_init(void)
  		goto err_aoc_driver;
  	}
  
 -	if (platform_device_register(&sscd_dev) != 0) {
++	device_initialize(&sscd_dev.dev);
 +	if (device_set_driver_override(&sscd_dev.dev, SSCD_NAME) ||
-+	    platform_device_register(&sscd_dev) != 0) {
++	    platform_device_add(&sscd_dev) != 0) {
++		put_device(&sscd_dev.dev);
  		pr_err("failed to register AoC coredump device\n");
  		goto err_aoc_coredump;
  	}
-@@ -2789,4 +2789,5 @@ module_init(aoc_init);
+@@ -2789,4 +2791,5 @@ module_init(aoc_init);
  module_exit(aoc_exit);
  
  MODULE_LICENSE("GPL v2");

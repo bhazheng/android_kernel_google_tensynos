@@ -475,7 +475,7 @@ index d697249..5fb12b9 100644
  	drm_modeset_acquire_fini(&ctx);
  
 diff --git a/google-modules/display/samsung/exynos_drm_drv.c b/google-modules/display/samsung/exynos_drm_drv.c
-index 3c74293..2c01577 100644
+index 3c74293..35f4a6f 100644
 --- a/google-modules/display/samsung/exynos_drm_drv.c
 +++ b/google-modules/display/samsung/exynos_drm_drv.c
 @@ -48,7 +48,6 @@
@@ -578,16 +578,25 @@ index 3c74293..2c01577 100644
  				      bool pre_swap)
  {
  	struct drm_plane *plane;
-@@ -557,7 +571,7 @@ static int exynos_atomic_helper_wait_for_fences(struct drm_device *dev,
+@@ -557,12 +571,14 @@ static int exynos_atomic_helper_wait_for_fences(struct drm_device *dev,
  			}
  			print_drm_plane_state_info(&p, new_plane_state);
  
 -			spin_lock_irq(fence->lock);
 +			spin_lock_irq(dma_fence_spinlock(fence));
++			rcu_read_lock();
  			drm_printf(&p, "fence: %s-%s %llu-%llu status:%s\n",
- 				fence->ops ? fence->ops->get_driver_name(fence) : "none",
- 				fence->ops ? fence->ops->get_timeline_name(fence) : "none",
-@@ -570,7 +584,7 @@ static int exynos_atomic_helper_wait_for_fences(struct drm_device *dev,
+-				fence->ops ? fence->ops->get_driver_name(fence) : "none",
+-				fence->ops ? fence->ops->get_timeline_name(fence) : "none",
++				dma_fence_driver_name(fence),
++				dma_fence_timeline_name(fence),
+ 				fence->context, fence->seqno,
+ 				dma_fence_get_status_locked(fence) < 0 ? "error" : "active");
++			rcu_read_unlock();
+ 			if (test_bit(DMA_FENCE_FLAG_TIMESTAMP_BIT, &fence->flags)) {
+ 				struct timespec64 ts64 = ktime_to_timespec64(fence->timestamp);
+ 				drm_printf(&p, "fence: timestamp:%lld.%09ld\n",
+@@ -570,7 +586,7 @@ static int exynos_atomic_helper_wait_for_fences(struct drm_device *dev,
  			}
  			if (fence->error)
  				drm_printf(&p, "fence: err=%d\n", fence->error);
@@ -596,7 +605,7 @@ index 3c74293..2c01577 100644
  
  			tmo = 0;
  			err = -ETIMEDOUT;
-@@ -586,7 +600,7 @@ static int exynos_atomic_helper_wait_for_fences(struct drm_device *dev,
+@@ -586,7 +602,7 @@ static int exynos_atomic_helper_wait_for_fences(struct drm_device *dev,
  	return err;
  }
  
@@ -605,7 +614,7 @@ index 3c74293..2c01577 100644
  {
  	int i;
  	const struct drm_mode_config_helper_funcs *funcs;
-@@ -627,14 +641,14 @@ static void commit_tail(struct drm_atomic_state *old_state)
+@@ -627,14 +643,14 @@ static void commit_tail(struct drm_atomic_state *old_state)
  
  	drm_atomic_helper_commit_cleanup_done(old_state);
  
@@ -622,7 +631,7 @@ index 3c74293..2c01577 100644
  
  	BUG_ON(!old_state);
  	commit_tail(old_state);
-@@ -642,13 +656,13 @@ static void commit_kthread_work(struct kthread_work *work)
+@@ -642,13 +658,13 @@ static void commit_kthread_work(struct kthread_work *work)
  
  static void commit_work(struct work_struct *work)
  {
@@ -639,7 +648,7 @@ index 3c74293..2c01577 100644
  {
  	struct drm_crtc *crtc;
  	struct drm_crtc_state *old_crtc_state;
-@@ -680,7 +694,7 @@ static void exynos_atomic_queue_work(struct drm_atomic_state *old_state)
+@@ -680,7 +696,7 @@ static void exynos_atomic_queue_work(struct drm_atomic_state *old_state)
  	queue_work(system_highpri_wq, &old_state->commit_work);
  }
  
@@ -648,7 +657,7 @@ index 3c74293..2c01577 100644
  {
  	struct drm_crtc *crtc;
  	struct drm_crtc_state *old_crtc_state;
-@@ -747,7 +761,7 @@ int exynos_atomic_commit(struct drm_device *dev, struct drm_atomic_state *state,
+@@ -747,7 +763,7 @@ int exynos_atomic_commit(struct drm_device *dev, struct drm_atomic_state *state,
  	 * make sure work items don't artificially stall on each another.
  	 */
  
@@ -657,7 +666,7 @@ index 3c74293..2c01577 100644
  	if (!nonblock)
  		commit_tail(state);
  	else
-@@ -774,7 +788,7 @@ int exynos_atomic_enter_tui(void)
+@@ -774,7 +790,7 @@ int exynos_atomic_enter_tui(void)
  	int i, ret = 0;
  	struct decon_device *decon = get_decon_drvdata(0);
  	struct drm_device *dev = decon->drm_dev;
@@ -666,7 +675,7 @@ index 3c74293..2c01577 100644
  	struct drm_mode_config *mode_config = &dev->mode_config;
  	struct drm_modeset_acquire_ctx ctx;
  	struct drm_plane_state *plane_state;
-@@ -811,7 +825,7 @@ int exynos_atomic_enter_tui(void)
+@@ -811,7 +827,7 @@ int exynos_atomic_enter_tui(void)
  
  	mode_config->suspend_state = state;
  
@@ -675,7 +684,7 @@ index 3c74293..2c01577 100644
  	if (!state) {
  		ret = -ENOMEM;
  		goto err_state_alloc;
-@@ -894,11 +908,11 @@ int exynos_atomic_enter_tui(void)
+@@ -894,11 +910,11 @@ int exynos_atomic_enter_tui(void)
  	}
  
  err:
@@ -689,7 +698,7 @@ index 3c74293..2c01577 100644
  		mode_config->suspend_state = NULL;
  	}
  err_dup:
-@@ -924,7 +938,7 @@ int exynos_atomic_exit_tui(void)
+@@ -924,7 +940,7 @@ int exynos_atomic_exit_tui(void)
  	int ret;
  	struct decon_device *decon = get_decon_drvdata(0);
  	struct drm_device *dev = decon->drm_dev;
@@ -698,7 +707,7 @@ index 3c74293..2c01577 100644
  	struct drm_mode_config *mode_config = &dev->mode_config;
  	struct drm_modeset_acquire_ctx ctx;
  	struct exynos_drm_private *private = drm_to_exynos_dev(dev);
-@@ -967,7 +981,7 @@ int exynos_atomic_exit_tui(void)
+@@ -967,7 +983,7 @@ int exynos_atomic_exit_tui(void)
  
  	DRM_MODESET_LOCK_ALL_END(dev, ctx, ret);
  	if (!ret)
@@ -707,7 +716,7 @@ index 3c74293..2c01577 100644
  	mutex_unlock(&private->dp_tui_lock);
  
  	pr_debug("%s -\n", __func__);
-@@ -1029,7 +1043,6 @@ static struct drm_driver exynos_drm_driver = {
+@@ -1029,7 +1045,6 @@ static struct drm_driver exynos_drm_driver = {
  	.fops			   = &exynos_drm_driver_fops,
  	.name			   = DRIVER_NAME,
  	.desc			   = DRIVER_DESC,
@@ -715,7 +724,7 @@ index 3c74293..2c01577 100644
  	.major			   = DRIVER_MAJOR,
  	.minor			   = DRIVER_MINOR,
  };
-@@ -1116,7 +1129,6 @@ static int exynos_drm_bind(struct device *dev)
+@@ -1116,7 +1131,6 @@ static int exynos_drm_bind(struct device *dev)
  	struct exynos_drm_private *private;
  	struct drm_encoder *encoder;
  	struct drm_device *drm;
@@ -723,7 +732,7 @@ index 3c74293..2c01577 100644
  	u32 wb_mask = 0;
  	u32 encoder_mask = 0;
  	int ret;
-@@ -1147,14 +1159,10 @@ static int exynos_drm_bind(struct device *dev)
+@@ -1147,14 +1161,10 @@ static int exynos_drm_bind(struct device *dev)
  	/* create properties ahead of binding to make them available to all drivers */
  	exynos_drm_connector_create_properties(drm);
  
@@ -742,7 +751,7 @@ index 3c74293..2c01577 100644
  
  	/* Try to bind all sub drivers. */
  	ret = component_bind_all(dev, drm);
-@@ -1399,5 +1407,5 @@ MODULE_AUTHOR("Inki Dae <inki.dae@samsung.com>");
+@@ -1399,5 +1409,5 @@ MODULE_AUTHOR("Inki Dae <inki.dae@samsung.com>");
  MODULE_AUTHOR("Joonyoung Shim <jy0922.shim@samsung.com>");
  MODULE_AUTHOR("Seung-Woo Kim <sw0312.kim@samsung.com>");
  MODULE_DESCRIPTION("Samsung SoC DRM Driver");
@@ -841,7 +850,7 @@ index 065f072..561137c 100644
  		panel->desc->exynos_panel_func : NULL;
  #endif
 diff --git a/google-modules/display/samsung/exynos_drm_fb.c b/google-modules/display/samsung/exynos_drm_fb.c
-index be52265..ba7d2a1 100644
+index be52265..af5bbac 100644
 --- a/google-modules/display/samsung/exynos_drm_fb.c
 +++ b/google-modules/display/samsung/exynos_drm_fb.c
 @@ -53,6 +53,7 @@ static const struct drm_framebuffer_funcs exynos_drm_fb_funcs = {
@@ -881,7 +890,7 @@ index be52265..ba7d2a1 100644
  	if (IS_ERR(fb)) {
  		ret = PTR_ERR(fb);
  		goto err;
-@@ -197,12 +198,12 @@ err:
+@@ -197,12 +198,14 @@ err:
  }
  
  static const struct drm_format_info *
@@ -894,10 +903,12 @@ index be52265..ba7d2a1 100644
 -		info = drm_format_info(cmd->pixel_format);
 +	if (modifier == DRM_FORMAT_MOD_SAMSUNG_COLORMAP) {
 +		info = drm_format_info(pixel_format);
++		if (!info)
++			return NULL;
  		if (info->format == DRM_FORMAT_BGRA8888)
  			return info;
  
-@@ -339,7 +340,7 @@ static void wb_conn_state_to_win_config(struct dpu_bts_win_config *win_config,
+@@ -339,7 +342,7 @@ static void wb_conn_state_to_win_config(struct dpu_bts_win_config *win_config,
  }
  
  static void exynos_atomic_bts_pre_update(struct drm_device *dev,
@@ -906,7 +917,7 @@ index be52265..ba7d2a1 100644
  {
  	struct decon_device *decon;
  	struct drm_crtc *crtc;
-@@ -466,7 +467,7 @@ static void exynos_atomic_bts_pre_update(struct drm_device *dev,
+@@ -466,7 +469,7 @@ static void exynos_atomic_bts_pre_update(struct drm_device *dev,
  }
  
  static void exynos_atomic_bts_post_update(struct drm_device *dev,
@@ -915,7 +926,7 @@ index be52265..ba7d2a1 100644
  {
  	struct decon_device *decon;
  	struct drm_crtc *crtc;
-@@ -583,7 +584,7 @@ static void exynos_rmem_free(struct decon_device *decon)
+@@ -583,7 +586,7 @@ static void exynos_rmem_free(struct decon_device *decon)
  }
  
  static void
@@ -924,7 +935,7 @@ index be52265..ba7d2a1 100644
  			unsigned int *disabling_crtc_mask)
  {
  	struct decon_device *decon;
-@@ -639,6 +640,7 @@ exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_state *old_stat
+@@ -639,6 +642,7 @@ exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_state *old_stat
  		 */
  		bridge = drm_bridge_chain_get_first_bridge(encoder);
  		drm_atomic_bridge_chain_disable(bridge, old_state);
@@ -932,7 +943,7 @@ index be52265..ba7d2a1 100644
  	}
  
  	for_each_oldnew_crtc_in_state(old_state, crtc, old_crtc_state,
-@@ -752,6 +754,7 @@ exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_state *old_stat
+@@ -752,6 +756,7 @@ exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_state *old_stat
  		}
  
  		drm_atomic_bridge_chain_post_disable(bridge, old_state);
@@ -940,7 +951,7 @@ index be52265..ba7d2a1 100644
  	}
  }
  
-@@ -771,7 +774,7 @@ exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_state *old_stat
+@@ -771,7 +776,7 @@ exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_state *old_stat
   * PM since planes updates then only happen when the CRTC is actually enabled.
   */
  static void exynos_drm_atomic_helper_commit_modeset_disables(struct drm_device *dev,
@@ -949,7 +960,7 @@ index be52265..ba7d2a1 100644
  {
  	exynos_disable_outputs(dev, old_state, disabling_crtc_mask);
  
-@@ -781,7 +784,7 @@ static void exynos_drm_atomic_helper_commit_modeset_disables(struct drm_device *
+@@ -781,7 +786,7 @@ static void exynos_drm_atomic_helper_commit_modeset_disables(struct drm_device *
  	exynos_crtc_set_mode(dev, old_state);
  }
  
