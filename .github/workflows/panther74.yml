@@ -65,7 +65,7 @@ jobs:
       - name: Prepare GS201 sources
         run: |
           sudo apt-get update
-          sudo apt-get install -y flex bison bc libelf-dev libdw-dev libzstd-dev libssl-dev dwarves device-tree-compiler ccache zstd patchelf
+          sudo apt-get install -y flex bison bc libelf-dev libdw-dev libzstd-dev zlib1g-dev libssl-dev cmake device-tree-compiler ccache zstd patchelf
           mkdir logs
           cp -a donor/google-modules linux/
           ln -s . linux/private
@@ -81,6 +81,21 @@ jobs:
           test "$(make -s -C linux kernelversion)" = "$version"
           git -C linux rev-parse HEAD > logs/base.txt
       - uses: actions/cache/restore@v4
+        id: pahole
+        with:
+          path: toolchain/pahole-v1.29
+          key: pahole-${{ hashFiles('panther74/pahole.sh') }}
+      - name: Select pahole v1.29
+        shell: bash
+        run: |
+          bash panther74/pahole.sh toolchain | tee -a logs/toolchain.txt
+          echo "$PWD/toolchain/pahole-v1.29/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache/save@v4
+        if: steps.pahole.outputs.cache-hit != 'true'
+        with:
+          path: toolchain/pahole-v1.29
+          key: pahole-${{ hashFiles('panther74/pahole.sh') }}
+      - uses: actions/cache/restore@v4
         id: llvm
         with:
           path: toolchain/neutron-clang-06092026
@@ -88,7 +103,7 @@ jobs:
       - name: Select Neutron Clang 06092026
         shell: bash
         run: |
-          bash panther74/neutron-clang.sh toolchain | tee logs/toolchain.txt
+          bash panther74/neutron-clang.sh toolchain | tee -a logs/toolchain.txt
           echo "$PWD/toolchain/neutron-clang-06092026/bin" >> "$GITHUB_PATH"
       - uses: actions/cache/save@v4
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -114,6 +129,7 @@ jobs:
           PATH="/usr/lib/ccache:$PATH" bash panther74/probe.sh soc 2>&1 | tee logs/build.log
           grep -Fx 'CONFIG_CLANG_VERSION=240000' logs/resolved.config
           grep -Fx 'CONFIG_LLD_VERSION=240000' logs/resolved.config
+          grep -Fx 'CONFIG_PAHOLE_VERSION=129' logs/resolved.config
           grep -Eq '^CONFIG_CC_VERSION_TEXT=.*Neutron clang' logs/resolved.config
       - name: Compile all Google modules
         id: modules

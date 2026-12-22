@@ -17,7 +17,7 @@ Push to panther-ack73-compile for compile-only checks. The panther-7.4-bringup b
 
 ## Compiler toolchain
 
-CI uses [Neutron Clang 06092026](https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/06092026/neutron-clang-06092026.tar.zst) (LLVM `24.0.0git`, commit `f42c87ba2c70`, SHA256 pinned in [neutron-clang.sh](neutron-clang.sh)). Because that build targets Arch Linux glibc 2.43, the setup script automatically patches ELF interpreter/rpath with Arch `glibc` and `gcc-libs` when running on older hosts such as Ubuntu 24.04. The earlier warning-free builds used Ubuntu Clang 18.1.3. Inspect `logs/toolchain.txt` and `logs/resolved.config` for each new run.
+CI uses [Neutron Clang 06092026](https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/06092026/neutron-clang-06092026.tar.zst) (LLVM `24.0.0git`, commit `f42c87ba2c70`, SHA256 pinned in [neutron-clang.sh](neutron-clang.sh)) and `pahole` `v1.29` (pinned in [pahole.sh](pahole.sh), required because Ubuntu 24.04's `dwarves` `1.25` hits its hardcoded 4096 per-CPU variable BTF limit on ACK 7.3). Because Neutron Clang `06092026` targets Arch Linux glibc 2.43, the setup script automatically patches ELF interpreter/rpath with Arch `glibc` and `gcc-libs` if needed on older hosts. Inspect `logs/toolchain.txt` and `logs/resolved.config` for each new run.
 
 ## What changed for ACK 7.3.2
 
@@ -35,6 +35,7 @@ CI uses [Neutron Clang 06092026](https://github.com/Neutron-Toolchains/clang-bui
 | [Run 50949334972](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50949334972) | One error remained in the BCM4389 remain-on-channel callback. The USB core and xHCI object checks passed. |
 | [Run 50950001382](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50950001382) | Full `vmlinux.o` linked cleanly; `modpost` reported 7 errors across 4 root causes (`DMA_BUF_HEAP` namespace in `aoc_core` and `samsung_dma_heap`, `DRM_DISPLAY_DSC_HELPER` in `gs-panel`, and `irq_get_nr_irqs()` replacing `nr_irqs` in `gs_acpm`). |
 | [Run 50961043601](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50961043601) | Switched to Neutron Clang `06092026` (`24.0.0git`) with all 4 modpost fixes integrated. Both compile stages passed with 228 module targets, 0 errors, 0 module warnings, and 1 Clang 24 uninitialized-variable catch in `gs-devfreq.c` (subsequently fixed to match Google 6.18 GS101). |
+| [Run 50962863743](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50962863743) | Neutron Clang `06092026` passed both compile stages with **0 warnings**, passed `modpost` across `vmlinux` + all 228 modules with **0 errors**, and linked `.tmp_vmlinux1`. BTF generation stopped on Ubuntu 24.04's `pahole` 1.25 4096 per-CPU variable limit; switched CI to pinned `pahole v1.29`. |
 
 The first six rows cover the GS201 compile stage. The later all-module stage also includes Mali, display, BMS, Wi-Fi, AoC and other sibling trees. A compiled object still needs exported symbols at modpost and probe testing on Panther.
 
