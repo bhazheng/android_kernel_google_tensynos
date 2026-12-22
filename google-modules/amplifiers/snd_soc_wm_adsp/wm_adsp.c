@@ -4633,4 +4633,5 @@ static const struct wm_adsp_ops wm_halo_ops = {
 	.stop_core = wm_halo_stop_core,
 };
 
+MODULE_DESCRIPTION("Wolfson ADSP firmware and audio DSP support");
 MODULE_LICENSE("GPL v2");
