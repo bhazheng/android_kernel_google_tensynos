@@ -534,19 +534,22 @@ static void tpmon_set_gro(struct tpmon_data *data)
 		for (i = 0; i < ppa->num_queue; i++) {
 			struct pktproc_queue *q = ppa->q[i];
 
-			q->netdev.gro_flush_timeout = timeout;
+			if (q && q->netdev)
+				q->netdev->gro_flush_timeout = timeout;
 		}
-	} else {
-		mld->dummy_net.gro_flush_timeout = timeout;
+	} else if (mld->dummy_net) {
+		mld->dummy_net->gro_flush_timeout = timeout;
 	}
 #else
-	mld->dummy_net.gro_flush_timeout = timeout;
+	if (mld->dummy_net)
+		mld->dummy_net->gro_flush_timeout = timeout;
 #endif
 
 #if IS_ENABLED(CONFIG_EXYNOS_DIT)
 	if (dit_get_netdev()) {
 		dit_get_netdev()->gro_flush_timeout = timeout;
-		mld->dummy_net.gro_flush_timeout = 0;
+		if (mld->dummy_net)
+			mld->dummy_net->gro_flush_timeout = 0;
 	}
 #endif
 
@@ -1695,7 +1698,7 @@ int tpmon_create(struct platform_device *pdev, struct link_device *ld)
 	struct mem_link_device *mld = ld_to_mem_link_device(ld);
 	int ret = 0;
 #if IS_ENABLED(CONFIG_CPU_FREQ)
-	struct cpufreq_policy pol;
+	struct cpufreq_policy *pol;
 #endif
 
 	if (!np) {
@@ -1723,7 +1726,10 @@ int tpmon_create(struct platform_device *pdev, struct link_device *ld)
 	INIT_LIST_HEAD(&tpmon->net_node_list);
 
 #if IS_ENABLED(CONFIG_CPU_FREQ)
-	if (cpufreq_get_policy(&pol, 0) != 0) {
+	pol = cpufreq_cpu_get(0);
+	if (pol)
+		cpufreq_cpu_put(pol);
+	else {
 		mif_info("register cpufreq notifier\n");
 		tpmon->cpufreq_nb.notifier_call = tpmon_cpufreq_nb;
 		cpufreq_register_notifier(&tpmon->cpufreq_nb, CPUFREQ_POLICY_NOTIFIER);
