@@ -65,7 +65,7 @@ jobs:
       - name: Prepare GS201 sources
         run: |
           sudo apt-get update
-          sudo apt-get install -y flex bison bc libelf-dev libdw-dev libzstd-dev zlib1g-dev libssl-dev cmake device-tree-compiler ccache zstd patchelf
+          sudo apt-get install -y flex bison bc libelf-dev libdw-dev libzstd-dev zlib1g-dev libssl-dev cmake device-tree-compiler ccache zstd patchelf lz4 kmod e2fsprogs cpio
           mkdir logs
           cp -a donor/google-modules linux/
           ln -s . linux/private
@@ -182,6 +182,16 @@ jobs:
             sed -n '/\.ko$/s|.*/||p; /^[^/]*\.ko$/p' "donor/build_config/$list.txt" |
               sort -u | comm -23 - logs/built-modules.txt > "logs/$list-missing.txt"
           done
+      - name: Package YAAP flashable payloads
+        if: github.ref_name != 'panther-ack73-compile'
+        shell: bash
+        run: bash panther74/package-ci.sh 2>&1 | tee logs/package.log
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name != 'panther-ack73-compile'
+        with:
+          name: panther-yaap-pack
+          path: yaap-pack-out/
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: github.ref_name != 'panther-ack73-compile'
         with:
