@@ -348,7 +348,7 @@ index ef92e0bbb43718a6e49410de1a4a232fba6554dd..20d1c17ba1346ffff4fc92a8cecb1f52
  
  err:
 diff --git a/google-modules/soc/gs/drivers/devfreq/google/gs-devfreq.c b/google-modules/soc/gs/drivers/devfreq/google/gs-devfreq.c
-index 8980bb67e22db11cd5f3419af8f81cbffc581be7..6eda850e872411e782c070a724ccc550ce07438b 100644
+index 8980bb6..2383326 100644
 --- a/google-modules/soc/gs/drivers/devfreq/google/gs-devfreq.c
 +++ b/google-modules/soc/gs/drivers/devfreq/google/gs-devfreq.c
 @@ -48,7 +48,7 @@
@@ -360,7 +360,17 @@ index 8980bb67e22db11cd5f3419af8f81cbffc581be7..6eda850e872411e782c070a724ccc550
  
  #include "gs-ppc.h"
  #include "thermal_core.h"
-@@ -2429,8 +2429,8 @@ static int exynos_devfreq_probe(struct platform_device *pdev)
+@@ -1462,8 +1462,7 @@ static int exynos_devfreq_parse_dt(struct device_node *np,
+ 		data->update_fvp = false;
+ 	}
+ 
+-	if (of_property_read_u32(np, "dfs_id", &data->dfs_id) &&
+-	    of_property_match_string(np, "clock-names", buf))
++	if (of_property_read_u32(np, "dfs_id", &data->dfs_id))
+ 		return -ENODEV;
+ 
+ 	if (!of_property_read_string(np, "use_get_dev", &use_get_dev)) {
+@@ -2429,8 +2428,8 @@ static int exynos_devfreq_probe(struct platform_device *pdev)
  		return -ENODEV;
  
  	// Register cooling device

@@ -17,7 +17,7 @@ jobs:
     env:
       ACK: 9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 600M
+      CCACHE_MAXSIZE: 2G
     steps:
       - uses: actions/checkout@v4
         with:
