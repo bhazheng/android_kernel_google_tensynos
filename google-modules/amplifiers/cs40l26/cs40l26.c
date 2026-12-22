@@ -5668,8 +5668,6 @@ int cs40l26_remove(struct cs40l26_private *cs40l26)
 	int error;
 
 	disable_irq(cs40l26->irq);
-	mutex_destroy(&cs40l26->lock);
-	mutex_destroy(&cs40l26->cl_dsp_lock);
 
 	cs40l26_pm_runtime_teardown(cs40l26);
 
@@ -5683,6 +5681,8 @@ int cs40l26_remove(struct cs40l26_private *cs40l26)
 	}
 
 	timer_delete_sync(&cs40l26->hibernate_timer);
+	mutex_destroy(&cs40l26->lock);
+	mutex_destroy(&cs40l26->cl_dsp_lock);
 
 	if (vp_consumer)
 		regulator_disable(vp_consumer);
