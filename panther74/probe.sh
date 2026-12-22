@@ -57,7 +57,12 @@ case "$1" in
         -d VH_SCHED -d PIXEL_EM -d RVH_SCHED_LIB -d VH_PRIO_INHERITANCE
       if [[ -d drivers/kernelsu ]]; then
         scripts/config --file out/.config -e KSU -e KPROBES -e OVERLAY_FS -e EXT4_FS \
-          -d KSU_SUSFS -d KSU_SAMSUNG_KDP -d KSU_SAMSUNG_RKP -d KSU_SAMSUNG_DEFEX -d KSU_SAMSUNG_NO_PATCH_TEXT
+          -d KSU_SAMSUNG_KDP -d KSU_SAMSUNG_RKP -d KSU_SAMSUNG_DEFEX -d KSU_SAMSUNG_NO_PATCH_TEXT
+        if [[ -f fs/susfs.c ]]; then
+          scripts/config --file out/.config -e KSU_SUSFS
+        else
+          scripts/config --file out/.config -d KSU_SUSFS
+        fi
       fi
     else
       scripts/config --file out/.config --set-str LOCALVERSION '-panther74-dev'
@@ -80,8 +85,11 @@ case "$1" in
         for option in KSU KPROBES OVERLAY_FS EXT4_FS; do
           grep -Fx "CONFIG_$option=y" out/.config || { echo "Missing $option"; exit 1; }
         done
+        if [[ -f fs/susfs.c ]]; then
+          grep -Fx "CONFIG_KSU_SUSFS=y" out/.config || { echo "Missing KSU_SUSFS"; exit 1; }
+        fi
         # Install UAPI headers so KernelSU-Next builds its embedded preinit runner + adb_root
-        make O=out -j"$(nproc)" headers_install
+        make O=out -j"$(nproc)" headers_install security/selinux/flask.h
         test -f out/usr/include/linux/unistd.h || { echo "Missing UAPI unistd.h for KSU preinit"; exit 1; }
       fi
       for option in GS_ACPM EXYNOS_GS_COMMON_CLK SAMSUNG_IOMMU SCSI_UFS_EXYNOS_GS; do
@@ -98,6 +106,17 @@ case "$1" in
       extra_targets=()
       if [[ -d drivers/kernelsu ]]; then
         extra_targets+=(drivers/kernelsu/)
+      fi
+      if [[ -f fs/susfs.c ]]; then
+        extra_targets+=(
+          fs/susfs.o fs/exec.o fs/namei.o fs/namespace.o fs/notify/fdinfo.o
+          fs/open.o fs/readdir.o fs/stat.o fs/statfs.o fs/super.o fs/read_write.o
+          fs/proc/base.o fs/proc/bootconfig.o fs/proc/fd.o fs/proc/task_mmu.o
+          fs/proc_namespace.o block/ioprio.o drivers/input/input.o
+          kernel/reboot.o kernel/sys.o mm/memory.o
+          security/selinux/avc.o security/selinux/hooks.o security/selinux/selinuxfs.o
+          security/selinux/ss/services.o security/selinux/status.o
+        )
       fi
       make O=out -k -j"$(nproc)" google-modules/soc/gs/ \
         "${extra_targets[@]}" \

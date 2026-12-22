@@ -100,6 +100,11 @@ jobs:
               sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' linux/drivers/Kconfig
             grep -Fq 'kernelsu' linux/drivers/Makefile || \
               printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> linux/drivers/Makefile
+            cp panther74/susfs/fs/susfs.c linux/fs/susfs.c
+            cp panther74/susfs/include/linux/susfs.h linux/include/linux/susfs.h
+            cp panther74/susfs/include/linux/susfs_def.h linux/include/linux/susfs_def.h
+            git -c core.autocrlf=false -C linux apply --check ../panther74/susfs/50_add_susfs_in_ack-7.3.patch
+            git -c core.autocrlf=false -C linux apply ../panther74/susfs/50_add_susfs_in_ack-7.3.patch
             version=7.3.2
           fi
           test "$(make -s -C linux kernelversion)" = "$version"
