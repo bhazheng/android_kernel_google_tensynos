@@ -38,15 +38,39 @@ case "$1" in
     fi
     if [[ $version == 7.3.2 ]]; then
       # Normalize changed Kconfig types before parsing the 6.12 seed, and
-      # enable ACK 7.3 GKI gates that olddefconfig would otherwise default off.
+      # enable ACK 7.3 GKI gates + sidharthify-clang.yml defconfig addons
+      # adapted for ACK 7.3.2 (ColorOS 17 bring-up, networking, KSU/SUSFS).
       mkdir -p out
       cp arch/arm64/configs/gs201_defconfig out/.config
       scripts/config --file out/.config -d ANDROID_BINDER_IPC_RUST \
-        --set-val BOOTPARAM_SOFTLOCKUP_PANIC 0 --set-val BOOTPARAM_HUNG_TASK_PANIC 0 \
+        --set-val BOOTPARAM_SOFTLOCKUP_PANIC 1 --set-val BOOTPARAM_HUNG_TASK_PANIC 1 \
+        --set-val PANIC_TIMEOUT 10 --set-val DEFAULT_HUNG_TASK_TIMEOUT 60 \
         -e NETFILTER_XTABLES_LEGACY -e PM_USERSPACE_AUTOSLEEP \
         -e CGROUP_PIDS -e CGROUP_FAVOR_DYNMODS \
-        -e IPV6_SUBTREES -e CFG80211_CERTIFICATION_ONUS -e CFG80211_REG_CELLULAR_HINTS
+        -e IPV6_SUBTREES -e CFG80211_CERTIFICATION_ONUS -e CFG80211_REG_CELLULAR_HINTS \
+        -e TMPFS_XATTR -e TMPFS_POSIX_ACL \
+        -e IP_NF_TARGET_TTL -e IP6_NF_TARGET_HL -e IP6_NF_MATCH_HL \
+        -e NET_ACT_CONNMARK -e IP_SET -e NETFILTER_XT_SET \
+        -e NETFILTER_XT_MATCH_ADDRTYPE -e NETFILTER_XT_MATCH_RECENT \
+        -e IP6_NF_NAT -e IP6_NF_TARGET_MASQUERADE \
+        -e NETFILTER_XT_TARGET_HMARK -e NETFILTER_XT_MATCH_TCPMSS \
+        -e IPV6_PIMSM_V2 -e NET_SCH_CAKE \
+        -e NETWORK_FILESYSTEMS -e NETFS_SUPPORT -e KEYS -e CIFS -e CIFS_XATTR -e CIFS_POSIX \
+        -e NTSYNC \
+        -e EROFS_FS_ZIP_LZMA -e EROFS_FS_ZIP_DEFLATE -e EROFS_FS_ZIP_ZSTD \
+        -e F2FS_CHECK_FS -e SECURITY_SELINUX_BOOTPARAM -e FS_VERITY_BUILTIN_SIGNATURES
       make O=out olddefconfig
+      # Dependent sub-options that become visible once parent gates (IP_SET, IP6_NF_NAT, CIFS) are =y
+      scripts/config --file out/.config \
+        --set-val IP_SET_MAX 65534 \
+        -e IP_SET_BITMAP_IP -e IP_SET_BITMAP_IPMAC -e IP_SET_BITMAP_PORT \
+        -e IP_SET_HASH_IP -e IP_SET_HASH_IPMARK -e IP_SET_HASH_IPPORT \
+        -e IP_SET_HASH_IPPORTIP -e IP_SET_HASH_IPPORTNET -e IP_SET_HASH_IPMAC \
+        -e IP_SET_HASH_MAC -e IP_SET_HASH_NETPORTNET -e IP_SET_HASH_NET \
+        -e IP_SET_HASH_NETNET -e IP_SET_HASH_NETPORT -e IP_SET_HASH_NETIFACE \
+        -e IP_SET_LIST_SET \
+        -e NETFILTER_XT_SET -e IP6_NF_TARGET_MASQUERADE \
+        -e CIFS_XATTR -e CIFS_POSIX
     else
       make O=out gs201_defconfig
     fi
@@ -76,9 +100,13 @@ case "$1" in
     if [[ $version == 7.3.2 ]]; then
       for option in ANDROID_BINDER_IPC ANDROID_VENDOR_HOOKS SCSI_UFSHCD SCSI_UFS_CRYPTO \
         NETFILTER_XTABLES_LEGACY IP_NF_IPTABLES_LEGACY IP_NF_FILTER IP_NF_NAT \
-        IP6_NF_IPTABLES_LEGACY IP6_NF_FILTER PM_USERSPACE_AUTOSLEEP \
-        CGROUP_PIDS F2FS_FS EROFS_FS DM_VERITY \
-        BLK_INLINE_ENCRYPTION ASHMEM; do
+        IP6_NF_IPTABLES_LEGACY IP6_NF_FILTER IP6_NF_NAT IP6_NF_TARGET_MASQUERADE \
+        IP_SET NETFILTER_XT_SET NET_SCH_CAKE TCP_CONG_BBR WIREGUARD \
+        TMPFS_XATTR TMPFS_POSIX_ACL CIFS CIFS_XATTR NTSYNC \
+        PM_USERSPACE_AUTOSLEEP CGROUP_PIDS \
+        F2FS_FS F2FS_CHECK_FS EROFS_FS EROFS_FS_ZIP_LZMA EROFS_FS_ZIP_DEFLATE EROFS_FS_ZIP_ZSTD \
+        DM_VERITY BLK_INLINE_ENCRYPTION ASHMEM \
+        SECURITY_SELINUX_BOOTPARAM FS_VERITY_BUILTIN_SIGNATURES; do
         grep -Fx "CONFIG_$option=y" out/.config || { echo "Missing $option"; exit 1; }
       done
       if [[ -d drivers/kernelsu ]]; then
@@ -88,9 +116,13 @@ case "$1" in
         if [[ -f fs/susfs.c ]]; then
           grep -Fx "CONFIG_KSU_SUSFS=y" out/.config || { echo "Missing KSU_SUSFS"; exit 1; }
         fi
-        # Install UAPI headers so KernelSU-Next builds its embedded preinit runner + adb_root
-        make O=out -j"$(nproc)" headers_install security/selinux/flask.h
+        # Install UAPI headers for KSU embedded preinit runner + adb_root, and build
+        # security/selinux/avc.o first so out/security/selinux/flask.h is generated
+        # before drivers/kernelsu/ compiles in parallel.
+        make O=out -j"$(nproc)" headers_install
+        make O=out -j"$(nproc)" security/selinux/avc.o
         test -f out/usr/include/linux/unistd.h || { echo "Missing UAPI unistd.h for KSU preinit"; exit 1; }
+        test -f out/security/selinux/flask.h || { echo "Missing generated security/selinux/flask.h"; exit 1; }
       fi
       for option in GS_ACPM EXYNOS_GS_COMMON_CLK SAMSUNG_IOMMU SCSI_UFS_EXYNOS_GS; do
         grep -Ex "CONFIG_$option=[ym]" out/.config || { echo "Missing $option"; exit 1; }
