@@ -349,12 +349,13 @@ index 7fba6300d4a354466e074e028a4800a68d7457a5..d468dba568e7731eebdd67c1fd812c46
  		pr_err("failed to register AoC coredump device\n");
  		goto err_aoc_coredump;
  	}
-@@ -2789,4 +2789,4 @@ module_init(aoc_init);
+@@ -2789,4 +2789,5 @@ module_init(aoc_init);
  module_exit(aoc_exit);
  
  MODULE_LICENSE("GPL v2");
 -MODULE_IMPORT_NS(DMA_BUF);
 +MODULE_IMPORT_NS("DMA_BUF");
++MODULE_IMPORT_NS("DMA_BUF_HEAP");
 diff --git a/google-modules/aoc/aoc_uwb_platform_drv.c b/google-modules/aoc/aoc_uwb_platform_drv.c
 index 5d05efd6752d976470202d5a7ebc5d3d2e324910..7a0ea62532cb46d2414bcfc632bc869638fb6a7b 100644
 --- a/google-modules/aoc/aoc_uwb_platform_drv.c

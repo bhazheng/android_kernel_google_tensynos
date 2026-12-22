@@ -8,12 +8,13 @@ diff --git a/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c 
 index 431371bcaa97fb7dc80bbb5ea3e44e8bf13bebfe..8c80c4ca3996dda0442a52101670efa899444c07 100644
 --- a/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c
 +++ b/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c
-@@ -417,5 +417,5 @@ static void __exit samsung_dma_heap_exit(void)
+@@ -417,5 +417,6 @@ static void __exit samsung_dma_heap_exit(void)
  module_init(samsung_dma_heap_init);
  module_exit(samsung_dma_heap_exit);
  MODULE_DESCRIPTION("DMA-BUF Samsung Heap");
 -MODULE_IMPORT_NS(DMA_BUF);
 +MODULE_IMPORT_NS("DMA_BUF");
++MODULE_IMPORT_NS("DMA_BUF_HEAP");
  MODULE_LICENSE("GPL v2");
 diff --git a/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu-exp.h b/google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu-exp.h
 index 9b92c4327bc9a8fdf60ae7c95fbaa5c1dbe8d27e..4e590baa01b786f504e209ab62e9ec269c1a6df4 100644

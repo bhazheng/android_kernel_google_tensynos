@@ -15,9 +15,9 @@ git -C linux am --whitespace=error "${series[@]/#/../panther74/ack73/}"
 
 Push to panther-ack73-compile for compile-only checks. The panther-7.4-bringup branch also builds Image and links the modules.
 
-## Android compiler
+## Compiler toolchain
 
-CI uses [Android Clang r639965](https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+/f1968cd2a867012b7c64ed58bd8c5d7a2372ecc3/clang-r639965/AndroidVersion.txt), version 24.0.1. This overrides [ACK?s r596125 pin](https://android.googlesource.com/kernel/common/+/9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0/bazel/constants.scl). The earlier warning-free builds used Ubuntu Clang 18.1.3. Inspect logs/toolchain.txt and logs/resolved.config for each new run.
+CI uses [Neutron Clang 06092026](https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/06092026/neutron-clang-06092026.tar.zst) (LLVM `24.0.0git`, commit `f42c87ba2c70`, SHA256 pinned in [neutron-clang.sh](neutron-clang.sh)). Because that build targets Arch Linux glibc 2.43, the setup script automatically patches ELF interpreter/rpath with Arch `glibc` and `gcc-libs` when running on older hosts such as Ubuntu 24.04. The earlier warning-free builds used Ubuntu Clang 18.1.3. Inspect `logs/toolchain.txt` and `logs/resolved.config` for each new run.
 
 ## What changed for ACK 7.3.2
 
@@ -82,8 +82,8 @@ The [workflow](../.github/workflows/panther74.yml) defaults to ACK on push to pa
 set -euo pipefail
 ack=9ff79cbd9c74e63e98c10d0c6eaefcd6dcb31fd0
 mkdir -p logs
-bash panther74/android-clang.sh toolchain | tee logs/toolchain.txt
-export PATH="$PWD/toolchain/clang-r639965/bin:$PATH"
+bash panther74/neutron-clang.sh toolchain | tee logs/toolchain.txt
+export PATH="$PWD/toolchain/neutron-clang-06092026/bin:$PATH"
 git init linux
 git -C linux fetch --depth=1 --no-tags https://android.googlesource.com/kernel/common "$ack"
 git -C linux checkout --detach "$ack"

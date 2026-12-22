@@ -65,7 +65,7 @@ jobs:
       - name: Prepare GS201 sources
         run: |
           sudo apt-get update
-          sudo apt-get install -y flex bison bc libelf-dev libdw-dev libzstd-dev libssl-dev dwarves device-tree-compiler ccache
+          sudo apt-get install -y flex bison bc libelf-dev libdw-dev libzstd-dev libssl-dev dwarves device-tree-compiler ccache zstd patchelf
           mkdir logs
           cp -a donor/google-modules linux/
           ln -s . linux/private
@@ -83,18 +83,18 @@ jobs:
       - uses: actions/cache/restore@v4
         id: llvm
         with:
-          path: toolchain/clang-r639965
-          key: android-llvm-${{ hashFiles('panther74/android-clang.sh') }}
-      - name: Select Android Clang r639965
+          path: toolchain/neutron-clang-06092026
+          key: neutron-clang-${{ hashFiles('panther74/neutron-clang.sh') }}
+      - name: Select Neutron Clang 06092026
         shell: bash
         run: |
-          bash panther74/android-clang.sh toolchain | tee logs/toolchain.txt
-          echo "$PWD/toolchain/clang-r639965/bin" >> "$GITHUB_PATH"
+          bash panther74/neutron-clang.sh toolchain | tee logs/toolchain.txt
+          echo "$PWD/toolchain/neutron-clang-06092026/bin" >> "$GITHUB_PATH"
       - uses: actions/cache/save@v4
         if: steps.llvm.outputs.cache-hit != 'true'
         with:
-          path: toolchain/clang-r639965
-          key: android-llvm-${{ hashFiles('panther74/android-clang.sh') }}
+          path: toolchain/neutron-clang-06092026
+          key: neutron-clang-${{ hashFiles('panther74/neutron-clang.sh') }}
       - name: Check production Panther overlay
         id: dt
         continue-on-error: true
@@ -104,16 +104,17 @@ jobs:
         id: compiler-cache
         with:
           path: .ccache
-          key: r639965-${{ env.ACK }}-${{ github.sha }}
-          restore-keys: r639965-${{ env.ACK }}-
+          key: neutron-06092026-${{ env.ACK }}-${{ github.sha }}
+          restore-keys: neutron-06092026-${{ env.ACK }}-
       - name: Compile GS201 drivers and ACK changes
         id: compile
         shell: bash
         run: |
           echo /usr/lib/ccache >> "$GITHUB_PATH"
           PATH="/usr/lib/ccache:$PATH" bash panther74/probe.sh soc 2>&1 | tee logs/build.log
-          grep -Fx 'CONFIG_CLANG_VERSION=240001' logs/resolved.config
-          grep -Fx 'CONFIG_LLD_VERSION=240001' logs/resolved.config
+          grep -Fx 'CONFIG_CLANG_VERSION=240000' logs/resolved.config
+          grep -Fx 'CONFIG_LLD_VERSION=240000' logs/resolved.config
+          grep -Eq '^CONFIG_CC_VERSION_TEXT=.*Neutron clang' logs/resolved.config
       - name: Compile all Google modules
         id: modules
         shell: bash
@@ -178,7 +179,7 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome != 'skipped' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         with:
           path: .ccache
-          key: r639965-${{ env.ACK }}-${{ github.sha }}
+          key: neutron-06092026-${{ env.ACK }}-${{ github.sha }}
       - name: Require overlay checks
         if: always() && steps.dt.outcome == 'failure'
         run: exit 1

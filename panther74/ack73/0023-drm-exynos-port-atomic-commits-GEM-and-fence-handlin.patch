@@ -1070,3 +1070,15 @@ index ea6d493fbd3c79b25825ac7809648299758b92c6..a82f8a9f02a7497138eccda4ae653e34
  void wb_dump(struct drm_printer *p, struct writeback_device *wb);
  
  void writeback_exit_hibernation(struct writeback_device *wb);
+diff --git a/google-modules/display/samsung/Kconfig b/google-modules/display/samsung/Kconfig
+index 6b99dd8..dba1405 100644
+--- a/google-modules/display/samsung/Kconfig
++++ b/google-modules/display/samsung/Kconfig
+@@ -5,6 +5,7 @@ config DRM_SAMSUNG
+ 	depends on OF && DRM && (SOC_EXYNOS9820 || SOC_GS101 || SOC_GS201 || SOC_ZUMA)
+ 	select DRM_KMS_HELPER
+ 	select DRM_DISPLAY_DP_HELPER
++	select DRM_DISPLAY_DSC_HELPER
+ 	select DRM_DISPLAY_HDCP_HELPER
+ 	select DRM_DISPLAY_HELPER
+ 	select VIDEOMODE_HELPERS

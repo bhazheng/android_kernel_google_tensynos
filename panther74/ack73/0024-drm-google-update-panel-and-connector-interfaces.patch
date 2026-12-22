@@ -337,3 +337,15 @@ index 9c16a61a0cde0a075334f9d8b3792c7425313cd9..5e9e57663385ed4520fca10db1c6eee0
  					   bool enabled,
  					   enum gs_drm_connector_lhbm_hist_roi_type roi_type, int d,
  					   int r);
+diff --git a/google-modules/display/common/Kconfig b/google-modules/display/common/Kconfig
+index d44484d..b0f2d1a 100644
+--- a/google-modules/display/common/Kconfig
++++ b/google-modules/display/common/Kconfig
+@@ -8,6 +8,7 @@ config GS_DRM_PANEL_UNIFIED
+ 	depends on OF && DRM
+ 	select DRM_DISPLAY_HELPER
+ 	select DRM_DISPLAY_DP_HELPER
++	select DRM_DISPLAY_DSC_HELPER
+ 	help
+ 	  Choose this option to support the unified panel driver framework.
+ 	  This option is designed to be decoupled from DPU code
