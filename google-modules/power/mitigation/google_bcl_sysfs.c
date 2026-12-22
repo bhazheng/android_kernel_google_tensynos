@@ -3917,7 +3917,7 @@ static struct attribute *irq_config_attrs[] = {
 	NULL,
 };
 
-int get_final_mitigation_module_ids(struct bcl_device *bcl_dev) {
+static int get_final_mitigation_module_ids(struct bcl_device *bcl_dev) {
 	int mitigation_module_ids = atomic_read(&bcl_dev->mitigation_module_ids);
 	int w = hweight32(mitigation_module_ids);
 
@@ -3988,7 +3988,7 @@ static DEVICE_ATTR(uvlo1_triggered, 0444, uvlo1_triggered_show, NULL);
 static DEVICE_ATTR(uvlo2_triggered, 0444, uvlo2_triggered_show, NULL);
 static DEVICE_ATTR(smpl_triggered, 0444, smpl_triggered_show, NULL);
 
-void bunch_mitigation_threshold_addr(struct bcl_mitigation_conf *mitigation_conf,
+static void bunch_mitigation_threshold_addr(struct bcl_mitigation_conf *mitigation_conf,
 					unsigned int *addr[METER_CHANNEL_MAX]) {
 	int i;
 
@@ -4000,7 +4000,7 @@ void bunch_mitigation_threshold_addr(struct bcl_mitigation_conf *mitigation_conf
 		addr[i] = &mitigation_conf[i].threshold;
 }
 
-void bunch_mitigation_module_id_addr(struct bcl_mitigation_conf *mitigation_conf,
+static void bunch_mitigation_module_id_addr(struct bcl_mitigation_conf *mitigation_conf,
 					unsigned int *addr[METER_CHANNEL_MAX]) {
 	int i;
 
@@ -4260,7 +4260,7 @@ static struct attribute *br_stats_attrs[] = {
 };
 
 static ssize_t br_stats_dump_read(struct file *filp,
-				  struct kobject *kobj, struct bin_attribute *attr,
+				  struct kobject *kobj, const struct bin_attribute *attr,
 				  char *buf, loff_t off, size_t count)
 {
 	struct device *dev = container_of(kobj, struct device, kobj);
@@ -4283,7 +4283,7 @@ static struct bin_attribute br_stats_dump_attr = {
 	.size = sizeof(struct brownout_stats),
 };
 
-static struct bin_attribute *br_stats_bin_attrs[] = {
+static const struct bin_attribute *const br_stats_bin_attrs[] = {
 	&br_stats_dump_attr,
 	NULL,
 };

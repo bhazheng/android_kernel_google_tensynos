@@ -79,17 +79,6 @@ static const unsigned int xclkout_source[] = {
 	XCLKOUT_SOURCE_GPU
 };
 
-void update_irq_start_times(struct bcl_device *bcl_dev, int id);
-void update_irq_end_times(struct bcl_device *bcl_dev, int id);
-void pwrwarn_update_start_time(struct bcl_device *bcl_dev,
-				int id, struct irq_duration_stats *bins,
-				bool *pwr_warn_triggered,
-				enum CONCURRENT_PWRWARN_IRQ bin_ind);
-void pwrwarn_update_end_time(struct bcl_device *bcl_dev, int id,
-				struct irq_duration_stats *bins,
-				enum CONCURRENT_PWRWARN_IRQ bin_ind);
-void trace_bcl_zone_stats(struct bcl_zone *zone, int value);
-
 static struct power_supply *google_get_power_supply(struct bcl_device *bcl_dev, const char *str)
 {
 	static struct power_supply *psy[2];
@@ -97,7 +86,7 @@ static struct power_supply *google_get_power_supply(struct bcl_device *bcl_dev, 
 	int err = 0;
 
 	batt_psy = NULL;
-	err = power_supply_get_by_phandle_array(bcl_dev->device->of_node, str,
+	err = power_supply_get_by_reference_array(dev_fwnode(bcl_dev->device), str,
 						psy, ARRAY_SIZE(psy));
 	if (err > 0)
 		batt_psy = psy[0];
@@ -224,7 +213,7 @@ static irqreturn_t latched_irq_handler(int irq, void *data)
 			bcl_cb_clr_irq(bcl_dev, idx);
 		return IRQ_HANDLED;
 	}
-	queue_work(system_unbound_wq, &zone->irq_triggered_work);
+	queue_work(system_dfl_wq, &zone->irq_triggered_work);
 	return IRQ_HANDLED;
 }
 
@@ -735,7 +724,7 @@ static irqreturn_t vdroop_irq_thread_fn(int irq, void *data)
 		atomic_inc(&zone->last_triggered.triggered_cnt[START]);
 		zone->last_triggered.triggered_time[START] =
 			ktime_to_ms(ktime_get());
-		queue_work(system_unbound_wq, &zone->irq_triggered_work);
+		queue_work(system_dfl_wq, &zone->irq_triggered_work);
 	}
 
 	return IRQ_HANDLED;
@@ -852,7 +841,7 @@ static void main_pwrwarn_irq_work(struct work_struct *work)
 	mutex_unlock(&bcl_dev->main_odpm->lock);
 
 	if (revisit_needed)
-		mod_delayed_work(system_unbound_wq, &bcl_dev->main_pwr_irq_work,
+		mod_delayed_work(system_dfl_wq, &bcl_dev->main_pwr_irq_work,
 				 msecs_to_jiffies(PWRWARN_DELAY_MS));
 }
 #endif
@@ -889,7 +878,7 @@ static void sub_pwrwarn_irq_work(struct work_struct *work)
 	mutex_unlock(&bcl_dev->sub_odpm->lock);
 
 	if (revisit_needed)
-		mod_delayed_work(system_unbound_wq, &bcl_dev->sub_pwr_irq_work,
+		mod_delayed_work(system_dfl_wq, &bcl_dev->sub_pwr_irq_work,
 				 msecs_to_jiffies(PWRWARN_DELAY_MS));
 }
 #endif
@@ -911,7 +900,7 @@ static irqreturn_t sub_pwr_warn_irq_handler(int irq, void *data)
 				gpio_set_value(bcl_dev->modem_gpio1_pin, 1);
 
 			/* Setup Timer to clear the triggered */
-			mod_delayed_work(system_unbound_wq, &bcl_dev->sub_pwr_irq_work,
+			mod_delayed_work(system_dfl_wq, &bcl_dev->sub_pwr_irq_work,
 					 msecs_to_jiffies(PWRWARN_DELAY_MS));
 			pwrwarn_update_start_time(bcl_dev, i, bcl_dev->pwrwarn_sub_irq_bins,
 							bcl_dev->sub_pwr_warn_triggered,
@@ -941,7 +930,7 @@ static irqreturn_t main_pwr_warn_irq_handler(int irq, void *data)
 				gpio_set_value(bcl_dev->modem_gpio1_pin, 1);
 
 			/* Setup Timer to clear the triggered */
-			mod_delayed_work(system_unbound_wq, &bcl_dev->main_pwr_irq_work,
+			mod_delayed_work(system_dfl_wq, &bcl_dev->main_pwr_irq_work,
 					 msecs_to_jiffies(PWRWARN_DELAY_MS));
 			pwrwarn_update_start_time(bcl_dev, i, bcl_dev->pwrwarn_main_irq_bins,
 							bcl_dev->main_pwr_warn_triggered,
@@ -2362,8 +2351,7 @@ static enum hrtimer_restart bcl_hrtimer_irq_handler(struct hrtimer *timer)
 
 static void google_bcl_setup_timer(struct bcl_device *bcl_dev)
 {
-	hrtimer_init(&(bcl_dev->hr_timer), CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	bcl_dev->hr_timer.function = bcl_hrtimer_irq_handler;
+	hrtimer_setup(&(bcl_dev->hr_timer), bcl_hrtimer_irq_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 }
 
 static int google_bcl_probe(struct platform_device *pdev)
@@ -2372,7 +2360,7 @@ static int google_bcl_probe(struct platform_device *pdev)
 	struct bcl_device *bcl_dev;
 	struct power_supply *batt_psy;
 
-	batt_psy = power_supply_get_by_phandle(pdev->dev.of_node, PSY_NAME);
+	batt_psy = power_supply_get_by_reference(dev_fwnode(&pdev->dev), PSY_NAME);
 	if (IS_ERR_OR_NULL(batt_psy))
 		return -EPROBE_DEFER;
 

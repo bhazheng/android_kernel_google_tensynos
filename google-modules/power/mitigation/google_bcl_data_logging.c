@@ -12,7 +12,7 @@
 #include <uapi/linux/sched/types.h>
 #include "bcl.h"
 
-void compute_mitigation_modules(struct bcl_device *bcl_dev,
+static void compute_mitigation_modules(struct bcl_device *bcl_dev,
 				struct bcl_mitigation_conf *mitigation_conf, u32 *odpm_lpf_value)
 {
 	int i;
