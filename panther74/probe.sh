@@ -77,6 +77,7 @@ case "$1" in
     if [[ $version == 7.3.2 ]]; then
       make O=out -k -j"$(nproc)" google-modules/soc/gs/ \
         arch/arm64/kernel/debug-monitors.o drivers/android/vendor_hooks.o \
+        drivers/usb/core/driver.o drivers/usb/host/xhci-ring.o \
         drivers/usb/typec/tcpm/tcpm.o kernel/trace/power-traces.o
     fi
     if [[ $1 == build ]]; then

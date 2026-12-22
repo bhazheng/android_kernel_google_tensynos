@@ -14,10 +14,13 @@
 | [Run 50758858721](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50758858721) | One error remained after PCIe, IOMMU, media, CPIF, CPUFreq and USB changes. Replaced the MFC internal registration call with the public wrapper. |
 | [Run 50759372631](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50759372631) | The GS201 stage passed. The all-module run stalled with an unset WLAN source root and was cancelled. |
 | [Run 50945517701](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50945517701) | The full module pass terminated with 390 compiler errors after restoring the donor KBUILD_OPTIONS logic. Mali reported 154 errors, WLAN 53, display 47 and BMS 39. The driver selection changed between runs. |
+| [Run 50947616369](https://github.com/bhazheng/panther-ack73-ci/actions/runs/50947616369) | 228 Kbuild module descriptions and 62 compiler errors. AoC 23, WLAN 18, Mali 14, touch 4, amplifiers 3. UWB built with the original warning policy. |
 
 The first six rows cover the GS201 compile stage. The later all-module stage also includes Mali, display, BMS, Wi-Fi, AoC and other sibling trees. A compiled object still needs exported symbols at modpost and probe testing on Panther.
 
 ### Driver review notes
+
+* Mali uses the donor Android default of non-migrating GPU pages. ACK only permits movable operations for specific page types. The legacy migration module parameter and callbacks are removed. Test GPU memory pressure, suspend, SSCD binding and reclaim before considering this fit for device use.
 
 * The module stage reports compiler errors and Kbuild module descriptions separately. A .mod file identifies a build target even if linking fails. Inspect logs/module-targets.txt, logs/errors.txt and logs/modules.log together.
 * Test AoC USB playback and capture across suspend and resume. The port restores the two donor USB bypass hooks and exports the xHCI ring space helper. LWIS leaves imported DMA buffer names intact because ACK exposes the rename operation through a userspace ioctl. Check duplicate fence signals and legacy waiter wakeups.
