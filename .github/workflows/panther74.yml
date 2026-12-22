@@ -37,6 +37,15 @@ jobs:
             /google-modules/
             /arch/arm64/configs/gs201_defconfig
             /build_config/
+      - name: Fetch pinned KernelSU-Next
+        if: ${{ !inputs.upstream74 }}
+        uses: actions/checkout@v4
+        with:
+          repository: KernelSU-Next/KernelSU-Next
+          ref: 637c18ba359ea6e63bb7d32e1876853513dc447c
+          fetch-depth: 0
+          path: ksu
+          persist-credentials: false
       - if: inputs.upstream74
         uses: actions/checkout@v4
         with:
@@ -76,6 +85,15 @@ jobs:
             version=7.4.0
           else
             bash panther74/apply-ack73.sh linux
+            cp -a ksu linux/KernelSU-Next
+            ln -s ../KernelSU-Next/kernel linux/drivers/kernelsu
+            sed -i 's|^KSU_KERNEL_DIR := \$(srctree)/\$(src)\r\?$|KSU_KERNEL_DIR := $(abspath $(src))|' \
+              linux/KernelSU-Next/kernel/Kbuild
+            grep -Fq 'KSU_KERNEL_DIR := $(abspath $(src))' linux/KernelSU-Next/kernel/Kbuild
+            grep -Fq 'source "drivers/kernelsu/Kconfig"' linux/drivers/Kconfig || \
+              sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' linux/drivers/Kconfig
+            grep -Fq 'kernelsu' linux/drivers/Makefile || \
+              printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> linux/drivers/Makefile
             version=7.3.2
           fi
           test "$(make -s -C linux kernelversion)" = "$version"

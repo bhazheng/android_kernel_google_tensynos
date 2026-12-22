@@ -93,15 +93,18 @@ ko_total=$(find "$stripped_dir" -maxdepth 1 -name '*.ko' | wc -l)
 echo "Stripped $ko_total .ko modules ($(du -sh "$stripped_dir" | cut -f1))"
 
 # Verify uniform vermagic across all stripped .ko modules
-vermagic=$(modinfo -F vermagic "$(find "$stripped_dir" -maxdepth 1 -name '*.ko' | head -n1)")
+shopt -s nullglob
+all_kos=("$stripped_dir"/*.ko)
+(( ${#all_kos[@]} > 0 ))
+vermagic=$(modinfo -F vermagic "${all_kos[0]}")
 echo "Verified vermagic: $vermagic"
-while IFS= read -r -d '' ko; do
+for ko in "${all_kos[@]}"; do
   vm=$(modinfo -F vermagic "$ko")
   if [[ "$vm" != "$vermagic" ]]; then
     echo "Vermagic mismatch in $ko: $vm != $vermagic" >&2
     exit 1
   fi
-done < <(find "$stripped_dir" -maxdepth 1 -name '*.ko' -print0)
+done
 
 # Helper: stage flat /lib/modules with real depmod metadata and Android path prefix
 stage_modules() {
@@ -151,7 +154,7 @@ stage_modules() {
 
   # Move .ko files flat into out_mod_dir and rewrite modules.dep with Android prefix
   mv "$dep_mod/extra/"*.ko "$out_mod_dir/"
-  sed -E "s|(^| )extra/|\1${prefix}|g" "$dep_mod/modules.dep" > "$out_mod_dir/modules.dep"
+  sed -E "s#(^| )extra/#\1${prefix}#g" "$dep_mod/modules.dep" > "$out_mod_dir/modules.dep"
   cp "$dep_mod/modules.softdep" "$out_mod_dir/modules.softdep"
   cp "$dep_mod/modules.alias" "$out_mod_dir/modules.alias"
 
@@ -230,11 +233,11 @@ build_ext4_dlkm() {
     echo "ea_set -f $ctx_root_f /lost+found security.selinux"
     echo "ea_set -f $ctx_etc_f /etc security.selinux"
     echo "ea_set -f $ctx_root_f /lib security.selinux"
-    echo "ea_set -f $ctx_mod_f /lib/modules security.selinux"
+    echo "ea_set -f $ctx_root_f /lib/modules security.selinux"
     while IFS= read -r rel; do
       case "$rel" in
         etc/*) echo "ea_set -f $ctx_etc_f /$rel security.selinux" ;;
-        lib/modules/*) echo "ea_set -f $ctx_mod_f /$rel security.selinux" ;;
+        lib/modules/*.ko) echo "ea_set -f $ctx_mod_f /$rel security.selinux" ;;
         *) echo "ea_set -f $ctx_root_f /$rel security.selinux" ;;
       esac
     done < <(cd "$stage_dir" && find . -mindepth 1 -type f | sed 's|^\./||' | LC_ALL=C sort)
@@ -243,14 +246,23 @@ build_ext4_dlkm() {
   debugfs -w -f "$dbg_cmds" "$img_path" >/dev/null
   e2fsck -fn "$img_path"
 
-  # Verify SELinux label was written cleanly on /lib/modules/modules.load
-  local check_out
-  check_out=$(debugfs -R "ea_get /lib/modules/modules.load security.selinux" "$img_path" 2>&1)
-  grep -Fq "$mod_ctx" <<< "$check_out" || {
-    echo "SELinux xattr verification failed for $part: $check_out" >&2
+  # Verify SELinux labels on /lib/modules/modules.load (root_ctx) and first .ko (mod_ctx)
+  local check_meta check_ko first_ko
+  check_meta=$(debugfs -R "ea_get /lib/modules/modules.load security.selinux" "$img_path" 2>&1)
+  grep -Fq "$root_ctx" <<< "$check_meta" || {
+    echo "SELinux xattr verification failed for $part modules.load: $check_meta" >&2
     exit 1
   }
-  echo "Built $img_path ($(stat -c%s "$img_path") bytes, verified SELinux=$mod_ctx)"
+  local first_ko
+  shopt -s nullglob
+  local stage_kos=("$stage_dir/lib/modules"/*.ko)
+  first_ko=$(basename "${stage_kos[0]}")
+  check_ko=$(debugfs -R "ea_get /lib/modules/$first_ko security.selinux" "$img_path" 2>&1)
+  grep -Fq "$mod_ctx" <<< "$check_ko" || {
+    echo "SELinux xattr verification failed for $part $first_ko: $check_ko" >&2
+    exit 1
+  }
+  echo "Built $img_path ($(stat -c%s "$img_path") bytes, verified SELinux meta=$root_ctx ko=$mod_ctx)"
 }
 
 # 6. Build vendor_dlkm.raw.img (12460 x 4096 = 51036160 bytes, matching YAAP avb_unchanged)
@@ -266,6 +278,53 @@ stage_modules vendor_dlkm "/vendor/lib/modules/" \
 for req in bcmdhd4389.ko snd-soc-cs35l41-spi.ko focal_touch.ko cs40l26-i2c.ko snd-soc-cs40l26.ko; do
   test -f "$vdlkm_stage/lib/modules/$req" || { echo "Missing Panther init.insmod module: $req" >&2; exit 1; }
 done
+# If all 327+ stripped modules exceed 47 MiB (EXT4 budget is 51036160 B), prune modules
+# that are already loaded by vendor_kernel_boot and not needed by vendor_dlkm/init.insmod.
+vdlkm_bytes=$(du -sb "$vdlkm_stage" | awk '{print $1}')
+echo "vendor_dlkm initial staged size: $vdlkm_bytes bytes"
+if (( vdlkm_bytes > 47500000 )); then
+  echo "Pruning duplicate vendor_kernel_boot modules not required by vendor_dlkm dep closure..."
+  python3 - "$vdlkm_stage" "$vkb_stage/lib/modules" <<'PY'
+import pathlib, re, sys
+vdlkm = pathlib.Path(sys.argv[1])
+vkb = pathlib.Path(sys.argv[2])
+mod_dir = vdlkm / "lib/modules"
+# Parse modules.dep closure
+deps = {}
+for line in (mod_dir / "modules.dep").read_text().splitlines():
+    if ":" not in line: continue
+    lhs, rhs = line.split(":", 1)
+    k = pathlib.Path(lhs.strip()).name
+    deps[k] = [pathlib.Path(x).name for x in rhs.split() if x.strip()]
+roots = set(l.strip() for l in (mod_dir / "modules.load").read_text().splitlines() if l.strip())
+for cfg in (vdlkm / "etc").glob("init.insmod.*.cfg"):
+    for m in re.findall(r"modprobe\|([^\s]+)", cfg.read_text()):
+        roots.add(pathlib.Path(m).name)
+keep = set()
+stack = list(roots)
+while stack:
+    cur = stack.pop()
+    if cur in keep: continue
+    keep.add(cur)
+    for d in deps.get(cur, ()):
+        if d not in keep: stack.append(d)
+vkb_set = {p.name for p in vkb.glob("*.ko")}
+removed = 0
+for ko in list(mod_dir.glob("*.ko")):
+    if ko.name in vkb_set and ko.name not in keep:
+        ko.unlink()
+        removed += 1
+print(f"Pruned {removed} duplicate vendor_kernel_boot .ko files; kept {len(list(mod_dir.glob('*.ko')))}")
+PY
+  # Regenerate depmod after pruning so modules.dep/alias/softdep stay 100% consistent
+  vdlkm_keep_list="$dtbo_work/vdlkm_pruned.txt"
+  (cd "$vdlkm_stage/lib/modules" && printf '%s\n' *.ko | LC_ALL=C sort) > "$vdlkm_keep_list"
+  stage_modules vendor_dlkm "/vendor/lib/modules/" \
+    "$vdlkm_keep_list" \
+    "$tmpl/vendor_dlkm/modules.load" \
+    "$tmpl/vendor_dlkm/modules.blocklist" \
+    "$vdlkm_stage/lib/modules"
+fi
 build_ext4_dlkm vendor_dlkm "$vdlkm_stage" "$out/vendor_dlkm.raw.img" 12460 \
   "u:object_r:vendor_file:s0" \
   "u:object_r:vendor_configs_file:s0" \

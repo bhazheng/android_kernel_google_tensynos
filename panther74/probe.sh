@@ -55,6 +55,9 @@ case "$1" in
       scripts/config --file out/.config --set-str LOCALVERSION '-panther73-dev' \
         -d RUST -d ANDROID_BINDER_IPC_RUST -e ANDROID_BINDER_IPC \
         -d VH_SCHED -d PIXEL_EM -d RVH_SCHED_LIB -d VH_PRIO_INHERITANCE
+      if [[ -d drivers/kernelsu ]]; then
+        scripts/config --file out/.config -e KSU -e KPROBES -e OVERLAY_FS -e EXT4_FS
+      fi
     else
       scripts/config --file out/.config --set-str LOCALVERSION '-panther74-dev'
     fi
@@ -72,6 +75,14 @@ case "$1" in
         BLK_INLINE_ENCRYPTION ASHMEM; do
         grep -Fx "CONFIG_$option=y" out/.config || { echo "Missing $option"; exit 1; }
       done
+      if [[ -d drivers/kernelsu ]]; then
+        for option in KSU KPROBES OVERLAY_FS EXT4_FS; do
+          grep -Fx "CONFIG_$option=y" out/.config || { echo "Missing $option"; exit 1; }
+        done
+        # Install UAPI headers so KernelSU-Next builds its embedded preinit runner + adb_root
+        make O=out -j"$(nproc)" headers_install
+        test -f out/usr/include/linux/unistd.h || { echo "Missing UAPI unistd.h for KSU preinit"; exit 1; }
+      fi
       for option in GS_ACPM EXYNOS_GS_COMMON_CLK SAMSUNG_IOMMU SCSI_UFS_EXYNOS_GS; do
         grep -Ex "CONFIG_$option=[ym]" out/.config || { echo "Missing $option"; exit 1; }
       done
@@ -83,7 +94,12 @@ case "$1" in
       make O=out -j"$(nproc)" google/gs201-panther-mp-gs201-b0.dtb
     fi
     if [[ $version == 7.3.2 ]]; then
+      extra_targets=()
+      if [[ -d drivers/kernelsu ]]; then
+        extra_targets+=(drivers/kernelsu/)
+      fi
       make O=out -k -j"$(nproc)" google-modules/soc/gs/ \
+        "${extra_targets[@]}" \
         arch/arm64/kernel/debug-monitors.o drivers/android/vendor_hooks.o \
         drivers/usb/core/driver.o drivers/usb/host/xhci-ring.o \
         drivers/usb/typec/tcpm/tcpm.o kernel/trace/power-traces.o
