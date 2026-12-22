@@ -2153,7 +2153,7 @@ static int panel_notifier_call(
 	GOOG_LOGI(gti, "\n");
 
 	if (!gti->connector || !gti->connector->state)
-		gti->connector = get_bridge_connector(&gti->panel_bridge);
+		gti->connector = get_bridge_connector(gti->panel_bridge);
 
 	if (!gti->connector) return 0;
 
@@ -2177,14 +2177,15 @@ static int panel_notifier_call(
 	return 0;
 }
 
-static int panel_bridge_attach(struct drm_bridge *bridge, enum drm_bridge_attach_flags flags)
+static int panel_bridge_attach(struct drm_bridge *bridge, struct drm_encoder *encoder,
+			       enum drm_bridge_attach_flags flags)
 {
 	struct goog_touch_interface *gti =
-		container_of(bridge, struct goog_touch_interface, panel_bridge);
+		container_of(bridge, struct gti_panel_bridge, bridge)->gti;
 
 	if (gti->panel_notifier_enabled) {
 		if (!gti->connector || !gti->connector->state)
-			gti->connector = get_bridge_connector(&gti->panel_bridge);
+			gti->connector = get_bridge_connector(gti->panel_bridge);
 
 		if (!gti->connector) {
 			GOOG_LOGW(gti, "can't get panel connector to resgister notification!\n");
@@ -2206,11 +2207,11 @@ static int panel_bridge_attach(struct drm_bridge *bridge, enum drm_bridge_attach
 static void panel_bridge_detach(struct drm_bridge *bridge)
 {
 	struct goog_touch_interface *gti =
-		container_of(bridge, struct goog_touch_interface, panel_bridge);
+		container_of(bridge, struct gti_panel_bridge, bridge)->gti;
 
 	if (gti->panel_notifier_enabled) {
 		if (!gti->connector || !gti->connector->state)
-			gti->connector = get_bridge_connector(&gti->panel_bridge);
+			gti->connector = get_bridge_connector(gti->panel_bridge);
 
 		if (!gti->connector) return;
 
@@ -2223,10 +2224,10 @@ static void panel_bridge_detach(struct drm_bridge *bridge)
 	}
 }
 
-static void panel_bridge_enable(struct drm_bridge *bridge)
+static void panel_bridge_enable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
 {
 	struct goog_touch_interface *gti =
-		container_of(bridge, struct goog_touch_interface, panel_bridge);
+		container_of(bridge, struct gti_panel_bridge, bridge)->gti;
 
 	if (gti->panel_is_lp_mode) {
 		GOOG_DBG(gti, "skip screen-on because of panel_is_lp_mode enabled!\n");
@@ -2236,10 +2237,10 @@ static void panel_bridge_enable(struct drm_bridge *bridge)
 	goog_set_display_state(gti, GTI_DISPLAY_STATE_ON);
 }
 
-static void panel_bridge_disable(struct drm_bridge *bridge)
+static void panel_bridge_disable(struct drm_bridge *bridge, struct drm_atomic_commit *state)
 {
 	struct goog_touch_interface *gti =
-		container_of(bridge, struct goog_touch_interface, panel_bridge);
+		container_of(bridge, struct gti_panel_bridge, bridge)->gti;
 
 	if (bridge->encoder && bridge->encoder->crtc) {
 		const struct drm_crtc_state *crtc_state = bridge->encoder->crtc->state;
@@ -2279,7 +2280,7 @@ static void panel_bridge_mode_set(struct drm_bridge *bridge,
 	int ret = 0;
 	bool panel_is_lp_mode;
 	struct goog_touch_interface *gti =
-		container_of(bridge, struct goog_touch_interface, panel_bridge);
+		container_of(bridge, struct gti_panel_bridge, bridge)->gti;
 
 	if (!gti->connector || !gti->connector->state)
 		gti->connector = get_bridge_connector(bridge);
@@ -2315,35 +2316,48 @@ static void panel_bridge_mode_set(struct drm_bridge *bridge,
 	}
 }
 
+#include <drm/drm_atomic_state_helper.h>
 static const struct drm_bridge_funcs panel_bridge_funcs = {
 	.attach = panel_bridge_attach,
 	.detach = panel_bridge_detach,
-	.enable = panel_bridge_enable,
-	.disable = panel_bridge_disable,
+	.atomic_create_state = drm_atomic_helper_bridge_create_state,
+	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+	.atomic_enable = panel_bridge_enable,
+	.atomic_disable = panel_bridge_disable,
 	.mode_set = panel_bridge_mode_set,
 };
 
 static int register_panel_bridge(struct goog_touch_interface *gti)
 {
+	struct gti_panel_bridge *pbridge;
+
 	GOOG_LOGI(gti, "\n");
 
 	INIT_WORK(&gti->set_op_hz_work, panel_set_op_hz);
 
+	pbridge = devm_drm_bridge_alloc(gti->vendor_dev, struct gti_panel_bridge,
+					bridge, &panel_bridge_funcs);
+	if (IS_ERR(pbridge))
+		return PTR_ERR(pbridge);
+	pbridge->gti = gti;
+	gti->panel_bridge = &pbridge->bridge;
 #ifdef CONFIG_OF
-	gti->panel_bridge.of_node = gti->vendor_dev->of_node;
+	gti->panel_bridge->of_node = gti->vendor_dev->of_node;
 #endif
-	gti->panel_bridge.funcs = &panel_bridge_funcs;
-	drm_bridge_add(&gti->panel_bridge);
+	drm_bridge_add(gti->panel_bridge);
 
 	return 0;
 }
 
 static void unregister_panel_bridge(struct drm_bridge *bridge)
 {
-	struct goog_touch_interface *gti =
-		container_of(bridge, struct goog_touch_interface, panel_bridge);
+	struct goog_touch_interface *gti;
 	struct drm_bridge *node;
 
+	if (!bridge)
+		return;
+	gti = container_of(bridge, struct gti_panel_bridge, bridge)->gti;
 	GOOG_LOGI(gti, "\n");
 	drm_bridge_remove(bridge);
 
@@ -2516,7 +2530,7 @@ int goog_get_config_name(struct device_node *node, int id, char *name, size_t si
 
 	err = of_property_read_string_index(node, "goog,config_names", id, &config_name);
 	if (err == 0) {
-		strncpy(name, config_name, size);
+		strscpy(name, config_name, size);
 		pr_info("%s: found config name: %s\n", __func__, name);
 	} else {
 		pr_warn("%s: Fail to find config name!\n", __func__);
@@ -2532,7 +2546,7 @@ int goog_get_test_limits_name(struct device_node *node, int id, char *name, size
 
 	err = of_property_read_string_index(node, "goog,test_limits_names", id, &limits_name);
 	if (err == 0) {
-		strncpy(name, limits_name, size);
+		strscpy(name, limits_name, size);
 		pr_info("%s: found test limits name: %s\n", __func__, name);
 	} else {
 		pr_warn("%s: Fail to find test limits name!\n", __func__);
@@ -5263,7 +5277,7 @@ int goog_touch_interface_remove(struct goog_touch_interface *gti)
 		gti->event_wq = NULL;
 	}
 
-	unregister_panel_bridge(&gti->panel_bridge);
+	unregister_panel_bridge(gti->panel_bridge);
 	goog_pm_remove(gti);
 
 	if (gti->tbn_enabled && gti->tbn_register_mask)

@@ -1111,7 +1111,7 @@ int fts_ts_set_bus_ref(struct fts_ts_data *ts, u16 ref, bool enable)
     return result;
 }
 
-struct drm_connector *get_bridge_connector(struct drm_bridge *bridge)
+static struct drm_connector *get_bridge_connector(struct drm_bridge *bridge)
 {
     struct drm_connector *connector;
     struct drm_connector_list_iter conn_iter;
@@ -1135,19 +1135,21 @@ static bool bridge_is_lp_mode(struct drm_connector *connector)
     return false;
 }
 
-static void panel_bridge_enable(struct drm_bridge *bridge)
+static void panel_bridge_enable(struct drm_bridge *bridge,
+		struct drm_atomic_commit *state)
 {
     struct fts_ts_data *ts =
-        container_of(bridge, struct fts_ts_data, panel_bridge);
+        container_of(bridge, struct fts_panel_bridge, bridge)->ts;
 
     if (!ts->is_panel_lp_mode)
         fts_ts_set_bus_ref(ts, FTS_TS_BUS_REF_SCREEN_ON, true);
 }
 
-static void panel_bridge_disable(struct drm_bridge *bridge)
+static void panel_bridge_disable(struct drm_bridge *bridge,
+		struct drm_atomic_commit *state)
 {
     struct fts_ts_data *ts =
-        container_of(bridge, struct fts_ts_data, panel_bridge);
+        container_of(bridge, struct fts_panel_bridge, bridge)->ts;
 
     if (bridge->encoder && bridge->encoder->crtc) {
         const struct drm_crtc_state *crtc_state = bridge->encoder->crtc->state;
@@ -1164,7 +1166,7 @@ static void panel_bridge_mode_set(struct drm_bridge *bridge,
     const struct drm_display_mode *adjusted_mode)
 {
     struct fts_ts_data *ts =
-        container_of(bridge, struct fts_ts_data, panel_bridge);
+        container_of(bridge, struct fts_panel_bridge, bridge)->ts;
 
     if (!ts->connector || !ts->connector->state)
         ts->connector = get_bridge_connector(bridge);
@@ -1183,20 +1185,31 @@ static void panel_bridge_mode_set(struct drm_bridge *bridge,
     }
 }
 
+#include <drm/drm_atomic_state_helper.h>
 static const struct drm_bridge_funcs panel_bridge_funcs = {
-    .enable = panel_bridge_enable,
-    .disable = panel_bridge_disable,
+	.atomic_create_state = drm_atomic_helper_bridge_create_state,
+	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+    .atomic_enable = panel_bridge_enable,
+    .atomic_disable = panel_bridge_disable,
     .mode_set = panel_bridge_mode_set,
 };
 
 static int register_panel_bridge(struct fts_ts_data *ts)
 {
+    struct fts_panel_bridge *pbridge;
+
     FTS_FUNC_ENTER();
+    pbridge = devm_drm_bridge_alloc(&ts->spi->dev, struct fts_panel_bridge,
+                                    bridge, &panel_bridge_funcs);
+    if (IS_ERR(pbridge))
+        return PTR_ERR(pbridge);
+    pbridge->ts = ts;
+    ts->panel_bridge = &pbridge->bridge;
 #ifdef CONFIG_OF
-    ts->panel_bridge.of_node = ts->spi->dev.of_node;
+    ts->panel_bridge->of_node = ts->spi->dev.of_node;
 #endif
-    ts->panel_bridge.funcs = &panel_bridge_funcs;
-    drm_bridge_add(&ts->panel_bridge);
+    drm_bridge_add(ts->panel_bridge);
     FTS_FUNC_EXIT();
     return 0;
 }
@@ -1205,6 +1218,8 @@ static void unregister_panel_bridge(struct drm_bridge *bridge)
 {
     struct drm_bridge *node;
 
+    if (!bridge)
+        return;
     FTS_FUNC_ENTER();
     drm_bridge_remove(bridge);
 
@@ -2843,8 +2858,11 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 
     if (ts_data->dev->of_node) {
         ret = fts_parse_dt(ts_data->dev, ts_data->pdata);
-        if (ret)
+        if (ret) {
             FTS_ERROR("device-tree parse fail");
+            if (ret == -EPROBE_DEFER)
+                return ret;
+        }
 
 #if defined(CONFIG_DRM)
 #if defined(CONFIG_DRM_PANEL)
@@ -3273,7 +3291,7 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
         unregister_tbn(&ts_data->tbn_register_mask);
 #endif
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
-    unregister_panel_bridge(&ts_data->panel_bridge);
+    unregister_panel_bridge(ts_data->panel_bridge);
 #endif
 
     if (ts_data->ts_workqueue)
