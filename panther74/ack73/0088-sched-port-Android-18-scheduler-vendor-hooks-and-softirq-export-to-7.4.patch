@@ -582,3 +582,16 @@ index 3354b55..7e046fd 100644
 +EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_uclamp_validate);
  EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_update_topology_flags_workfn);
  /* keep-sorted end */
+diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/sched_callbacks.h b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/sched_callbacks.h
+index 6bc14d1..4bea9f9 100644
+--- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/sched_callbacks.h
++++ b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/sched_callbacks.h
+@@ -85,7 +85,7 @@ int create_procfs_node(void);
+ 
+ /* rt.c */
+ void rvh_find_lowest_rq_pixel_mod(void *data, struct task_struct *p,
+-				  struct task_struct *exec_ctx, struct cpumask *lowest_mask,
++				  struct cpumask *lowest_mask,
+ 				  int ret, int *cpu);
+ void rvh_select_task_rq_rt_pixel_mod(void *data, struct task_struct *p, int prev_cpu, int sd_flag,
+ 				     int wake_flags, int *new_cpu);
