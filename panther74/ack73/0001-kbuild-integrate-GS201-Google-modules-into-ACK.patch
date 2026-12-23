@@ -26,3 +26,10 @@ index d051645b83eaaaf85fb97d68160f46fac12118d8..f11f140b77b24d23f138a3baefbb883c
  
  source "fs/Kconfig"
  
+@@ -30,3 +31,5 @@ source "lib/Kconfig.debug"
+ source "Documentation/Kconfig"
+ 
+ source "io_uring/Kconfig"
++
++source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"
+ 
