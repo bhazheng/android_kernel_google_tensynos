@@ -3833,7 +3833,7 @@ index 588080b..f523643 100644
  }
  
 +#ifdef CONFIG_KSU_SUSFS
-+static int susfs_selinux_inode_setxattr(struct mnt_idmap *idmap,
++static int susfs_selinux_inode_setxattr(const struct mnt_idmap *idmap,
 +				  struct dentry *dentry, const char *name,
 +				  const void *value, size_t size, int flags)
 +{
@@ -3959,7 +3959,7 @@ index 588080b..f523643 100644
 +	spin_unlock(&isec->lock);
 +}
 +
-+static int handle_selinux_inode_setxattr(struct mnt_idmap *idmap,
++static int handle_selinux_inode_setxattr(const struct mnt_idmap *idmap,
 +				  struct dentry *dentry, const char *name,
 +				  const void *value, size_t size, int flags)
 +{

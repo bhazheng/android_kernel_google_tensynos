@@ -129,10 +129,23 @@ index 4dbf2ae..9e0a272 100644
      nm_clear_state(NM_CLEAR_UIDS | NM_CLEAR_RULES | NM_CLEAR_EXIT);
      flush_work(&nm_reclaim_work);
 diff --git a/kernel/src/nomount.h b/kernel/src/nomount.h
-index 4eb7dba..07b0925 100644
+index 4eb7dba..cb7d5b8 100644
 --- a/kernel/src/nomount.h
 +++ b/kernel/src/nomount.h
-@@ -515,6 +515,8 @@ static inline bool nm_inode_is_virtual(struct inode *inode) {
+@@ -322,7 +322,11 @@ struct nm_del_hdr {
+ } __attribute__((packed));
+ 
+ /* * Compat macros * */
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
++    #define IDMAP_PATH(path) mnt_idmap((path).mnt),
++    #define IDMAP_ARG const struct mnt_idmap *idmap,
++    #define IDMAP_CALL idmap,
++#elif LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+     #define IDMAP_PATH(path) mnt_idmap((path).mnt),
+     #define IDMAP_ARG struct mnt_idmap *idmap,
+     #define IDMAP_CALL idmap,
+@@ -515,6 +519,8 @@ static inline bool nm_inode_is_virtual(struct inode *inode) {
      return inode->i_op == &nm_file_iops || inode->i_op == &nm_dir_iops;
  }
  

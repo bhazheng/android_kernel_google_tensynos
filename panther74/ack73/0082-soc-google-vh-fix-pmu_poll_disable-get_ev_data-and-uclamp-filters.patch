@@ -48,7 +48,7 @@ index ae45feb..49d840a 100644
  
  	if (!uclamp_is_used())
  		return;
-@@ -143,22 +144,23 @@ static inline void task_tick_uclamp(struct rq *rq, struct task_struct *curr)
+@@ -143,26 +144,27 @@ static inline void task_tick_uclamp(struct rq *rq, struct task_struct *curr)
  	if (is_ignored) {
  		can_ignore = uclamp_can_ignore_uclamp_max(rq, curr);
  		if (!can_ignore)
@@ -77,6 +77,11 @@ index ae45feb..49d840a 100644
  		if (!curr->uclamp[UCLAMP_MAX].active)
  			uclamp_rq_inc_id(rq, curr, UCLAMP_MAX);
  	}
+ 
+ 	/* Reset clamp idle holding when there is one RUNNABLE task */
+-	if (reset_filters && rq->uclamp_flags & UCLAMP_FLAG_IDLE)
++	if ((reset_min || reset_max) && rq->uclamp_flags & UCLAMP_FLAG_IDLE)
+ 		rq->uclamp_flags &= ~UCLAMP_FLAG_IDLE;
 diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/cpufreq_gov.c b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/cpufreq_gov.c
 index 1aa11f1..b623e1d 100644
 --- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/cpufreq_gov.c

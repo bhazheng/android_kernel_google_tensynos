@@ -83,3 +83,4 @@
 0084-gs201-harden-edgetpu-pm-usb-offload-smfc-qbuf-and-gcip-thermal.patch
 0085-wifi-bcmdhd-adapt-mgmt_tx-cookie-parameter-for-Linux-7.4.patch
 0086-scsi-ufs-adapt-GS201-UFS-and-ufshcd-priv-for-Linux-7.4.patch
+0087-gs201-adapt-PCIe-DMA-SLG5100x-and-vh_sched-for-Linux-7.4.patch
