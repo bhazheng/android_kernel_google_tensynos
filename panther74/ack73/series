@@ -93,3 +93,5 @@
 0094-wifi-cfg80211-use-v7.4-cookie-values.patch
 0095-ufs-restore-ACK-reserved-command-check.patch
 0096-wifi-remove-unused-pairwise-locals.patch
+0097-android-wrapfd-adapt-pinned-registration-for-7.4.patch
+0098-wifi-mac80211-pass-probe-peer-cookie-by-value.patch
