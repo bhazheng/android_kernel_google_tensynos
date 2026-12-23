@@ -1,10 +1,12 @@
 From: Panther ACK 7.4 Bring-up <panther74@local>
-Subject: [PATCH 0102] arm64: restore CONFIG_CMDLINE_EXTEND for GS201 bootargs
+Subject: [PATCH 0102] arm64: restore CONFIG_CMDLINE_EXTEND across Kconfig, idreg-override, and fdt
 
-drivers/of/fdt.c still supports CONFIG_CMDLINE_EXTEND, which Pixel 7
-(GS201) requires to preserve CONFIG_CMDLINE (kvm-arm.mode=protected and
-bootconfig) alongside bootloader-provided bootargs. Restore the Kconfig
-choice entry in arch/arm64/Kconfig.
+Restore full CONFIG_CMDLINE_EXTEND support matching ACK 7.3 (e7d43017ff2a):
+- arch/arm64/Kconfig: re-add CMDLINE_EXTEND choice entry.
+- arch/arm64/kernel/pi/idreg-override.c: parse CONFIG_CMDLINE before DT
+  bootargs when CONFIG_CMDLINE_EXTEND is enabled.
+- drivers/of/fdt.c: prepend CONFIG_CMDLINE before DT bootargs so
+  bootloader arguments override kernel defaults cleanly.
 
 ---
 diff --git a/arch/arm64/Kconfig b/arch/arm64/Kconfig
@@ -24,3 +26,52 @@ index 7ce4286..b09e6d1 100644
  config CMDLINE_FORCE
  	bool "Always use the default kernel command string"
  	help
+diff --git a/arch/arm64/kernel/pi/idreg-override.c b/arch/arm64/kernel/pi/idreg-override.c
+index 2f132b4..90b2a3f 100644
+--- a/arch/arm64/kernel/pi/idreg-override.c
++++ b/arch/arm64/kernel/pi/idreg-override.c
+@@ -401,7 +401,9 @@ static __init void parse_cmdline(const void *fdt, int chosen)
+ 	static char const cmdline[] __initconst = CONFIG_CMDLINE;
+ 	const u8 *prop = get_bootargs_cmdline(fdt, chosen);
+ 
+-	if (IS_ENABLED(CONFIG_CMDLINE_FORCE) || !prop)
++	if (IS_ENABLED(CONFIG_CMDLINE_EXTEND) ||
++	    IS_ENABLED(CONFIG_CMDLINE_FORCE) ||
++	    !prop)
+ 		__parse_cmdline(cmdline, true);
+ 
+ 	if (!IS_ENABLED(CONFIG_CMDLINE_FORCE) && prop)
+diff --git a/drivers/of/fdt.c b/drivers/of/fdt.c
+index ecc9231..e0ae52e 100644
+--- a/drivers/of/fdt.c
++++ b/drivers/of/fdt.c
+@@ -1133,8 +1133,27 @@ handle_cmdline:
+ 	 */
+ #ifdef CONFIG_CMDLINE
+ #if defined(CONFIG_CMDLINE_EXTEND)
+-	strlcat(cmdline, " ", COMMAND_LINE_SIZE);
+-	strlcat(cmdline, CONFIG_CMDLINE, COMMAND_LINE_SIZE);
++	if (CONFIG_CMDLINE[0]) {
++		size_t dt_len = strlen(cmdline);
++		size_t cfg_len = strlen(CONFIG_CMDLINE);
++
++		if (dt_len) {
++			size_t prefix = cfg_len + 1;
++
++			if (prefix < COMMAND_LINE_SIZE) {
++				size_t copy_len = min(dt_len, COMMAND_LINE_SIZE - 1 - prefix);
++
++				memmove(cmdline + prefix, cmdline, copy_len);
++				cmdline[prefix + copy_len] = '\0';
++				memcpy(cmdline, CONFIG_CMDLINE, cfg_len);
++				cmdline[cfg_len] = ' ';
++			} else {
++				strscpy(cmdline, CONFIG_CMDLINE, COMMAND_LINE_SIZE);
++			}
++		} else {
++			strscpy(cmdline, CONFIG_CMDLINE, COMMAND_LINE_SIZE);
++		}
++	}
+ #elif defined(CONFIG_CMDLINE_FORCE)
+ 	strscpy(cmdline, CONFIG_CMDLINE, COMMAND_LINE_SIZE);
+ #else

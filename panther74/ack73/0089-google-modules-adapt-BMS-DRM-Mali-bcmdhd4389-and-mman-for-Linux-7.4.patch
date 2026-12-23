@@ -598,7 +598,7 @@ index 75def59..fd77d2d 100644
 -	} else {
 +	if (!exynos_crtc_state) {
  		pr_err("failed to allocate exynos crtc state\n");
-+		return NULL;
++		return ERR_PTR(-ENOMEM);
  	}
 +
 +	exynos_crtc_state->dqe.enabled = true;
@@ -658,7 +658,7 @@ index 019e50f..206b266 100644
 -		plane->state->pixel_blend_mode = DRM_MODE_BLEND_PREMULTI;
 -	}
 +	if (!exynos_state)
-+		return NULL;
++		return ERR_PTR(-ENOMEM);
 +
 +	__drm_atomic_helper_plane_state_init(&exynos_state->base, plane);
 +	exynos_state->base.zpos = exynos_plane->index;
