@@ -15,6 +15,7 @@
 #include <linux/slab.h>
 #include <linux/pm_runtime.h>
 #include <linux/of.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/gpio/driver.h>
 #include <linux/kernel.h>
@@ -1196,9 +1197,9 @@ static void p9221_wcin_inlim(struct p9221_charger_data *charger)
 	msc_last = gvotable_get_current_int_vote(charger->msc_last_votable);
 
 	if (charger->online && (msc_last == 1 || charger->last_capacity > 90) && !p9221_is_epp(charger))
-		gpio_set_value_cansleep(charger->pdata->wcin_inlim_en_gpio, true);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->wcin_inlim_en_gpio), true);
 	else
-		gpio_set_value_cansleep(charger->pdata->wcin_inlim_en_gpio, false);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->wcin_inlim_en_gpio), false);
 
 	dev_dbg(charger->dev, "wcin inlim check: online=%d, msc_last=%d, epp=%d\n",
 		 charger->online, msc_last, p9221_is_epp(charger));
@@ -4675,8 +4676,7 @@ static ssize_t p9221_force_epp(struct device *dev,
 	charger->fake_force_epp = (val != 0);
 
 	if (charger->pdata->slct_gpio >= 0)
-		gpio_set_value_cansleep(charger->pdata->slct_gpio,
-			       charger->fake_force_epp ? 1 : 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->slct_gpio), charger->fake_force_epp ? 1 : 0);
 	return count;
 }
 
@@ -5128,7 +5128,7 @@ static ssize_t ldo_en_store(struct device *dev,
 	if (charger->pdata->ldo_en_gpio < 0)
 		return -ENODEV;
 
-	gpio_set_value_cansleep(charger->pdata->ldo_en_gpio, buf[0] != '0');
+	gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ldo_en_gpio), buf[0] != '0');
 
 	return count;
 }
@@ -5195,7 +5195,7 @@ static ssize_t qi_vbus_en_store(struct device *dev,
 
 	value = (buf[0] != '0') ^ charger->pdata->qi_vbus_en_act_low;
 
-	gpio_set_value_cansleep(charger->pdata->qi_vbus_en, value);
+	gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->qi_vbus_en), value);
 
 	return count;
 }
@@ -5227,7 +5227,7 @@ static ssize_t ext_ben_store(struct device *dev,
 	if (charger->pdata->ext_ben_gpio < 0)
 		return -ENODEV;
 
-	gpio_set_value_cansleep(charger->pdata->ext_ben_gpio, buf[0] != '0');
+	gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ext_ben_gpio), buf[0] != '0');
 
 	return count;
 }
@@ -5265,7 +5265,7 @@ static ssize_t rtx_sw_store(struct device *dev,
 		return -EINVAL;
 	}
 
-	gpio_set_value_cansleep(charger->pdata->switch_gpio, buf[0] != '0');
+	gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->switch_gpio), buf[0] != '0');
 
 	return count;
 }
@@ -5362,18 +5362,18 @@ static int p9382_rtx_enable(struct p9221_charger_data *charger, bool enable)
 					      P9221_WLC_VOTER,
 					      GBMS_CHGR_MODE_WLC_TX, enable);
 		if (charger->pdata->ben_gpio > 0)
-			gpio_set_value_cansleep(charger->pdata->ben_gpio, enable);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ben_gpio), enable);
 		return ret;
 	}
 
 	if (charger->pdata->ben_gpio > 0)
-		gpio_set_value_cansleep(charger->pdata->ben_gpio, enable);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ben_gpio), enable);
 	if (charger->pdata->switch_gpio > 0)
-		gpio_set_value_cansleep(charger->pdata->switch_gpio, enable);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->switch_gpio), enable);
 
 	/* some systems provide additional boost_gpio for charging level */
 	if (charger->pdata->boost_gpio > 0)
-		gpio_set_value_cansleep(charger->pdata->boost_gpio, enable);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->boost_gpio), enable);
 
 	return (charger->pdata->ben_gpio < 0 &&
 		charger->pdata->switch_gpio < 0) ? -ENODEV : 0;
@@ -5392,13 +5392,13 @@ static int p9382_ben_cfg(struct p9221_charger_data *charger, int cfg)
 		if (charger->ben_state == RTX_BEN_ON)
 			p9382_rtx_enable(charger, false);
 		else if (ben_gpio == RTX_BEN_ENABLED)
-			gpio_set_value_cansleep(ben_gpio, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(ben_gpio), 0);
 		charger->ben_state = cfg;
 		break;
 	case RTX_BEN_ENABLED:
 		charger->ben_state = cfg;
 		if (ben_gpio >= 0)
-			gpio_set_value_cansleep(ben_gpio, 1);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(ben_gpio), 1);
 		break;
 	case RTX_BEN_ON:
 		charger->ben_state = cfg;

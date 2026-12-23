@@ -5757,7 +5757,7 @@ static const struct net_device_ops netdev_monitor_ops =
 	.ndo_open = dhd_monitor_open,
 	.ndo_stop = dhd_monitor_stop,
 #endif /* WL_CFG80211_MONITOR */
-	.ndo_do_ioctl = dhd_monitor_ioctl
+	.ndo_eth_ioctl = dhd_monitor_ioctl
 };
 
 static void

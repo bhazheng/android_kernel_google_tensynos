@@ -10113,7 +10113,7 @@ wl_cfgnan_nmi_if_dummy_do_ioctl(struct net_device *net, struct ifreq *ifr, int c
 static const struct net_device_ops wl_cfgnan_nmi_if_ops = {
 	.ndo_open       = wl_cfgnan_nmi_if_dummy_open,
 	.ndo_stop       = wl_cfgnan_nmi_if_dummy_close,
-	.ndo_do_ioctl   = wl_cfgnan_nmi_if_dummy_do_ioctl,
+	.ndo_eth_ioctl  = wl_cfgnan_nmi_if_dummy_do_ioctl,
 	.ndo_start_xmit = wl_cfgnan_nmi_start_xmit,
 };
 

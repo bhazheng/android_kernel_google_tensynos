@@ -1,3 +1,4 @@
+#include <linux/gpio/consumer.h>
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * P9221 Wireless Charger Driver chip revision specific functions.
@@ -3077,7 +3078,7 @@ int p9xxx_gpio_set_value(struct p9221_charger_data *chgr, int gpio, int value)
 		return -EINVAL;
 
 	logbuffer_log(chgr->log, "%s: set gpio %d to %d", __func__, gpio, value);
-	gpio_set_value_cansleep(gpio, value);
+	gpiod_set_raw_value_cansleep(gpio_to_desc(gpio), value);
 
 	return 0;
 }
@@ -3158,7 +3159,7 @@ static int p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int value
 		if (charger->pdata->irq_det_gpio >= 0 &&
 		    value && charger->online && !charger->online_spoof) {
 			if (charger->pdata->ldo_en_gpio > 0) {
-				gpio_set_value_cansleep(charger->pdata->ldo_en_gpio, 1);
+				gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ldo_en_gpio), 1);
 				logbuffer_prlog(charger->log,
 					"online_spoof=1 ldo_en=1 online=%d", charger->online);
 			} else {
@@ -3178,7 +3179,7 @@ static int p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int value
 		}
 		mutex_unlock(&charger->irq_det_lock);
 		if (!value && charger->pdata->ldo_en_gpio > 0) {
-			gpio_set_value_cansleep(charger->pdata->ldo_en_gpio, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ldo_en_gpio), 0);
 			logbuffer_prlog(charger->log, "pxxx_gpio online_spoof=0 ldo_en_gpio=0");
 		}
 		pr_debug("%s: GPIO offset=%d value=%d charger->det_status:%d online=%d",

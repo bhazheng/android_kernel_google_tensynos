@@ -56,7 +56,6 @@ bool kbase_alloc_page_metadata(struct kbase_device *kbdev, struct page *p, dma_a
 	if (!page_md)
 		return false;
 
-	SetPagePrivate(p);
 	set_page_private(p, (unsigned long)page_md);
 	page_md->kbdev = kbdev;
 	page_md->dma_addr = dma_addr;
@@ -90,7 +89,6 @@ static void kbase_free_page_metadata(struct kbase_device *kbdev, struct page *p,
 
 	kmem_cache_free(kbdev->page_metadata_slab, page_md);
 	set_page_private(p, 0);
-	ClearPagePrivate(p);
 }
 
 /* This function is only called when page migration
