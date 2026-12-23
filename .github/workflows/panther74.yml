@@ -20,6 +20,7 @@ jobs:
       CCACHE_MAXSIZE: 2G
       RUSTUP_HOME: ${{ github.workspace }}/toolchain/rust/rustup
       CARGO_HOME: ${{ github.workspace }}/toolchain/rust/cargo
+      LIBCLANG_PATH: /usr/lib/llvm-21/lib
     steps:
       - uses: actions/checkout@v7
         with:
@@ -149,21 +150,16 @@ jobs:
         with:
           path: toolchain/pahole-v1.29
           key: pahole-${{ hashFiles('panther74/pahole.sh') }}
-      - uses: actions/cache/restore@v6
-        id: llvm
-        with:
-          path: toolchain/neutron-clang-06092026
-          key: neutron-clang-${{ hashFiles('panther74/neutron-clang.sh') }}
-      - name: Select Neutron Clang 06092026
+      - name: Install matched LLVM 21 + libclang-21 (exact match for Rust bindgen)
         shell: bash
         run: |
-          bash panther74/neutron-clang.sh toolchain | tee -a logs/toolchain.txt
-          echo "$PWD/toolchain/neutron-clang-06092026/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache/save@v6
-        if: steps.llvm.outputs.cache-hit != 'true'
-        with:
-          path: toolchain/neutron-clang-06092026
-          key: neutron-clang-${{ hashFiles('panther74/neutron-clang.sh') }}
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update
+          sudo apt-get install -y clang-21 lld-21 llvm-21 libclang-21-dev
+          echo "/usr/lib/llvm-21/bin" >> "$GITHUB_PATH"
+          /usr/lib/llvm-21/bin/clang --version | tee -a logs/toolchain.txt
+          /usr/lib/llvm-21/bin/ld.lld --version | tee -a logs/toolchain.txt
       - uses: actions/cache/restore@v6
         id: rust-toolchain
         with:
@@ -195,18 +191,17 @@ jobs:
         id: compiler-cache
         with:
           path: .ccache
-          key: neutron-06092026-${{ env.ACK }}-${{ github.sha }}
-          restore-keys: neutron-06092026-${{ env.ACK }}-
+          key: llvm21-${{ env.ACK }}-${{ github.sha }}
+          restore-keys: llvm21-${{ env.ACK }}-
       - name: Compile GS201 drivers and ACK changes
         id: compile
         shell: bash
         run: |
           echo /usr/lib/ccache >> "$GITHUB_PATH"
           PATH="/usr/lib/ccache:$PATH" bash panther74/probe.sh soc 2>&1 | tee logs/build.log
-          grep -Fx 'CONFIG_CLANG_VERSION=240000' logs/resolved.config
-          grep -Fx 'CONFIG_LLD_VERSION=240000' logs/resolved.config
+          grep -Eq '^CONFIG_CLANG_VERSION=21[0-9]{4}$' logs/resolved.config
+          grep -Eq '^CONFIG_LLD_VERSION=21[0-9]{4}$' logs/resolved.config
           grep -Fx 'CONFIG_PAHOLE_VERSION=129' logs/resolved.config
-          grep -Eq '^CONFIG_CC_VERSION_TEXT=.*Neutron clang' logs/resolved.config
           grep -Fx 'CONFIG_RUST=y' logs/resolved.config
           grep -Fx 'CONFIG_ANDROID_BINDER_IPC_RUST=y' logs/resolved.config
       - name: Compile all Google modules
