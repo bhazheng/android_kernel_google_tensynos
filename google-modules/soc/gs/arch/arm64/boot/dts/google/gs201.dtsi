@@ -486,11 +486,18 @@
 		};
 	};
 
-	exynos-pmu@18060000 {
-		compatible = "samsung,exynos-pmu";
-		samsung,syscon-phandle = <&pmu_system_controller>;
-		reg = <0x0 0x18060000 0x10000>;
-		reg-names = "pmu_alive";
+	pmu-if {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <1>;
+		ranges;
+
+		exynos-pmu@18060000 {
+			compatible = "samsung,exynos-pmu";
+			samsung,syscon-phandle = <&pmu_system_controller>;
+			reg = <0x0 0x18060000 0x10000>;
+			reg-names = "pmu_alive";
+		};
 	};
 
 	pmu_system_controller: system-controller@18060000 {
@@ -515,10 +522,17 @@
 		compatible = "gpio-keys";
 	};
 
-	cal_if@1e080000 {
-		compatible = "samsung,exynos_cal_if";
-		reg = <0x0 0x1e080000 0x8000>;
-		acpm-ipc-channel = <0>;
+	cal-if-bus {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <1>;
+		ranges;
+
+		cal_if@1e080000 {
+			compatible = "samsung,exynos_cal_if";
+			reg = <0x0 0x1e080000 0x8000>;
+			acpm-ipc-channel = <0>;
+		};
 	};
 
 	clock: clock-controller@1e080000 {
