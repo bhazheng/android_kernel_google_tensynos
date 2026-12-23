@@ -164,14 +164,14 @@ jobs:
         id: rust-toolchain
         with:
           path: toolchain/rust
-          key: rust-1.88.0-bindgen-0.71.1-v1
+          key: rust-1.88.0-bindgen-0.71.1-v2
       - name: Select Rust 1.88.0 + bindgen 0.71.1
         shell: bash
         run: |
           if [[ ! -x "$CARGO_HOME/bin/rustc" || ! -x "$CARGO_HOME/bin/bindgen" ]]; then
             mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
-              sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.88.0 -c rust-src
+              sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.88.0 -c rust-src -c rustfmt
             "$CARGO_HOME/bin/cargo" install --locked bindgen-cli@0.71.1
           fi
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
@@ -181,7 +181,7 @@ jobs:
         if: steps.rust-toolchain.outputs.cache-hit != 'true'
         with:
           path: toolchain/rust
-          key: rust-1.88.0-bindgen-0.71.1-v1
+          key: rust-1.88.0-bindgen-0.71.1-v2
       - name: Check production Panther overlay
         id: dt
         continue-on-error: true
