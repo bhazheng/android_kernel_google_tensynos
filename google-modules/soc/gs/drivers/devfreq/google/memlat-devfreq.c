@@ -334,6 +334,7 @@ static int gs_memlat_devfreq_probe(struct platform_device *pdev)
 
 err_devfreq:
 	platform_set_drvdata(pdev, NULL);
+	dev_pm_opp_remove_all_dynamic(data->dev);
 err_init_table:
 	kfree(data->devfreq_profile.freq_table);
 err_freqtable:
