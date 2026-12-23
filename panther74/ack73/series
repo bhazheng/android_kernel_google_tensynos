@@ -86,3 +86,6 @@
 0087-gs201-adapt-PCIe-DMA-SLG5100x-and-vh_sched-for-Linux-7.4.patch
 0088-sched-port-Android-18-scheduler-vendor-hooks-and-softirq-export-to-7.4.patch
 0089-google-modules-adapt-BMS-DRM-Mali-bcmdhd4389-and-mman-for-Linux-7.4.patch
+0090-gpu-mali-clear-DMA-metadata-before-page-release.patch
+0091-wifi-bcm4389-match-non-P2P-remain-on-channel-declaration.patch
+0092-media-smfc-recover-ioctl-context-from-the-open-file.patch
