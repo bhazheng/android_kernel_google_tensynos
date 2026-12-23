@@ -1,0 +1,584 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 17:17:00 +0700
+Subject: [PATCH 88/88] sched: port Android 18 scheduler vendor hooks and softirq export to Linux 7.4
+
+Port the 15 Android 18 scheduler vendor hooks present in android18-7.3-lts
+but omitted from android-mainline onto Linux 7.4 so GS201 vh_sched.ko runs
+with full native scheduler hooks:
+- android_vh_use_amu_fie (include/trace/hooks/topology.h + arch/arm64/kernel/topology.c)
+- android_rvh_{attach,detach,remove}_entity_load_avg, update_load_avg,
+  update_blocked_fair, update_rt_rq_load_avg, set_iowait, set_task_comm,
+  setscheduler_prio, util_est_update, post_init_entity_util_avg,
+  check_preempt_wakeup_fair, util_fits_cpu, and android_vh_uclamp_validate.
+- Export cpu_busy_with_softirqs() from kernel/sched/rt.c for vh_sched.ko.
+- Align vh/kernel/sched/{init,rt}.c with Linux 7.4 4-arg find_lowest_rq
+  hook (with backup_mask fallback) and union sched_feat_key.
+
+diff --git a/arch/arm64/kernel/topology.c b/arch/arm64/kernel/topology.c
+index 30a5265..cfec22c 100644
+--- a/arch/arm64/kernel/topology.c
++++ b/arch/arm64/kernel/topology.c
+@@ -25,6 +25,8 @@
+ #include <asm/cputype.h>
+ #include <asm/topology.h>
+ 
++#include <trace/hooks/topology.h>
++
+ #ifdef CONFIG_ARM64_AMU_EXTN
+ #define read_corecnt()	read_sysreg_s(SYS_AMEVCNTR0_CORE_EL0)
+ #define read_constcnt()	read_sysreg_s(SYS_AMEVCNTR0_CONST_EL0)
+@@ -119,6 +121,11 @@ static void amu_scale_freq_tick(void)
+ 	struct amu_cntr_sample *amu_sample = this_cpu_ptr(&cpu_amu_samples);
+ 	u64 prev_core_cnt, prev_const_cnt;
+ 	u64 core_cnt, const_cnt, scale;
++	bool use_amu_fie = true;
++
++	trace_android_vh_use_amu_fie(&use_amu_fie);
++	if (!use_amu_fie)
++		return;
+ 
+ 	prev_const_cnt = amu_sample->arch_const_cycles_prev;
+ 	prev_core_cnt = amu_sample->arch_core_cycles_prev;
+diff --git a/drivers/android/vendor_hooks.c b/drivers/android/vendor_hooks.c
+index f0df135..458401c 100644
+--- a/drivers/android/vendor_hooks.c
++++ b/drivers/android/vendor_hooks.c
+@@ -33,6 +33,7 @@
+ #include <trace/hooks/syscall_check.h>
+ #include <trace/hooks/sysrqcrash.h>
+ #include <trace/hooks/timer.h>
++#include <trace/hooks/topology.h>
+ #include <trace/hooks/traps.h>
+ #include <trace/hooks/ufshcd.h>
+ #include <trace/hooks/usb.h>
+@@ -94,4 +95,5 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_ufs_send_command);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_ufs_send_tm_command);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_ufs_send_uic_command);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_ufs_update_sysfs);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_use_amu_fie);
+ /* keep-sorted end */
+diff --git a/fs/exec.c b/fs/exec.c
+index 8d2b14e..3f7fc2f 100644
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -79,6 +79,7 @@
+ #include "internal.h"
+ 
+ #include <trace/events/sched.h>
++#include <trace/hooks/sched.h>
+ 
+ /* For vma exec functions. */
+ #include "../mm/internal.h"
+@@ -1103,6 +1104,7 @@ void __set_task_comm(struct task_struct *tsk, const char *buf, bool exec)
+ 	memcpy(tsk->comm, buf, len);
+ 	memset(&tsk->comm[len], 0, sizeof(tsk->comm) - len);
+ 	perf_event_comm(tsk, exec);
++	trace_android_rvh_set_task_comm(tsk, exec);
+ }
+ 
+ /*
+diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/init.c b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/init.c
+index 7c2f063..4b5440d 100644
+--- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/init.c
++++ b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/init.c
+@@ -14,6 +14,7 @@
+ #include <linux/suspend.h>
+ #include <trace/hooks/cgroup.h>
+ #include <trace/hooks/sched.h>
++#include <trace/hooks/topology.h>
+ #include <trace/hooks/cpufreq.h>
+ 
+ #include "sched_priv.h"
+@@ -491,7 +492,7 @@ static int vh_sched_init(void)
+ 
+ 	// Disable TTWU_QUEUE.
+ 	sysctl_sched_features &= ~(1UL << __SCHED_FEAT_TTWU_QUEUE);
+-	static_key_disable(&sched_feat_keys[__SCHED_FEAT_TTWU_QUEUE]);
++	static_key_disable(&sched_feat_keys[__SCHED_FEAT_TTWU_QUEUE].key_true.key);
+ 
+ 	return 0;
+ }
+diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/rt.c b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/rt.c
+index 5629cd8..4427563 100644
+--- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/rt.c
++++ b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/rt.c
+@@ -376,7 +376,7 @@ static int find_lowest_rq(struct task_struct *p, struct cpumask *backup_mask)
+ }
+ 
+ void rvh_find_lowest_rq_pixel_mod(void *data, struct task_struct *p,
+-				  struct task_struct *exec_ctx, struct cpumask *lowest_mask,
++				  struct cpumask *lowest_mask,
+ 				  int ret, int *cpu)
+ {
+ 	struct cpumask backup_mask;
+@@ -384,27 +384,23 @@ void rvh_find_lowest_rq_pixel_mod(void *data, struct task_struct *p,
+ 
+ 	*cpu = -1;
+ 
+-	/*
+-	 * Honor core cpupri results and fall back conservatively when no
+-	 * target mask was found or when proxy execution decouples the
+-	 * scheduling context from its execution context.
+-	 */
+-	if (unlikely(!ret || !p || !lowest_mask || cpumask_empty(lowest_mask)))
+-		return;
+-
+-	if (exec_ctx != p || task_is_blocked(p) || p->nr_cpus_allowed == 1)
++	if (!ret || !lowest_mask || cpumask_empty(lowest_mask))
+ 		return;
+ 
+-	best_cpu = find_least_loaded_cpu(p, lowest_mask, &backup_mask);
+-	if (best_cpu < 0 || best_cpu >= nr_cpu_ids)
+-		return;
+-
+-	if (!cpumask_test_cpu(best_cpu, lowest_mask) ||
+-	    !cpumask_test_cpu(best_cpu, p->cpus_ptr) ||
+-	    cpu_busy_with_softirqs(best_cpu))
++	best_cpu = __find_lowest_rq(p, lowest_mask, &backup_mask);
++	if (best_cpu >= 0 &&
++	    cpumask_test_cpu(best_cpu, lowest_mask) &&
++	    cpumask_test_cpu(best_cpu, p->cpus_ptr) &&
++	    !cpu_busy_with_softirqs(best_cpu)) {
++		*cpu = best_cpu;
+ 		return;
++	}
+ 
+-	*cpu = best_cpu;
++	best_cpu = cpumask_any_and(&backup_mask, lowest_mask);
++	if (best_cpu < nr_cpu_ids &&
++	    cpumask_test_cpu(best_cpu, p->cpus_ptr) &&
++	    !cpu_busy_with_softirqs(best_cpu))
++		*cpu = best_cpu;
+ }
+ 
+ void rvh_select_task_rq_rt_pixel_mod(void *data, struct task_struct *p, int prev_cpu, int sd_flag,
+diff --git a/include/trace/hooks/sched.h b/include/trace/hooks/sched.h
+index 7c285b8..738e81c 100644
+--- a/include/trace/hooks/sched.h
++++ b/include/trace/hooks/sched.h
+@@ -73,6 +73,10 @@ DECLARE_RESTRICTED_HOOK(android_rvh_setscheduler,
+ 	TP_PROTO(struct task_struct *p),
+ 	TP_ARGS(p), 1);
+ 
++DECLARE_RESTRICTED_HOOK(android_rvh_setscheduler_prio,
++	TP_PROTO(struct task_struct *p),
++	TP_ARGS(p), 1);
++
+ struct sched_group;
+ DECLARE_RESTRICTED_HOOK(android_rvh_sched_balance_find_src_group,
+ 	TP_PROTO(struct sched_group *busiest, struct rq *dst_rq, int *out_balance),
+@@ -270,6 +274,12 @@ DECLARE_HOOK(android_vh_setscheduler_uclamp,
+ 	TP_PROTO(struct task_struct *tsk, int clamp_id, unsigned int value),
+ 	TP_ARGS(tsk, clamp_id, value));
+ 
++struct sched_attr;
++DECLARE_HOOK(android_vh_uclamp_validate,
++	TP_PROTO(struct task_struct *p, const struct sched_attr *attr,
++		 int *ret, bool *done),
++	TP_ARGS(p, attr, ret, done));
++
+ DECLARE_HOOK(android_vh_update_topology_flags_workfn,
+ 	TP_PROTO(void *unused),
+ 	TP_ARGS(unused));
+@@ -320,6 +330,56 @@ DECLARE_RESTRICTED_HOOK(android_rvh_set_cpus_allowed_ptr,
+ 	TP_PROTO(struct task_struct *p, struct affinity_context *ctx, bool *skip_user_ptr),
+ 	TP_ARGS(p, ctx, skip_user_ptr), 1);
+ 
++DECLARE_RESTRICTED_HOOK(android_rvh_update_rt_rq_load_avg,
++	TP_PROTO(u64 now, struct rq *rq, struct task_struct *tsk, int running),
++	TP_ARGS(now, rq, tsk, running), 1);
++
++DECLARE_RESTRICTED_HOOK(android_rvh_util_fits_cpu,
++	TP_PROTO(unsigned long util, unsigned long uclamp_min, unsigned long uclamp_max,
++		 int cpu, bool *fits, bool *done),
++	TP_ARGS(util, uclamp_min, uclamp_max, cpu, fits, done), 1);
++
++DECLARE_RESTRICTED_HOOK(android_rvh_check_preempt_wakeup_fair,
++	TP_PROTO(struct rq *rq, struct task_struct *p, bool *preempt, bool *nopreempt,
++		 int wake_flags, struct sched_entity *se, struct sched_entity *pse),
++	TP_ARGS(rq, p, preempt, nopreempt, wake_flags, se, pse), 1);
++
++DECLARE_RESTRICTED_HOOK(android_rvh_set_iowait,
++	TP_PROTO(struct task_struct *p, struct rq *rq, int *should_iowait_boost),
++	TP_ARGS(p, rq, should_iowait_boost), 1);
++
++DECLARE_RESTRICTED_HOOK(android_rvh_post_init_entity_util_avg,
++	TP_PROTO(struct sched_entity *se),
++	TP_ARGS(se), 1);
++
++DECLARE_RESTRICTED_HOOK(android_rvh_util_est_update,
++	TP_PROTO(struct cfs_rq *cfs_rq, struct task_struct *p, bool task_sleep, int *ret),
++	TP_ARGS(cfs_rq, p, task_sleep, ret), 1);
++
++DECLARE_RESTRICTED_HOOK(android_rvh_attach_entity_load_avg,
++	TP_PROTO(struct cfs_rq *cfs_rq, struct sched_entity *se),
++	TP_ARGS(cfs_rq, se), 1);
++
++DECLARE_RESTRICTED_HOOK(android_rvh_detach_entity_load_avg,
++	TP_PROTO(struct cfs_rq *cfs_rq, struct sched_entity *se),
++	TP_ARGS(cfs_rq, se), 1);
++
++DECLARE_RESTRICTED_HOOK(android_rvh_update_load_avg,
++	TP_PROTO(u64 now, struct cfs_rq *cfs_rq, struct sched_entity *se),
++	TP_ARGS(now, cfs_rq, se), 1);
++
++DECLARE_RESTRICTED_HOOK(android_rvh_remove_entity_load_avg,
++	TP_PROTO(struct cfs_rq *cfs_rq, struct sched_entity *se),
++	TP_ARGS(cfs_rq, se), 1);
++
++DECLARE_RESTRICTED_HOOK(android_rvh_update_blocked_fair,
++	TP_PROTO(struct rq *rq),
++	TP_ARGS(rq), 1);
++
++DECLARE_RESTRICTED_HOOK(android_rvh_set_task_comm,
++	TP_PROTO(struct task_struct *tsk, bool exec),
++	TP_ARGS(tsk, exec), 1);
++
+ /* macro versions of hooks are no longer required */
+ 
+ #endif /* _TRACE_HOOK_SCHED_H */
+diff --git a/include/trace/hooks/topology.h b/include/trace/hooks/topology.h
+new file mode 100644
+index 0000000..a574c32
+--- /dev/null
++++ b/include/trace/hooks/topology.h
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#undef TRACE_SYSTEM
++#define TRACE_SYSTEM topology
++
++#define TRACE_INCLUDE_PATH trace/hooks
++
++#if !defined(_TRACE_HOOK_TOPOLOGY_H) || defined(TRACE_HEADER_MULTI_READ)
++#define _TRACE_HOOK_TOPOLOGY_H
++
++#include <trace/hooks/vendor_hooks.h>
++
++DECLARE_HOOK(android_vh_use_amu_fie,
++	TP_PROTO(bool *use_amu_fie),
++	TP_ARGS(use_amu_fie));
++
++#endif /* _TRACE_HOOK_TOPOLOGY_H */
++/* This part must be outside protection */
++#include <trace/define_trace.h>
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+index 1b57459..53e8e90 100644
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -8067,6 +8067,7 @@ void rt_mutex_setprio(struct task_struct *p, struct task_struct *pi_task)
+ 
+ 		p->sched_class = next_class;
+ 		p->prio = prio;
++		trace_android_rvh_setscheduler_prio(p);
+ 	}
+ out_unlock:
+ 	/* Caller holds task_struct::pi_lock, IRQs are still disabled */
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index 7a4cd2f..1109f65 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -1377,6 +1377,9 @@ void post_init_entity_util_avg(struct task_struct *p)
+ 	}
+ 
+ 	sa->runnable_avg = sa->util_avg;
++
++	/* Hook before this se's util is attached to cfs_rq's util */
++	trace_android_rvh_post_init_entity_util_avg(se);
+ }
+ 
+ static inline void account_mm_sched(struct rq *rq, struct task_struct *p, s64 delta_exec);
+@@ -5925,6 +5928,8 @@ static void attach_entity_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *s
+ 	else
+ 		se->avg.load_sum = 1;
+ 
++	trace_android_rvh_attach_entity_load_avg(cfs_rq, se);
++
+ 	enqueue_load_avg(cfs_rq, se);
+ 	cfs_rq->avg.util_avg += se->avg.util_avg;
+ 	cfs_rq->avg.util_sum += se->avg.util_sum;
+@@ -5948,6 +5953,8 @@ static void attach_entity_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *s
+  */
+ static void detach_entity_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *se)
+ {
++	trace_android_rvh_detach_entity_load_avg(cfs_rq, se);
++
+ 	dequeue_load_avg(cfs_rq, se);
+ 	__update_sa(&cfs_rq->avg, util, -se->avg.util_avg, -se->avg.util_sum);
+ 	__update_sa(&cfs_rq->avg, runnable, -se->avg.runnable_avg, -se->avg.runnable_sum);
+@@ -5965,6 +5972,15 @@ static inline void util_est_update(struct sched_entity *se)
+ {
+ 	unsigned int ewma, dequeued, last_ewma_diff;
+ 
++	if (entity_is_task(se)) {
++		struct cfs_rq *cfs_rq = &rq_of(cfs_rq_of(se))->cfs;
++		int ret = 0;
++
++		trace_android_rvh_util_est_update(cfs_rq, task_of(se), true, &ret);
++		if (ret)
++			return;
++	}
++
+ 	if (!sched_feat(UTIL_EST))
+ 		return;
+ 
+@@ -6056,6 +6072,8 @@ static inline void update_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *s
+ 	decayed  = update_cfs_rq_load_avg(now, cfs_rq);
+ 	decayed |= propagate_entity_load_avg(se);
+ 
++	trace_android_rvh_update_load_avg(now, cfs_rq, se);
++
+ 	if (!se->avg.last_update_time && (flags & DO_ATTACH)) {
+ 
+ 		/*
+@@ -6116,6 +6134,8 @@ static void remove_entity_load_avg(struct sched_entity *se)
+ 
+ 	sync_entity_load_avg(se);
+ 
++	trace_android_rvh_remove_entity_load_avg(cfs_rq, se);
++
+ 	raw_spin_lock_irqsave(&cfs_rq->removed.lock, flags);
+ 	++cfs_rq->removed.nr;
+ 	cfs_rq->removed.util_avg	+= se->avg.util_avg;
+@@ -6200,11 +6220,16 @@ static inline int util_fits_cpu(unsigned long util,
+ {
+ 	unsigned long capacity = capacity_of(cpu);
+ 	unsigned long capacity_orig;
+-	bool fits, uclamp_max_fits;
++	bool fits = false, uclamp_max_fits, done = false;
+ 
+ 	/*
+ 	 * Check if the real util fits without any uclamp boost/cap applied.
+ 	 */
++	trace_android_rvh_util_fits_cpu(util, uclamp_min, uclamp_max, cpu, &fits, &done);
++
++	if (done)
++		return fits;
++
+ 	fits = fits_capacity(util, capacity);
+ 
+ 	if (!uclamp_is_used())
+@@ -8204,6 +8229,7 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
+ 	struct sched_entity *se = &p->se;
+ 	struct cfs_rq *cfs_rq = &rq->cfs;
+ 	unsigned long weight;
++	int should_iowait_boost;
+ 	bool curr;
+ 
+ 	if (task_is_throttled(p) && enqueue_throttled_task(p))
+@@ -8220,6 +8246,9 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
+ 
+ 	update_curr_eevdf(cfs_rq);
+ 
++	should_iowait_boost = p->in_iowait;
++	trace_android_rvh_set_iowait(p, rq, &should_iowait_boost);
++
+ 	if (flags & ENQUEUE_DELAYED) {
+ 		requeue_delayed_task(cfs_rq, se);
+ 		return;
+@@ -8233,7 +8262,7 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
+ 	 * utilization updates, so do it here explicitly with the IOWAIT flag
+ 	 * passed.
+ 	 */
+-	if (p->in_iowait)
++	if (should_iowait_boost)
+ 		cpufreq_update_util(rq, SCHED_CPUFREQ_IOWAIT);
+ 
+ 	curr = (cfs_rq->curr == se);
+@@ -8367,6 +8396,12 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)
+ 
+ 	dequeue_hierarchy(p, flags);
+ 
++	if (!task_sleep) {
++		int ret = 0;
++
++		trace_android_rvh_util_est_update(cfs_rq, p, false, &ret);
++	}
++
+ 	if (sched_feat(PLACE_REL_DEADLINE) && !task_sleep) {
+ 		se->deadline -= se->vruntime;
+ 		se->rel_deadline = 1;
+@@ -10197,6 +10232,7 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f
+ 	struct task_struct *donor = rq->donor;
+ 	struct sched_entity *nse, *se = &donor->se, *pse = &p->se;
+ 	struct cfs_rq *cfs_rq = &rq->cfs;
++	bool preempt = false, ignore = false;
+ 	int cse_is_idle, pse_is_idle;
+ 
+ 	/*
+@@ -10265,6 +10301,13 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f
+ 	if (pse->sched_delayed)
+ 		goto update;
+ 
++	trace_android_rvh_check_preempt_wakeup_fair(rq, p, &preempt, &ignore,
++						    wake_flags, se, pse);
++	if (preempt)
++		goto preempt;
++	if (ignore)
++		goto update;
++
+ 	/*
+ 	 * If @p has a shorter slice than current and @p is eligible, override
+ 	 * current's slice protection in order to allow preemption.
+@@ -11611,6 +11654,8 @@ static bool __update_blocked_fair(struct rq *rq, bool *done)
+ 	struct cfs_rq *cfs_rq, *pos;
+ 	bool decayed = false;
+ 
++	trace_android_rvh_update_blocked_fair(rq);
++
+ 	/*
+ 	 * Iterates the task_group tree in a bottom up fashion, see
+ 	 * list_add_leaf_cfs_rq() for details.
+diff --git a/kernel/sched/rt.c b/kernel/sched/rt.c
+index f67c013..75dbe64 100644
+--- a/kernel/sched/rt.c
++++ b/kernel/sched/rt.c
+@@ -1532,7 +1532,7 @@ static int find_lowest_rq(struct task_struct *task);
+  * task is likely to block preemptions soon because it is a
+  * ksoftirq thread that is handling softirqs.
+  */
+-static bool cpu_busy_with_softirqs(int cpu)
++bool cpu_busy_with_softirqs(int cpu)
+ {
+ 	u32 softirqs = per_cpu(active_softirqs, cpu) |
+ 		       __cpu_softirq_pending(cpu);
+@@ -1544,11 +1544,7 @@ bool local_rt_runnable(void)
+ {
+ 	return sched_rt_runnable(this_rq());
+ }
+-#else
+-static bool cpu_busy_with_softirqs(int cpu)
+-{
+-	return false;
+-}
++EXPORT_SYMBOL_GPL(cpu_busy_with_softirqs);
+ #endif /* CONFIG_RT_SOFTIRQ_AWARE_SCHED */
+ 
+ static bool rt_task_fits_cpu(struct task_struct *p, int cpu)
+@@ -1761,6 +1757,7 @@ static inline void set_next_task_rt(struct rq *rq, struct task_struct *p, enum s
+ 	 */
+ 	if (rq->donor->sched_class != &rt_sched_class)
+ 		update_rt_rq_load_avg(rq_clock_pelt(rq), rq, 0);
++	trace_android_rvh_update_rt_rq_load_avg(rq_clock_pelt(rq), rq, p, 0);
+ 
+ 	rt_queue_push_tasks(rq);
+ }
+@@ -1821,6 +1818,7 @@ static void put_prev_task_rt(struct rq *rq, struct task_struct *p, struct task_s
+ 	update_curr_rt(rq);
+ 
+ 	update_rt_rq_load_avg(rq_clock_pelt(rq), rq, 1);
++	trace_android_rvh_update_rt_rq_load_avg(rq_clock_pelt(rq), rq, p, 1);
+ 
+ 	if (task_is_blocked(p))
+ 		return;
+@@ -2642,6 +2640,7 @@ static void task_tick_rt(struct rq *rq, struct task_struct *p, int queued)
+ 
+ 	update_curr_rt(rq);
+ 	update_rt_rq_load_avg(rq_clock_pelt(rq), rq, 1);
++	trace_android_rvh_update_rt_rq_load_avg(rq_clock_pelt(rq), rq, p, 1);
+ 
+ 	watchdog(rq, p);
+ 
+diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
+index d46d4e1..eb8355a 100644
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -4387,3 +4387,12 @@ static inline void sched_push_current_non_preferred_cpu(struct rq *rq) { }
+ #endif
+ 
+ #endif /* _KERNEL_SCHED_SCHED_H */
++
++#ifdef CONFIG_RT_SOFTIRQ_AWARE_SCHED
++extern bool cpu_busy_with_softirqs(int cpu);
++#else
++static inline bool cpu_busy_with_softirqs(int cpu)
++{
++	return false;
++}
++#endif /* CONFIG_RT_SOFTIRQ_AWARE_SCHED */
+diff --git a/kernel/sched/syscalls.c b/kernel/sched/syscalls.c
+index 04d3eba..3566bbf 100644
+--- a/kernel/sched/syscalls.c
++++ b/kernel/sched/syscalls.c
+@@ -323,6 +323,12 @@ static int uclamp_validate(struct task_struct *p,
+ {
+ 	unsigned int util_min = p->uclamp_req[UCLAMP_MIN].value;
+ 	unsigned int util_max = p->uclamp_req[UCLAMP_MAX].value;
++	bool done = false;
++	int ret = 0;
++
++	trace_android_vh_uclamp_validate(p, attr, &ret, &done);
++	if (done)
++		return ret;
+ 
+ 	if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP_MIN) {
+ 		util_min = attr->sched_util_min;
+diff --git a/kernel/sched/vendor_hooks.c b/kernel/sched/vendor_hooks.c
+index 3354b55..7e046fd 100644
+--- a/kernel/sched/vendor_hooks.c
++++ b/kernel/sched/vendor_hooks.c
+@@ -17,13 +17,16 @@
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_account_irq);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_after_dequeue_task);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_after_enqueue_task);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_attach_entity_load_avg);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_build_perf_domains);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_can_migrate_task);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_check_preempt_tick);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_check_preempt_wakeup_fair);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_cpu_overutilized);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_dequeue_entity);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_dequeue_task);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_dequeue_task_fair);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_detach_entity_load_avg);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_do_sched_yield);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_enqueue_entity);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_enqueue_task);
+@@ -37,7 +40,9 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_get_nohz_timer_target);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_migrate_queued_task);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_new_task_stats);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_place_entity);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_post_init_entity_util_avg);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_prepare_prio_fork);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_remove_entity_load_avg);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_rtmutex_prepare_setprio);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_rto_next_cpu);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_sched_balance_find_src_group);
+@@ -59,22 +64,30 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_select_task_rq_fair);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_select_task_rq_rt);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_set_cpus_allowed_by_task);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_set_cpus_allowed_ptr);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_set_iowait);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_set_task_comm);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_set_task_cpu);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_set_user_nice_locked);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_setscheduler);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_setscheduler_prio);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_tick_entry);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_try_to_wake_up);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_try_to_wake_up_success);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_ttwu_cond);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_uclamp_eff_get);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_update_blocked_fair);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_update_cpu_capacity);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_update_load_avg);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_update_load_avg_blocked_se);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_update_load_avg_cfs_rq);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_update_load_avg_se);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_update_misfit_status);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_update_rq_clock_pelt);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_update_rt_rq_load_avg);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_update_rt_rq_load_avg_internal);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_update_thermal_stats);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_util_est_update);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_util_fits_cpu);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_wake_up_new_task);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_build_sched_domains);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_do_wake_up_sync);
+@@ -85,5 +98,6 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_jiffies_update);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_scheduler_tick);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_set_wake_flags);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_setscheduler_uclamp);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_uclamp_validate);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_update_topology_flags_workfn);
+ /* keep-sorted end */
