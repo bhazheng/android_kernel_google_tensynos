@@ -364,7 +364,7 @@ static unsigned long _exynos_devfreq_get_freq(unsigned int devfreq_type)
 		return 0;
 	}
 
-	if (data->clk)
+	if (data->clk || data->use_acpm)
 		freq = data->old_freq;
 	else
 		freq = cal_dfs_get_rate(data->dfs_id);
