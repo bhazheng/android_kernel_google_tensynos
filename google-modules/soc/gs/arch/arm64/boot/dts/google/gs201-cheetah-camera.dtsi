@@ -185,7 +185,7 @@
 		target-path = "/";
 		__overlay__ {
 			/* REAR CAMERA NAGUAL */
-			sensor0: sensor@0 {
+			sensor0: sensor-0 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -284,7 +284,7 @@
 			};
 
 			/* FRONT CAMERA DOKKAEBI */
-			sensor1: sensor@1 {
+			sensor1: sensor-1 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -368,7 +368,7 @@
 			};
 
 			/* REAR ULTRA WIDE CAMERA SANDWORM */
-			sensor2: sensor@2 {
+			sensor2: sensor-2 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -452,7 +452,7 @@
 			};
 
 			/* REAR Folded Tele Camera KRAKEN */
-			sensor3: sensor@3 {
+			sensor3: sensor-3 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -538,7 +538,7 @@
 			};
 
 			/* EEPROM GARGOYLE for NAGUAL*/
-			eeprom0: eeprom@0 {
+			eeprom0: eeprom-0 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -582,7 +582,7 @@
 			};
 
 			/* EEPROM SMAUG for DOKKAEBI */
-			eeprom1: eeprom@1 {
+			eeprom1: eeprom-1 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -619,7 +619,7 @@
 			};
 
 			/* EEPROM SMAUG for SANDWORM */
-			eeprom2: eeprom@2 {
+			eeprom2: eeprom-2 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -656,7 +656,7 @@
 			};
 
 			/* EEPROM JOTNAR for KRAKEN*/
-			eeprom3: eeprom@3 {
+			eeprom3: eeprom-3 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -707,7 +707,7 @@
 			};
 
 			/* Actuator SLENDERMAN for NAGUAL*/
-			actuator0: actuator@0 {
+			actuator0: actuator-0 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -754,7 +754,7 @@
 			};
 
 			/* Actuator JOTNAR for KRAKEN */
-			actuator1: actuator@1 {
+			actuator1: actuator-1 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -808,7 +808,7 @@
 			};
 
 			/* Actuator SLENDERMAN for SANDWORM*/
-			actuator2: actuator@2 {
+			actuator2: actuator-2 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -855,7 +855,7 @@
 			};
 
 			/* Ois GARGOYLE for NAGUAL*/
-			ois0: ois@0 {
+			ois0: ois-0 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -909,7 +909,7 @@
 			};
 
 			/* Ois JOTNAR for KRAKEN */
-			ois1: ois@1 {
+			ois1: ois-1 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */
@@ -962,7 +962,7 @@
 				i2c-lock-group-id = <3>;
 			};
 
-			flash0: flash@0 {
+			flash0: flash-0 {
 				compatible = "google,lwis-i2c-device";
 
 				/* Device node name */

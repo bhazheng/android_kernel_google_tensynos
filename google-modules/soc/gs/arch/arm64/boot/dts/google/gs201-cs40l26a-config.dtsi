@@ -19,7 +19,7 @@
 &aoc_snd_card {
 	clks {
 		sys {
-			sys@cs40l26_codec {
+			sys-cs40l26_codec {
 				comp = <&cs40l26_codec>;
 				src = "BCLK";
 				/* clk id */
@@ -99,7 +99,7 @@
 
 		status = "okay";
 
-		cs40l26_codec: cs40l26_codec@snd {
+		cs40l26_codec: cs40l26_codec {
 			#sound-dai-cells = <1>;
 			compatible = "cs40l26-codec";
 			status = "okay";

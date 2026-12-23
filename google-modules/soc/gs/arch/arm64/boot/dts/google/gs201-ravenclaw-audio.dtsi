@@ -36,7 +36,7 @@
 &aoc_snd_card {
 	clks {
 		sys {
-			sys@cs35l41_l {
+			sys-cs35l41_l {
 				comp = <&cs35l41_l>;
 				src = "BCLK";
 				/* clk id */
@@ -49,7 +49,7 @@
 				out_mul = <1>;
 			};
 
-			sys@cs35l41_r {
+			sys-cs35l41_r {
 				comp = <&cs35l41_r>;
 				src = "BCLK";
 				/* clk id */

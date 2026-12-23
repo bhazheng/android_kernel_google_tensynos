@@ -9,7 +9,10 @@
 #include <dt-bindings/thermal/thermal.h>
 
 &acpm_mfd_bus1 {
+	#address-cells = <1>;
+	#size-cells = <0>;
 	s2mpg13mfd@2f {
+		reg = <0x2f>;
 		gs201_tm1: gs201_spmic_tm1 {
 			compatible = "google,s2mpg13-spmic-thermal";
 			#thermal-sensor-cells = <1>;

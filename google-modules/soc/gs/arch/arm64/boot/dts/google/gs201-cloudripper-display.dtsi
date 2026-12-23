@@ -10,10 +10,7 @@
 #include "gs201-cheetah-display-constants.dtsi"
 
 &drmdsim0 {
-	#address-cells = <1>;
-	#size-cells = <0>;
-
-	panel@0 {
+	panel-0 {
 		compatible = "samsung,s6e3hc2-fhd";
 		label = "samsung-s6e3hc2-fhd";
 		channel = <0>;
@@ -24,7 +21,7 @@
 		vci-supply = <&m_ldo27_reg>;
 		vddi-supply = <&m_ldo24_reg>;
 	};
-	panel@1 {
+	panel-1 {
 		compatible = "samsung,emul";
 		label = "samsung-emul";
 		channel = <0>;
@@ -35,11 +32,9 @@
 };
 
 &drmdsim1 {
-	#address-cells = <1>;
-	#size-cells = <0>;
 	status = "okay";
 
-	panel@0 {
+	panel-0 {
 		compatible = "samsung,s6e3hc3";
 		label = "samsung-s6e3hc3";
 		channel = <0>;
@@ -52,7 +47,7 @@
 		vci-supply = <&s_ldo6_reg>;
 		vddi-supply = <&s_bucka_reg>;
 	};
-	panel@1 {
+	panel-1 {
 		compatible = "samsung,emul";
 		label = "samsung-emul";
 		channel = <0>;
@@ -60,7 +55,7 @@
 		/* reset, power */
 		reset-gpios = <&gpp23 0 GPIO_ACTIVE_HIGH>;
 	};
-	panel@2 {
+	panel-2 {
 		compatible = "samsung,s6e3fc3-p10";
 		label = "sdc-s6e3fc3-p10";
 		channel = <0>;
@@ -70,7 +65,7 @@
 		vci-supply = <&s_ldo6_reg>;
 		vddi-supply = <&s_bucka_reg>;
 	};
-	panel@3 {
+	panel-3 {
 		compatible = "samsung,s6e3hc3-c10";
 		label = "sdc-s6e3hc3-c10";
 		channel = <0>;
@@ -82,7 +77,7 @@
 		vci-supply = <&s_ldo6_reg>;
 		vddi-supply = <&s_bucka_reg>;
 	};
-	panel@4 {
+	panel-4 {
 		compatible = "samsung,s6e3hc4";
 		label = "sdc-s6e3hc4";
 		channel = <0>;
@@ -94,7 +89,7 @@
 		vci-supply = <&s_ldo6_reg>;
 		vddi-supply = <&s_bucka_reg>;
 	};
-	panel@5 {
+	panel-5 {
 		compatible = "boe,nt37290";
 		label = "boe-nt37290";
 		channel = <0>;
