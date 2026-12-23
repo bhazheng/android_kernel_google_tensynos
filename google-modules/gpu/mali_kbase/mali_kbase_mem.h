@@ -1817,6 +1817,7 @@ static inline dma_addr_t kbase_dma_addr_as_priv(struct page *p)
 
 static inline void kbase_clear_dma_addr_as_priv(struct page *p)
 {
+	set_page_private(p, 0);
 }
 
 static inline struct kbase_page_metadata *kbase_page_private(struct page *p)
