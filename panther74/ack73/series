@@ -69,3 +69,4 @@
 0069-soc-google-check-scheduler-hook-prototypes-across-files.patch
 0070-soc-google-follow-flat-EEVDF-selection-and-donor-priority.patch
 0071-soc-google-respect-ACK-proxy-execution-in-RT-placement.patch
+0072-soc-google-skip-detached-RT-load-on-repeat-migration.patch
