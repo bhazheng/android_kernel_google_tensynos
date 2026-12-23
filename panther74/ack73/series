@@ -61,3 +61,6 @@
 0061-arm64-dts-gs201-simplify-single-USB-C-graph-endpoints.patch
 0062-pinctrl-samsung-implement-get_direction-and-clean-me.patch
 0063-gs201-clean-early-boot-cpufreq-memlat-of-cpm-and-fg.patch
+0064-gs201-fix-spi-cs-gpio-pinctrl-get-direction-and-s2mp.patch
+0065-sched-expand-task_struct-vendor-data-array-for-GS201.patch
+0066-soc-google-vh-adapt-vh_sched-sched_tp-pixel_em-and-p.patch

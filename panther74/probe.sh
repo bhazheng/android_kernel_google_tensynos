@@ -79,10 +79,12 @@ case "$1" in
       make O=out gs201_defconfig
     fi
     if [[ $version == 7.3.2 ]]; then
-      # ACK still supports C Binder. Defer the donor's scheduler ABI changes.
+      # ACK still supports C Binder; enable full GS201 vendor scheduler + Pixel EM parity.
       scripts/config --file out/.config --set-str LOCALVERSION '-panther73-dev' \
         -d RUST -d ANDROID_BINDER_IPC_RUST -e ANDROID_BINDER_IPC \
-        -d VH_SCHED -d PIXEL_EM -d RVH_SCHED_LIB -d VH_PRIO_INHERITANCE
+        -m VH_SCHED -m PIXEL_EM -m VH_PREEMPTIRQ_TRACEPOINTS \
+        -e RVH_SCHED_LIB -e USE_VENDOR_GROUP_UTIL -e USE_GROUP_THROTTLE \
+        -d VH_PRIO_INHERITANCE
       if [[ -d drivers/kernelsu ]]; then
         scripts/config --file out/.config -e KSU -e KPROBES -e OVERLAY_FS -e EXT4_FS \
           -d KSU_SAMSUNG_KDP -d KSU_SAMSUNG_RKP -d KSU_SAMSUNG_DEFEX -d KSU_SAMSUNG_NO_PATCH_TEXT
@@ -137,7 +139,8 @@ case "$1" in
         test -f out/usr/include/linux/unistd.h || { echo "Missing UAPI unistd.h for KSU preinit"; exit 1; }
         test -f out/security/selinux/flask.h || { echo "Missing generated security/selinux/flask.h"; exit 1; }
       fi
-      for option in GS_ACPM EXYNOS_GS_COMMON_CLK SAMSUNG_IOMMU SCSI_UFS_EXYNOS_GS; do
+      for option in GS_ACPM EXYNOS_GS_COMMON_CLK SAMSUNG_IOMMU SCSI_UFS_EXYNOS_GS \
+        VH_SCHED PIXEL_EM VH_PREEMPTIRQ_TRACEPOINTS; do
         grep -Ex "CONFIG_$option=[ym]" out/.config || { echo "Missing $option"; exit 1; }
       done
       for rev in a0 b0 b0_v2-ipop; do
