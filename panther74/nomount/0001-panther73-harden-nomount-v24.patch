@@ -1,0 +1,143 @@
+diff --git a/kernel/src/Makefile b/kernel/src/Makefile
+index 8c498c4..3477d2b 100644
+--- a/kernel/src/Makefile
++++ b/kernel/src/Makefile
+@@ -18,7 +18,7 @@ ccflags-y += -DNOMOUNT_COMMIT_COUNT=\"$(NOMOUNT_COMMITS)\"
+ endif
+ 
+ obj-$(CONFIG_NOMOUNT) += nomount.o
+-ccflags-y += -std=gnu11 -Wno-declaration-after-statement -O3 -fno-stack-protector
++ccflags-y += -std=gnu11 -Wno-declaration-after-statement -O3
+ 
+ ifeq ($(shell grep -qE '\(\*[[:space:]]*__get\)' $(srctree)/include/linux/xattr.h 2>/dev/null && echo 1 || echo 0),1)
+ ccflags-y += -DNM_HAS_XATTR__GET
+diff --git a/kernel/src/nomount.c b/kernel/src/nomount.c
+index 4dbf2ae..9e0a272 100644
+--- a/kernel/src/nomount.c
++++ b/kernel/src/nomount.c
+@@ -9,8 +9,14 @@
+ #include <linux/vmalloc.h>
+ #include <asm/ioctls.h>
+ #include <linux/security.h>
++#include <linux/reboot.h>
+ #include "nomount.h"
+ 
++bool nm_is_virtual_inode(const struct inode *inode)
++{
++    return inode && (inode->i_op == &nm_file_iops || inode->i_op == &nm_dir_iops);
++}
++
+ /*** Helpers ***/
+ 
+ /** UID gating **/
+@@ -786,7 +792,12 @@ static loff_t nm_hijacked_dir_llseek(struct file *file, loff_t offset, int whenc
+         return file->f_pos;
+     if (whence == SEEK_SET && nm_is_virtual_pos(offset))
+         return default_llseek(file, offset, whence);
+-    return nm_get_nm_fop(file->f_op)->orig_fop->llseek(file, offset, whence);
++    {
++        struct nm_dir_ops *nm_fop = nm_get_nm_fop(file->f_op);
++        if (nm_fop && nm_fop->orig_fop && nm_fop->orig_fop->llseek)
++            return nm_fop->orig_fop->llseek(file, offset, whence);
++        return default_llseek(file, offset, whence);
++    }
+ }
+ 
+ static int nm_hijacked_iterate_dir(struct file *file, struct dir_context *ctx)
+@@ -1406,7 +1417,6 @@ static int nm_xattr_set(const struct xattr_handler *handler, IDMAP_ARG struct de
+ static int nm_shutdown_sync_fs(struct super_block *sb, int wait)
+ {
+     struct nm_sop *nm_sop = nm_get_nm_sop(smp_load_acquire(&sb->s_op));
+-    if (current->pid == 1) nm_shutdown_release();
+     if (nm_sop && nm_sop->orig_sop && nm_sop->orig_sop->sync_fs)
+         return nm_sop->orig_sop->sync_fs(sb, wait);
+     return 0;
+@@ -1673,13 +1683,16 @@ static void nm_hijack_dentry_ops(struct inode *dir, struct dentry *dentry, bool
+                 iop->fake_dops = *orig;
+                 iop->fake_dops.d_revalidate = nm_d_revalidate_fn;
+                 smp_store_release(&iop->orig_dops, orig);
++                current_orig = orig;
+             } else {
+-                while (smp_load_acquire(&iop->orig_dops) == NM_DOP_INITIALIZING) cpu_relax();
++                while ((current_orig = smp_load_acquire(&iop->orig_dops)) == NM_DOP_INITIALIZING) cpu_relax();
+             }
+         }
+-        new_flags = dentry->d_flags | DCACHE_OP_REVALIDATE;
+-        dentry->d_op = &iop->fake_dops;
+-        smp_store_release(&dentry->d_flags, new_flags);
++        if (likely(current_orig == orig)) {
++            new_flags = dentry->d_flags | DCACHE_OP_REVALIDATE;
++            dentry->d_op = &iop->fake_dops;
++            smp_store_release(&dentry->d_flags, new_flags);
++        }
+     }
+ 
+     spin_unlock(&dentry->d_lock);
+@@ -2946,8 +2959,15 @@ static int nm_key_preparse(struct key_preparsed_payload *prep)
+         if (unlikely(kp.flags || kp.total_size < sizeof(struct nm_payload))) return -EINVAL;
+         user_addr = kp.user_addr;
+         total_size = kp.total_size;
+-    } else if (prep->datalen == 8) user_addr = *(u64 *)prep->data;
+-    else if (prep->datalen == 4) user_addr = *(u32 *)prep->data;
++    } else if (prep->datalen == 8) {
++        u64 addr64;
++        memcpy(&addr64, prep->data, sizeof(addr64));
++        user_addr = addr64;
++    } else if (prep->datalen == 4) {
++        u32 addr32;
++        memcpy(&addr32, prep->data, sizeof(addr32));
++        user_addr = addr32;
++    }
+     else return -EINVAL;
+     if (user_addr) nm_process_payload(user_addr, total_size);
+     return -ECANCELED;
+@@ -2967,6 +2987,17 @@ static struct key_type nm_key_type = {
+ static struct kobject *mod_kobj_parent_backup;
+ #endif
+ 
++static int nm_reboot_notify(struct notifier_block *nb, unsigned long action, void *data)
++{
++    if (action == SYS_RESTART || action == SYS_HALT || action == SYS_POWER_OFF)
++        nm_shutdown_release();
++    return NOTIFY_DONE;
++}
++
++static struct notifier_block nm_reboot_nb = {
++    .notifier_call = nm_reboot_notify,
++};
++
+ static int __init nomount_init(void)
+ {
+     int ret = register_key_type(&nm_key_type);
+@@ -2978,6 +3009,7 @@ static int __init nomount_init(void)
+         mod_kobj_parent_backup = THIS_MODULE->mkobj.kobj.parent;
+         kobject_del(&THIS_MODULE->mkobj.kobj);
+ #endif
++        register_reboot_notifier(&nm_reboot_nb);
+         get_random_bytes(&nm_name_salt, sizeof(nm_name_salt));
+         nm_info("Loaded successfully, version %s\n", NOMOUNT_VERSION);
+     }
+@@ -2991,8 +3023,9 @@ static void __exit nomount_exit(void)
+         int ret = kobject_add(&THIS_MODULE->mkobj.kobj, mod_kobj_parent_backup, "%s", THIS_MODULE->name);
+         nm_debug("kobject_add ret: %d\n", ret);
+         if (ret) nm_err("kobject_add failed at exit: %d\n", ret);
+-	}
++    }
+ #endif
++    unregister_reboot_notifier(&nm_reboot_nb);
+     unregister_key_type(&nm_key_type);
+     nm_clear_state(NM_CLEAR_UIDS | NM_CLEAR_RULES | NM_CLEAR_EXIT);
+     flush_work(&nm_reclaim_work);
+diff --git a/kernel/src/nomount.h b/kernel/src/nomount.h
+index 4eb7dba..07b0925 100644
+--- a/kernel/src/nomount.h
++++ b/kernel/src/nomount.h
+@@ -515,6 +515,8 @@ static inline bool nm_inode_is_virtual(struct inode *inode) {
+     return inode->i_op == &nm_file_iops || inode->i_op == &nm_dir_iops;
+ }
+ 
++bool nm_is_virtual_inode(const struct inode *inode);
++
+ static bool nm_is_our_dops(struct nm_dir_ops *iop, const struct dentry_operations *dop) {
+     return dop == &nm_dops || (iop && dop == &iop->fake_dops);
+ }

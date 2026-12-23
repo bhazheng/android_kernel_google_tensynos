@@ -60,3 +60,4 @@
 0060-arm64-dts-gs201-remove-unused-child-address-cells.patch
 0061-arm64-dts-gs201-simplify-single-USB-C-graph-endpoints.patch
 0062-pinctrl-samsung-implement-get_direction-and-clean-me.patch
+0063-gs201-clean-early-boot-cpufreq-memlat-of-cpm-and-fg.patch

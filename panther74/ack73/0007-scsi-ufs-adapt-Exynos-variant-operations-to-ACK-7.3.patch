@@ -5,7 +5,7 @@ Subject: [PATCH 07/38] scsi: ufs: adapt Exynos variant operations to ACK 7.3
 
 
 diff --git a/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c b/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c
-index 0b49932..a843f01 100644
+index 0b49932..836979d 100644
 --- a/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c
 +++ b/google-modules/soc/gs/drivers/scsi/ufs/ufs-exynos.c
 @@ -295,7 +295,7 @@ static void exynos_ufs_fit_aggr_timeout(struct exynos_ufs *ufs)
@@ -36,17 +36,22 @@ index 0b49932..a843f01 100644
  					struct ufs_pa_layer_attr *pwr_req)
  {
  	struct exynos_ufs *ufs = to_exynos_ufs(hba);
-@@ -738,9 +746,6 @@ static int exynos_ufs_pwr_change_notify(struct ufs_hba *hba,
+@@ -738,8 +746,12 @@ static int exynos_ufs_pwr_change_notify(struct ufs_hba *hba,
  		if (!IS_C_STATE_ON(ufs) || ufs->h_state != H_REQ_BUSY)
  			PRINT_STATES(ufs);
  
 -		/* Set PMC parameters to be requested */
 -		exynos_ufs_init_pmc_req(hba, pwr_max, pwr_req);
--
++		if (pwr_req) {
++			act_pmd->gear = min_t(u8, pwr_req->gear_rx, pwr_req->gear_tx);
++			act_pmd->lane = min_t(u8, pwr_req->lane_rx, pwr_req->lane_tx);
++			act_pmd->mode = pwr_req->pwr_rx;
++			act_pmd->hs_series = pwr_req->hs_rate;
++		}
+ 
  		/* cal */
  		ufs->cal_param.pmd = act_pmd;
- 		ret = ufs_call_cal(ufs, 0, ufs_cal_pre_pmc);
-@@ -969,6 +974,7 @@ static struct ufs_hba_variant_ops exynos_ufs_ops = {
+@@ -969,6 +981,7 @@ static struct ufs_hba_variant_ops exynos_ufs_ops = {
  	.setup_clocks = exynos_ufs_setup_clocks,
  	.hce_enable_notify = exynos_ufs_hce_enable_notify,
  	.link_startup_notify = exynos_ufs_link_startup_notify,
@@ -55,7 +60,7 @@ index 0b49932..a843f01 100644
  	.setup_xfer_req = exynos_ufs_set_nexus_t_xfer_req,
  	.setup_task_mgmt = exynos_ufs_set_nexus_t_task_mgmt,
 diff --git a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c
-index cf398e8..1a9d7c5 100644
+index cf398e8..4531917 100644
 --- a/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c
 +++ b/google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel-crypto.c
 @@ -22,7 +22,7 @@
@@ -76,7 +81,7 @@ index cf398e8..1a9d7c5 100644
  {
  	#define DOORBELL_CLR_WARN_US		(5 * 1000 * 1000) /* 5 secs */
  	#define	DEFAULT_IO_TIMEOUT		(msecs_to_jiffies(20))
-@@ -70,9 +70,13 @@ static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
+@@ -70,9 +70,14 @@ static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
  	u32 tr_doorbell;
  	ktime_t start;
  	unsigned long flags;
@@ -84,6 +89,7 @@ index cf398e8..1a9d7c5 100644
  
 -	if (atomic_inc_return(&hba->scsi_block_reqs_cnt) == 1)
 -		scsi_block_requests(hba->host);
++	mutex_lock(&hba->host->scan_mutex);
 +	/* No I/O can be issued before SCSI allocates the tag set. */
 +	if (hba->host->tag_set.tags) {
 +		blk_mq_quiesce_tagset(&hba->host->tag_set);
@@ -92,7 +98,7 @@ index cf398e8..1a9d7c5 100644
  
  	down_write(&hba->clk_scaling_lock);
  
-@@ -99,13 +103,14 @@ static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
+@@ -99,13 +104,15 @@ static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
  
  	spin_unlock_irqrestore(hba->host->host_lock, flags);
  	ufshcd_release(hba);
@@ -107,10 +113,11 @@ index cf398e8..1a9d7c5 100644
 -		scsi_unblock_requests(hba->host);
 +	if (quiesced && hba->host->tag_set.tags)
 +		blk_mq_unquiesce_tagset(&hba->host->tag_set);
++	mutex_unlock(&hba->host->scan_mutex);
  }
  
  static int pixel_ufs_keyslot_program(struct blk_crypto_profile *profile,
-@@ -124,13 +129,13 @@ static int pixel_ufs_keyslot_program(struct blk_crypto_profile *profile,
+@@ -124,13 +131,13 @@ static int pixel_ufs_keyslot_program(struct blk_crypto_profile *profile,
  	 * This hardware doesn't allow any encrypted I/O at all while a keyslot
  	 * is being modified.
  	 */
@@ -127,7 +134,7 @@ index cf398e8..1a9d7c5 100644
  
  	return err;
  }
-@@ -149,13 +154,13 @@ static int pixel_ufs_keyslot_evict(struct blk_crypto_profile *profile,
+@@ -149,13 +156,13 @@ static int pixel_ufs_keyslot_evict(struct blk_crypto_profile *profile,
  	 * This hardware doesn't allow any encrypted I/O at all while a keyslot
  	 * is being modified.
  	 */
@@ -143,7 +150,7 @@ index cf398e8..1a9d7c5 100644
  
  	return err;
  }
-@@ -425,9 +430,14 @@ void pixel_ufs_crypto_resume(struct ufs_hba *hba)
+@@ -425,9 +432,14 @@ void pixel_ufs_crypto_resume(struct ufs_hba *hba)
  
  /* Configure inline encryption (or decryption) on requests that require it. */
  static void pixel_ufs_crypto_fill_prdt(void *unused, struct ufs_hba *hba,

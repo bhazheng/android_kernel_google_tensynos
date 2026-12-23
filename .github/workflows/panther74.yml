@@ -95,6 +95,8 @@ jobs:
           else
             bash panther74/apply-ack73.sh linux
             cp -a ksu linux/KernelSU-Next
+            git -c core.autocrlf=false -C linux/KernelSU-Next apply --check ../../panther74/ksu/0001-panther73-harden-preinit-and-adb-root.patch
+            git -c core.autocrlf=false -C linux/KernelSU-Next apply ../../panther74/ksu/0001-panther73-harden-preinit-and-adb-root.patch
             ln -s ../KernelSU-Next/kernel linux/drivers/kernelsu
             for hf in linux/KernelSU-Next/kernel/compat/samsung_kdp.c \
                       linux/KernelSU-Next/kernel/sulog/event.c \
@@ -115,6 +117,8 @@ jobs:
             git -c core.autocrlf=false -C linux apply --check ../panther74/susfs/50_add_susfs_in_ack-7.3.patch
             git -c core.autocrlf=false -C linux apply ../panther74/susfs/50_add_susfs_in_ack-7.3.patch
             cp -a nomount linux/NoMount
+            git -c core.autocrlf=false -C linux/NoMount apply --check ../../panther74/nomount/0001-panther73-harden-nomount-v24.patch
+            git -c core.autocrlf=false -C linux/NoMount apply ../../panther74/nomount/0001-panther73-harden-nomount-v24.patch
             ln -sfn ../NoMount/kernel/src linux/fs/nomount
             sed -i 's|^NM_REAL_PATH := \$(realpath \$(srctree)/\$(src))\r\?$|NM_REAL_PATH := $(realpath $(src))|' \
               linux/NoMount/kernel/src/Makefile

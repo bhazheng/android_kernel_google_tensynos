@@ -475,7 +475,7 @@ index d697249..5fb12b9 100644
  	drm_modeset_acquire_fini(&ctx);
  
 diff --git a/google-modules/display/samsung/exynos_drm_drv.c b/google-modules/display/samsung/exynos_drm_drv.c
-index 3c74293..35f4a6f 100644
+index 3c74293..b5263a9 100644
 --- a/google-modules/display/samsung/exynos_drm_drv.c
 +++ b/google-modules/display/samsung/exynos_drm_drv.c
 @@ -48,7 +48,6 @@
@@ -588,8 +588,8 @@ index 3c74293..35f4a6f 100644
  			drm_printf(&p, "fence: %s-%s %llu-%llu status:%s\n",
 -				fence->ops ? fence->ops->get_driver_name(fence) : "none",
 -				fence->ops ? fence->ops->get_timeline_name(fence) : "none",
-+				dma_fence_driver_name(fence),
-+				dma_fence_timeline_name(fence),
++				rcu_dereference(dma_fence_driver_name(fence)),
++				rcu_dereference(dma_fence_timeline_name(fence)),
  				fence->context, fence->seqno,
  				dma_fence_get_status_locked(fence) < 0 ? "error" : "active");
 +			rcu_read_unlock();
