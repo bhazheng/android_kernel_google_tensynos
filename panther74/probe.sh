@@ -18,22 +18,26 @@ case "$1" in
       compile "gs201-$rev.dts" base.dtb
       fdtoverlay -i base.dtb -o merged.dtb panther.dtbo
       fdtget merged.dtb / model | grep -Fx 'GS201 PANTHER MP based on GS201'
-      # A shared USI port may have several protocol nodes but only one owner.
-      fdtget -l merged.dtb / > usi-nodes.txt
+      # A shared USI port may have several protocol nodes across / and /usi-*,
+      # but only one owner may be enabled per hardware address.
       declare -A owner=()
       ports=0
-      while read -r node; do
-        [[ $node =~ ^(spi|hsi2c|serial)@([[:xdigit:]]+)$ ]] || continue
-        addr=${BASH_REMATCH[2],,}
-        status=$(fdtget -t s -d okay merged.dtb "/$node" status)
-        [[ $status == okay || $status == ok ]] || continue
-        if [[ -n ${owner[$addr]:-} ]]; then
-          echo "ERROR: $rev enables both ${owner[$addr]} and $node" >&2
-          exit 1
-        fi
-        owner[$addr]=$node
-        ((ports+=1))
-      done < usi-nodes.txt
+      for parent in / /usi-i2c /usi-spi /usi-uart; do
+        fdtget -l merged.dtb "$parent" > usi-nodes.txt 2>/dev/null || continue
+        prefix=${parent%/}
+        while read -r node; do
+          [[ $node =~ ^(spi|hsi2c|serial)@([[:xdigit:]]+)$ ]] || continue
+          addr=${BASH_REMATCH[2],,}
+          status=$(fdtget -t s -d okay merged.dtb "$prefix/$node" status)
+          [[ $status == okay || $status == ok ]] || continue
+          if [[ -n ${owner[$addr]:-} ]]; then
+            echo "ERROR: $rev enables both ${owner[$addr]} and $prefix/$node" >&2
+            exit 1
+          fi
+          owner[$addr]="$prefix/$node"
+          ((ports+=1))
+        done < usi-nodes.txt
+      done
       (( ports > 0 ))
       echo "Verified $rev ($ports active SPI, I2C and serial controllers)"
     done

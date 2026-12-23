@@ -70,3 +70,6 @@
 0070-soc-google-follow-flat-EEVDF-selection-and-donor-priority.patch
 0071-soc-google-respect-ACK-proxy-execution-in-RT-placement.patch
 0072-soc-google-skip-detached-RT-load-on-repeat-migration.patch
+0073-soc-google-debug-snapshot-match-reserved-memory-items.patch
+0074-arm64-dts-gs201-align-node-unit-addresses-with-reg.patch
+0075-arm64-dts-gs201-separate-shared-TMU-syscon-and-USI.patch
