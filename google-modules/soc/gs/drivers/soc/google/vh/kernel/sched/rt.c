@@ -552,7 +552,8 @@ void rvh_set_task_cpu_pixel_mod(void *data, struct task_struct *p, unsigned int 
 	struct vendor_rq_struct *vrq;
 	unsigned long flags;
 
-	if (p->prio >= MAX_RT_PRIO)
+	/* Deadline tasks and detached RT entities have no load to remove here. */
+	if (p->prio < 0 || p->prio >= MAX_RT_PRIO || !p->se.avg.last_update_time)
 		return;
 
 	vrq = get_vendor_rq_struct(cpu_rq(task_cpu(p)));
