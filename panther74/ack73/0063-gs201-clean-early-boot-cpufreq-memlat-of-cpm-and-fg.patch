@@ -108,16 +108,6 @@ index d5af68c..08ff00a 100644
  
  	target_freq = policy->freq_table[index].frequency;
  
-diff --git a/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c b/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
-index b1dd4c4..f4a91d3 100644
---- a/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
-+++ b/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
-@@ -427,4 +427,5 @@ static struct platform_driver gs_memlat_devfreq_root_driver = {
- module_platform_driver(gs_memlat_devfreq_root_driver);
- MODULE_AUTHOR("Wei Wang <wvw@google.com>");
- MODULE_DESCRIPTION("Memory latency driver");
-+MODULE_SOFTDEP("pre: arm-memlat-mon");
- MODULE_LICENSE("GPL");
 diff --git a/google-modules/soc/gs/drivers/phy/samsung/phy-exynos-usbdrd.c b/google-modules/soc/gs/drivers/phy/samsung/phy-exynos-usbdrd.c
 index a043ae8..86e9606 100644
 --- a/google-modules/soc/gs/drivers/phy/samsung/phy-exynos-usbdrd.c
