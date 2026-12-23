@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [panther-7.4-bringup, panther-ack73-compile]
+    branches: [panther-7.4-bringup, panther-7.4-norust, panther-ack73-compile]
 permissions:
   contents: read
 jobs:
@@ -203,12 +203,10 @@ jobs:
           grep -Eq '^CONFIG_CLANG_VERSION=20[0-9]{4}$' logs/resolved.config
           grep -Eq '^CONFIG_LLD_VERSION=20[0-9]{4}$' logs/resolved.config
           grep -Fx 'CONFIG_PAHOLE_VERSION=129' logs/resolved.config
+          grep -Fx 'CONFIG_RUST=y' logs/resolved.config
+          grep -Fx 'CONFIG_RUSTC_CLANG_LLVM_COMPATIBLE=y' logs/resolved.config
           grep -Fx 'CONFIG_CMDLINE_EXTEND=y' logs/resolved.config
-          if [[ ${PANTHER_74_BISECT_BASELINE:-1} != 1 ]]; then
-            grep -Fx 'CONFIG_RUST=y' logs/resolved.config
-            grep -Fx 'CONFIG_RUSTC_CLANG_LLVM_COMPATIBLE=y' logs/resolved.config
-            grep -Fx 'CONFIG_ANDROID_BINDER_IPC_RUST=y' logs/resolved.config
-          fi
+          grep -Fx 'CONFIG_ANDROID_BINDER_IPC_RUST=y' logs/resolved.config
       - name: Compile all Google modules
         id: modules
         shell: bash
