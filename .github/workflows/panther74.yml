@@ -1,4 +1,4 @@
-name: Pixel 7 ACK 7.3 bring-up
+name: Pixel 7 ACK 7.4 bring-up
 on:
   workflow_dispatch:
     inputs:
@@ -15,9 +15,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      ACK: 4361506772cb79730577adc5bab03d340b647dbc
+      ACK: 5838e39b3f68fdf4b3b341c92daba9d5dc3656cd
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 2G
+      RUSTUP_HOME: ${{ github.workspace }}/toolchain/rust/rustup
+      CARGO_HOME: ${{ github.workspace }}/toolchain/rust/cargo
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,11 +70,11 @@ jobs:
         with:
           path: linux/.git
           key: ack-source-${{ env.ACK }}
-      - name: Fetch pinned Android 18 ACK 7.3-lts (7.3.6)
+      - name: Fetch pinned Android 18 ACK 7.4 (android-mainline + v7.4)
         if: ${{ !inputs.upstream74 && steps.ack-cache.outputs.cache-hit != 'true' }}
         run: |
           git init linux
-          git -C linux fetch --depth=1 --no-tags https://android.googlesource.com/kernel/common "$ACK"
+          git -C linux fetch --depth=1 --no-tags https://github.com/bhazheng/android_kernel_google_tensynos.git "$ACK"
       - uses: actions/cache/save@v6
         if: ${{ !inputs.upstream74 && steps.ack-cache.outputs.cache-hit != 'true' }}
         with:
@@ -83,7 +85,7 @@ jobs:
       - name: Prepare GS201 sources
         run: |
           sudo apt-get update
-          sudo apt-get install -y flex bison bc libelf-dev libdw-dev libzstd-dev zlib1g-dev libssl-dev cmake device-tree-compiler ccache zstd patchelf lz4 kmod e2fsprogs cpio
+          sudo apt-get install -y flex bison bc libelf-dev libdw-dev libzstd-dev zlib1g-dev libssl-dev cmake device-tree-compiler ccache zstd patchelf lz4 kmod e2fsprogs cpio libclang-dev
           mkdir logs
           cp -a donor/google-modules linux/
           ln -s . linux/private
@@ -114,8 +116,8 @@ jobs:
             cp panther74/susfs/fs/susfs.c linux/fs/susfs.c
             cp panther74/susfs/include/linux/susfs.h linux/include/linux/susfs.h
             cp panther74/susfs/include/linux/susfs_def.h linux/include/linux/susfs_def.h
-            git -c core.autocrlf=false -C linux apply --check ../panther74/susfs/50_add_susfs_in_ack-7.3.patch
-            git -c core.autocrlf=false -C linux apply ../panther74/susfs/50_add_susfs_in_ack-7.3.patch
+            git -c core.autocrlf=false -C linux apply --check ../panther74/susfs/50_add_susfs_in_ack-7.4.patch
+            git -c core.autocrlf=false -C linux apply ../panther74/susfs/50_add_susfs_in_ack-7.4.patch
             cp -a nomount linux/NoMount
             git -c core.autocrlf=false -C linux/NoMount apply --check ../../panther74/nomount/0001-panther73-harden-nomount-v24.patch
             git -c core.autocrlf=false -C linux/NoMount apply ../../panther74/nomount/0001-panther73-harden-nomount-v24.patch
@@ -127,7 +129,7 @@ jobs:
             grep -Fq 'source "fs/nomount/Kconfig"' linux/fs/Kconfig || \
               awk '/^endmenu/{last=NR} {a[NR]=$0} END{for(i=1;i<=NR;i++){if(i==last) print "source \"fs/nomount/Kconfig\""; print a[i]}}' \
                 linux/fs/Kconfig > linux/fs/Kconfig.tmp && mv linux/fs/Kconfig.tmp linux/fs/Kconfig
-            version=7.3.6
+            version=7.4.0
             touch linux/.scmversion
           fi
           test "$(make -s -C linux kernelversion)" = "$version"
@@ -162,6 +164,28 @@ jobs:
         with:
           path: toolchain/neutron-clang-06092026
           key: neutron-clang-${{ hashFiles('panther74/neutron-clang.sh') }}
+      - uses: actions/cache/restore@v6
+        id: rust-toolchain
+        with:
+          path: toolchain/rust
+          key: rust-1.88.0-bindgen-0.71.1-v1
+      - name: Select Rust 1.88.0 + bindgen 0.71.1
+        shell: bash
+        run: |
+          if [[ ! -x "$CARGO_HOME/bin/rustc" || ! -x "$CARGO_HOME/bin/bindgen" ]]; then
+            mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
+              sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.88.0 -c rust-src
+            "$CARGO_HOME/bin/cargo" install --locked bindgen-cli@0.71.1
+          fi
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          "$CARGO_HOME/bin/rustc" --version | tee -a logs/toolchain.txt
+          "$CARGO_HOME/bin/bindgen" --version | tee -a logs/toolchain.txt
+      - uses: actions/cache/save@v6
+        if: steps.rust-toolchain.outputs.cache-hit != 'true'
+        with:
+          path: toolchain/rust
+          key: rust-1.88.0-bindgen-0.71.1-v1
       - name: Check production Panther overlay
         id: dt
         continue-on-error: true
@@ -183,6 +207,8 @@ jobs:
           grep -Fx 'CONFIG_LLD_VERSION=240000' logs/resolved.config
           grep -Fx 'CONFIG_PAHOLE_VERSION=129' logs/resolved.config
           grep -Eq '^CONFIG_CC_VERSION_TEXT=.*Neutron clang' logs/resolved.config
+          grep -Fx 'CONFIG_RUST=y' logs/resolved.config
+          grep -Fx 'CONFIG_ANDROID_BINDER_IPC_RUST=y' logs/resolved.config
       - name: Compile all Google modules
         id: modules
         shell: bash

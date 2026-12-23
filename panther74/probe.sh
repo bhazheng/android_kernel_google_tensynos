@@ -44,7 +44,7 @@ case "$1" in
     ;;
   build|soc|modules|image)
     version=$(make -s kernelversion)
-    if [[ $version == 7.3.* ]]; then
+    if [[ $version == 7.3.* || $version == 7.4.* ]]; then
       export KCONFIG_EXT_PREFIX=google-modules/soc/gs/
       export KCONFIG_SOC_GS_PREFIX=$KCONFIG_EXT_PREFIX
       export KCONFIG_EXT_MODULES_PREFIX=./
@@ -57,14 +57,22 @@ case "$1" in
     elif [[ $1 == image ]]; then
       exec make O=out -j"$(nproc)" Image modules
     fi
-    if [[ $version == 7.3.* ]]; then
+    if [[ $version == 7.3.* || $version == 7.4.* ]]; then
       # Normalize changed Kconfig types before parsing the 6.12 seed, and
-      # enable ACK 7.3 GKI gates + sidharthify-clang.yml defconfig addons
-      # adapted for ACK 7.3.2 (ColorOS 17 bring-up, networking, KSU/SUSFS).
+      # enable ACK 7.3/7.4 GKI gates + sidharthify-clang.yml defconfig addons
+      # adapted for ACK 7.4 (ColorOS 17 bring-up, Rust + Rust Binder, KSU/SUSFS).
       mkdir -p out
       cp arch/arm64/configs/gs201_defconfig out/.config
-      scripts/config --file out/.config -d ANDROID_BINDER_IPC_RUST \
-        -d LTO_NONE -d GENDWARFKSYMS -e LTO_CLANG_THIN -e BASIC_MODVERSIONS \
+      if [[ $version == 7.4.* ]]; then
+        make O=out rustavailable
+        scripts/config --file out/.config \
+          -e RUST -e ANDROID_BINDER_IPC_RUST -d ANDROID_BINDER_IPC \
+          -e LTO_NONE -d LTO_CLANG_THIN -e GENDWARFKSYMS -d BASIC_MODVERSIONS
+      else
+        scripts/config --file out/.config -d ANDROID_BINDER_IPC_RUST \
+          -d LTO_NONE -d GENDWARFKSYMS -e LTO_CLANG_THIN -e BASIC_MODVERSIONS
+      fi
+      scripts/config --file out/.config \
         -e GPIO_SHARED_PROXY -e CRC_CCITT -e ANDROID_WRAPFD -d ARM64_GCS -d PANIC_ON_OOPS \
         --set-val LOG_BUF_SHIFT 18 \
         --set-val BOOTPARAM_SOFTLOCKUP_PANIC 0 --set-val BOOTPARAM_HUNG_TASK_PANIC 0 \
@@ -83,6 +91,12 @@ case "$1" in
         -e NTSYNC \
         -e EROFS_FS_ZIP_LZMA -e EROFS_FS_ZIP_DEFLATE -e EROFS_FS_ZIP_ZSTD \
         -d F2FS_CHECK_FS -d KUNIT -d NET_SELFTESTS \
+        -d KASAN -d KASAN_HW_TAGS -d KASAN_VMALLOC \
+        -d PAGE_OWNER -d MEM_ALLOC_PROFILING -d KFENCE \
+        -d PID_IN_CONTEXTIDR -d PM_DEBUG -d PM_ADVANCED_DEBUG -d PM_SLEEP_DEBUG -d DPM_WATCHDOG \
+        -d EPROBE_EVENTS -d UPROBE_EVENTS -d HIST_TRIGGERS -d TRACE_REMOTE -d NVHE_EL2_TRACING \
+        -d IOMMU_DEFAULT_DMA_STRICT -e IOMMU_DEFAULT_DMA_LAZY \
+        --set-val NR_CPUS 8 \
         -e SECURITY_SELINUX_BOOTPARAM -e FS_VERITY_BUILTIN_SIGNATURES
       make O=out olddefconfig
       # Dependent sub-options that become visible once parent gates (IP_SET, IP6_NF_NAT, CIFS) are =y
@@ -99,14 +113,23 @@ case "$1" in
     else
       make O=out gs201_defconfig
     fi
-    if [[ $version == 7.3.* ]]; then
-      # ACK still supports C Binder; enable full GS201 vendor scheduler + Pixel EM parity.
-      scripts/config --file out/.config --set-str LOCALVERSION '-android18-7-panther' \
-        -d LOCALVERSION_AUTO \
-        -d RUST -d ANDROID_BINDER_IPC_RUST -e ANDROID_BINDER_IPC \
-        -m VH_SCHED -m PIXEL_EM -d VH_PREEMPTIRQ_TRACEPOINTS \
-        -e RVH_SCHED_LIB -e USE_VENDOR_GROUP_UTIL -e USE_GROUP_THROTTLE \
-        -d VH_PRIO_INHERITANCE
+    if [[ $version == 7.3.* || $version == 7.4.* ]]; then
+      if [[ $version == 7.4.* ]]; then
+        scripts/config --file out/.config --set-str LOCALVERSION '-android18-7-panther' \
+          -d LOCALVERSION_AUTO \
+          -e RUST -e ANDROID_BINDER_IPC_RUST -d ANDROID_BINDER_IPC \
+          -e LTO_NONE -d LTO_CLANG_THIN -e GENDWARFKSYMS -d BASIC_MODVERSIONS \
+          -m VH_SCHED -m PIXEL_EM -d VH_PREEMPTIRQ_TRACEPOINTS \
+          -e RVH_SCHED_LIB -e USE_VENDOR_GROUP_UTIL -e USE_GROUP_THROTTLE \
+          -d VH_PRIO_INHERITANCE
+      else
+        scripts/config --file out/.config --set-str LOCALVERSION '-android18-7-panther' \
+          -d LOCALVERSION_AUTO \
+          -d RUST -d ANDROID_BINDER_IPC_RUST -e ANDROID_BINDER_IPC \
+          -m VH_SCHED -m PIXEL_EM -d VH_PREEMPTIRQ_TRACEPOINTS \
+          -e RVH_SCHED_LIB -e USE_VENDOR_GROUP_UTIL -e USE_GROUP_THROTTLE \
+          -d VH_PRIO_INHERITANCE
+      fi
       if [[ -d drivers/kernelsu ]]; then
         scripts/config --file out/.config -e KSU -e KPROBES -e OVERLAY_FS -e EXT4_FS \
           -d KSU_THRONE_TRACKER_ALWAYS_THREADED \
@@ -129,9 +152,14 @@ case "$1" in
     for option in SOC_GOOGLE SOC_GS201 OF MODULES; do
       grep -Fx "CONFIG_$option=y" out/.config || { echo "Missing $option"; exit 1; }
     done
-    if [[ $version == 7.3.* ]]; then
-      for option in ANDROID_BINDER_IPC ANDROID_VENDOR_HOOKS SCSI_UFSHCD SCSI_UFS_CRYPTO \
-        LTO_CLANG_THIN MODVERSIONS BASIC_MODVERSIONS GPIO_SHARED_PROXY CRC_CCITT \
+    if [[ $version == 7.3.* || $version == 7.4.* ]]; then
+      if [[ $version == 7.4.* ]]; then
+        binder_lto_opts=(RUST ANDROID_BINDER_IPC_RUST LTO_NONE MODVERSIONS GENDWARFKSYMS)
+      else
+        binder_lto_opts=(ANDROID_BINDER_IPC ANDROID_BINDERFS LTO_CLANG_THIN MODVERSIONS BASIC_MODVERSIONS)
+      fi
+      for option in "${binder_lto_opts[@]}" ANDROID_VENDOR_HOOKS SCSI_UFSHCD SCSI_UFS_CRYPTO \
+        GPIO_SHARED_PROXY CRC_CCITT \
         NETFILTER_XTABLES_LEGACY IP_NF_IPTABLES_LEGACY IP_NF_FILTER IP_NF_NAT \
         IP6_NF_IPTABLES_LEGACY IP6_NF_FILTER IP6_NF_NAT IP6_NF_TARGET_MASQUERADE \
         IP_SET NETFILTER_XT_SET NET_SCH_CAKE TCP_CONG_BBR WIREGUARD \
@@ -140,7 +168,7 @@ case "$1" in
         F2FS_FS EROFS_FS EROFS_FS_ZIP_LZMA EROFS_FS_ZIP_DEFLATE EROFS_FS_ZIP_ZSTD \
         DM_VERITY DM_CRYPT DM_DEFAULT_KEY BLK_INLINE_ENCRYPTION BLK_INLINE_ENCRYPTION_FALLBACK \
         FS_ENCRYPTION FS_ENCRYPTION_INLINE_CRYPT \
-        FS_VERITY FS_VERITY_BUILTIN_SIGNATURES ANDROID_BINDERFS CGROUP_FREEZER ASHMEM \
+        FS_VERITY FS_VERITY_BUILTIN_SIGNATURES CGROUP_FREEZER ASHMEM \
         SECURITY_SELINUX SECURITY_SELINUX_BOOTPARAM F2FS_FS_SECURITY EXT4_FS_SECURITY; do
         grep -Fx "CONFIG_$option=y" out/.config || { echo "Missing $option"; exit 1; }
       done
@@ -173,7 +201,7 @@ case "$1" in
     else
       make O=out -j"$(nproc)" google/gs201-panther-mp-gs201-b0.dtb
     fi
-    if [[ $version == 7.3.* ]]; then
+    if [[ $version == 7.3.* || $version == 7.4.* ]]; then
       extra_targets=()
       if [[ -d drivers/kernelsu ]]; then
         extra_targets+=(drivers/kernelsu/)
