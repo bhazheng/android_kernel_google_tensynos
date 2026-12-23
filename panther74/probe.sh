@@ -108,6 +108,7 @@ case "$1" in
         -d VH_PRIO_INHERITANCE
       if [[ -d drivers/kernelsu ]]; then
         scripts/config --file out/.config -e KSU -e KPROBES -e OVERLAY_FS -e EXT4_FS \
+          -d KSU_THRONE_TRACKER_ALWAYS_THREADED \
           -d KSU_SAMSUNG_KDP -d KSU_SAMSUNG_RKP -d KSU_SAMSUNG_DEFEX -d KSU_SAMSUNG_NO_PATCH_TEXT
         if [[ -f fs/susfs.c ]]; then
           scripts/config --file out/.config -e KSU_SUSFS

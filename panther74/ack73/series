@@ -75,3 +75,6 @@
 0075-arm64-dts-gs201-separate-shared-TMU-syscon-and-USI.patch
 0076-sys-report-LTS-uname-release-to-Android-17-netbpfload.patch
 0077-of-platform-preserve-GS201-acpm_mfd_bus-and-TMU-sysfs.patch
+0078-media-smfc-use-video_drvdata-in-smfc_v4l2_querycap.patch
+0079-soc-google-exynos-pd-sync-genpd-state-to-power-off-unused-domains.patch
+0080-input-goodixfp-enable-irq-wake-in-irq_setup.patch

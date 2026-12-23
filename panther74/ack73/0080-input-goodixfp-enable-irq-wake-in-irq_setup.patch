@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 14:10:02 +0700
+Subject: [PATCH 80/80] input: goodixfp: enable IRQ wake in irq_setup to balance gf_disable_irq
+
+irq_setup() requests the Goodix fingerprint IRQ and sets
+gf_dev->irq_enabled = 1 without calling enable_irq_wake(). When the
+fingerprint HAL subsequently issues GF_IOC_DISABLE_IRQ, gf_disable_irq()
+calls disable_irq_wake() on an IRQ with wake_depth == 0, triggering
+WARNING: kernel/irq/manage.c:899 at irq_set_irq_wake and tainting the
+kernel.
+
+Call enable_irq_wake(gf_dev->irq) in irq_setup() before setting
+gf_dev->irq_enabled = 1 so enable/disable pairs stay balanced.
+
+diff --git a/google-modules/soc/gs/drivers/input/fingerprint/gf_spi.c b/google-modules/soc/gs/drivers/input/fingerprint/gf_spi.c
+--- a/google-modules/soc/gs/drivers/input/fingerprint/gf_spi.c
++++ b/google-modules/soc/gs/drivers/input/fingerprint/gf_spi.c
+@@ -343,6 +343,7 @@ static int irq_setup(struct gf_dev *gf_dev)
+ 		pr_err("failed to request IRQ:%d\n", gf_dev->irq);
+ 		return status;
+ 	}
++	enable_irq_wake(gf_dev->irq);
+ 	gf_dev->irq_enabled = 1;
+ 
+ 	return status;
