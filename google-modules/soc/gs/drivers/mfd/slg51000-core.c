@@ -13,6 +13,7 @@
 #include <linux/module.h>
 #include <linux/mfd/core.h>
 #include <linux/mfd/slg51000.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/regmap.h>
@@ -305,17 +306,17 @@ static int slg51000_power_on(struct slg51000_dev *chip)
 		goto out;
 
 	if (gpio_is_valid(chip->chip_bb_pin)) {
-		gpio_set_value_cansleep(chip->chip_bb_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 1);
 		usleep_range(2000, 2020);
 	}
 
 	if (gpio_is_valid(chip->chip_buck_pin)) {
-		gpio_set_value_cansleep(chip->chip_buck_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 1);
 		usleep_range(2000, 2020);
 	}
 
 	if (gpio_is_valid(chip->chip_cs_pin)) {
-		gpio_set_value_cansleep(chip->chip_cs_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_cs_pin), 1);
 
 		/*
 		* According to datasheet, turn-on time from CS HIGH to Ready
@@ -331,7 +332,7 @@ static int slg51000_power_on(struct slg51000_dev *chip)
 	slg51000_config_tuning(chip);
 
 	if (gpio_is_valid(chip->chip_pu_pin)) {
-		gpio_set_value_cansleep(chip->chip_pu_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 1);
 		usleep_range(1000, 1020);
 	}
 
@@ -384,24 +385,24 @@ static int slg51000_power_off(struct slg51000_dev *chip)
 
 	/* power off */
 	if (gpio_is_valid(chip->chip_pu_pin)) {
-		gpio_set_value_cansleep(chip->chip_pu_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 0);
 		usleep_range(1000, 1020);
 	}
 
 	if (gpio_is_valid(chip->chip_cs_pin)) {
-		gpio_set_value_cansleep(chip->chip_cs_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_cs_pin), 0);
 		/* Put SLG51000 back to Reset state */
 		usleep_range(SLEEP_10000_USEC,
 				SLEEP_10000_USEC + SLEEP_RANGE_USEC);
 	}
 
 	if (gpio_is_valid(chip->chip_buck_pin)) {
-		gpio_set_value_cansleep(chip->chip_buck_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 0);
 		usleep_range(1000, 1020);
 	}
 
 	if (gpio_is_valid(chip->chip_bb_pin)) {
-		gpio_set_value_cansleep(chip->chip_bb_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 0);
 		usleep_range(1000, 1020);
 	}
 

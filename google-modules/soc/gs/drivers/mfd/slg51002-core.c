@@ -12,6 +12,7 @@
 #include <linux/module.h>
 #include <linux/mfd/core.h>
 #include <linux/mfd/slg51002.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/regmap.h>
@@ -355,12 +356,12 @@ static int slg51002_power_on(struct slg51002_dev *chip)
 		goto out;
 
 	if (gpio_is_valid(chip->chip_bb_pin)) {
-		gpio_set_value_cansleep(chip->chip_bb_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 1);
 		usleep_range(2000, 2020);
 	}
 
 	if (gpio_is_valid(chip->chip_buck_pin)) {
-		gpio_set_value_cansleep(chip->chip_buck_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 1);
 		usleep_range(2000, 2020);
 	}
 
@@ -370,7 +371,7 @@ static int slg51002_power_on(struct slg51002_dev *chip)
 	slg51002_config_tuning(chip);
 
 	if (gpio_is_valid(chip->chip_pu_pin)) {
-		gpio_set_value_cansleep(chip->chip_pu_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 1);
 		usleep_range(1000, 1020);
 	}
 
@@ -423,17 +424,17 @@ static int slg51002_power_off(struct slg51002_dev *chip)
 
 	/* power off */
 	if (gpio_is_valid(chip->chip_pu_pin)) {
-		gpio_set_value_cansleep(chip->chip_pu_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 0);
 		usleep_range(1000, 1020);
 	}
 
 	if (gpio_is_valid(chip->chip_buck_pin)) {
-		gpio_set_value_cansleep(chip->chip_buck_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 0);
 		usleep_range(1000, 1020);
 	}
 
 	if (gpio_is_valid(chip->chip_bb_pin)) {
-		gpio_set_value_cansleep(chip->chip_bb_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 0);
 		usleep_range(1000, 1020);
 	}
 

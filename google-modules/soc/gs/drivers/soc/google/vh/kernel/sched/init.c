@@ -14,7 +14,6 @@
 #include <linux/suspend.h>
 #include <trace/hooks/cgroup.h>
 #include <trace/hooks/sched.h>
-#include <trace/hooks/topology.h>
 #include <trace/hooks/cpufreq.h>
 
 #include "sched_priv.h"
@@ -428,11 +427,6 @@ static int vh_sched_init(void)
 	if (ret)
 		return ret;
 
-#if IS_ENABLED(CONFIG_VH_SCHED) && IS_ENABLED(CONFIG_PIXEL_EM)
-	ret = register_trace_android_vh_arch_set_freq_scale(vh_arch_set_freq_scale_pixel_mod, NULL);
-	if (ret)
-		return ret;
-#endif
 
 	ret = register_trace_android_vh_uclamp_validate(
 		vh_sched_uclamp_validate_pixel_mod, NULL);

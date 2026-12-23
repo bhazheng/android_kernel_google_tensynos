@@ -2615,10 +2615,10 @@ static ssize_t enable_hrtick_store(struct file *filp,
 
 	if (!val) {
 		sysctl_sched_features &= ~(1UL << __SCHED_FEAT_HRTICK);
-		static_key_disable(&sched_feat_keys[__SCHED_FEAT_HRTICK]);
+		static_key_disable(&sched_feat_keys[__SCHED_FEAT_HRTICK].key_true.key);
 	} else {
 		sysctl_sched_features |= 1UL << __SCHED_FEAT_HRTICK;
-		static_key_enable(&sched_feat_keys[__SCHED_FEAT_HRTICK]);
+		static_key_enable(&sched_feat_keys[__SCHED_FEAT_HRTICK].key_false.key);
 	}
 
 	return count;

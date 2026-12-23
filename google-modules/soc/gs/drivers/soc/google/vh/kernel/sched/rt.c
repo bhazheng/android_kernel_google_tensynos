@@ -317,7 +317,7 @@ static int __find_lowest_rq(struct task_struct *p, struct cpumask *lowest_mask,
 		return cpumask_first(p->cpus_ptr);
 	}
 
-	ret = cpupri_find_fitness(&task_rq(p)->rd->cpupri, p, p, lowest_mask, NULL);
+	ret = cpupri_find_fitness(&task_rq(p)->rd->cpupri, p, lowest_mask, NULL);
 	if (!ret) {
 		cpumask_clear(backup_mask);
 		return -1;

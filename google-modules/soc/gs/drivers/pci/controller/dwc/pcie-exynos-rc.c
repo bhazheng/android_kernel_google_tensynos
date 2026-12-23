@@ -4835,21 +4835,21 @@ static irqreturn_t exynos_pcie_msi0_handler(int irq, void *arg)
 		struct irq_data *irq_data;
 		int i, virq, mapped_irq, changed_irq = 0;
 
-		virq = irq_find_mapping(pp->irq_domain, 0);
-		mapped_irq = pp->irq_domain->mapcount;
+		virq = irq_find_mapping(pp->msi_irq_domain, 0);
+		mapped_irq = pp->msi_irq_domain->mapcount;
 
 		dev_dbg(dev, "Start virq = %d, Total mapped irq = %d\n",
 				virq, mapped_irq);
 
 		for (i = 0; i < PCIE_DOMAIN_MAX_IRQ; i++) {
-			irq_data = irq_domain_get_irq_data(pp->irq_domain, virq);
+			irq_data = irq_domain_get_irq_data(pp->msi_irq_domain, virq);
 			if (irq_data == NULL) {
 				virq++;
 				continue;
 			}
 
 			dev_dbg(dev, "Change flow interrupt for virq(%d)\n", virq);
-			irq_domain_set_info(pp->irq_domain, virq, irq_data->hwirq,
+			irq_domain_set_info(pp->msi_irq_domain, virq, irq_data->hwirq,
 					pp->msi_irq_chip,
 					pp, handle_level_irq,
 					NULL, NULL);
@@ -5138,15 +5138,15 @@ skip_sep_request_irq:
 	dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(36));
 
 	if (ch_num >= 0 && ch_num < MAX_RC_NUM &&
-	    pp->irq_domain && irq_domain_is_msi_parent(pp->irq_domain) &&
-	    pp->irq_domain->msi_parent_ops &&
-	    pp->irq_domain->msi_parent_ops != &exynos_pcie_msi_parent_ops[ch_num]) {
+	    pp->msi_irq_domain && irq_domain_is_msi_parent(pp->msi_irq_domain) &&
+	    pp->msi_irq_domain->msi_parent_ops &&
+	    pp->msi_irq_domain->msi_parent_ops != &exynos_pcie_msi_parent_ops[ch_num]) {
 		exynos_pcie_orig_init_dev_msi_info[ch_num] =
-			pp->irq_domain->msi_parent_ops->init_dev_msi_info;
-		exynos_pcie_msi_parent_ops[ch_num] = *pp->irq_domain->msi_parent_ops;
+			pp->msi_irq_domain->msi_parent_ops->init_dev_msi_info;
+		exynos_pcie_msi_parent_ops[ch_num] = *pp->msi_irq_domain->msi_parent_ops;
 		exynos_pcie_msi_parent_ops[ch_num].init_dev_msi_info =
 			exynos_pcie_init_dev_msi_info;
-		pp->irq_domain->msi_parent_ops = &exynos_pcie_msi_parent_ops[ch_num];
+		pp->msi_irq_domain->msi_parent_ops = &exynos_pcie_msi_parent_ops[ch_num];
 	}
 
 	return 0;

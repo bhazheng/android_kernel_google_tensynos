@@ -96,6 +96,13 @@ static inline unsigned long task_runnable(struct task_struct *p)
 {
 	return READ_ONCE(p->se.avg.runnable_avg);
 }
+#ifndef CONFIG_RT_SOFTIRQ_AWARE_SCHED
+static inline bool cpu_busy_with_softirqs(int cpu)
+{
+	return false;
+}
+#endif
+
 #ifndef SCHED_WARN_ON
 #define SCHED_WARN_ON(x)	WARN_ON_ONCE(x)
 #endif
