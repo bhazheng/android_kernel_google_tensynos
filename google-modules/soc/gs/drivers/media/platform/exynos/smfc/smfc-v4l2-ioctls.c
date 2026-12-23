@@ -922,23 +922,30 @@ static int v4l2_smfc_qbuf(struct file *file, void *priv, struct v4l2_buffer *buf
 {
 	struct smfc_ctx *ctx = v4l2_fh_to_smfc_ctx(file->private_data);
 	struct vb2_queue *vq;
-	unsigned int index;
+	struct vb2_v4l2_buffer *vbuf;
+	struct v4l2_m2m_buffer *mbuf;
+	struct vb2_smfc_buffer *sbuf;
+	unsigned int plane;
 
 	vq = v4l2_m2m_get_vq(ctx->fh.m2m_ctx, buf->type);
-
-	if (vb2_get_num_buffers(vq) > SMFC_MAX_PLANES) {
+	if (!vq)
 		return -EINVAL;
-	}
 
-	for (index = 0; index < vb2_get_num_buffers(vq); index++) {
-		struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vq->bufs[index]);
-		struct v4l2_m2m_buffer *mbuf = container_of(vbuf, typeof(*mbuf), vb);
-		struct vb2_smfc_buffer *sbuf = container_of(mbuf, typeof(*sbuf), mb);
+	if (buf->index >= vb2_get_num_buffers(vq) || !vq->bufs[buf->index])
+		return -EINVAL;
 
-		if (!V4L2_TYPE_IS_OUTPUT(buf->type) && V4L2_TYPE_IS_MULTIPLANAR(buf->type))
-			sbuf->offset[index] = buf->m.planes[index].data_offset;
-		else
-			sbuf->offset[index] = 0;
+	vbuf = to_vb2_v4l2_buffer(vq->bufs[buf->index]);
+	mbuf = container_of(vbuf, typeof(*mbuf), vb);
+	sbuf = container_of(mbuf, typeof(*sbuf), mb);
+
+	memset(sbuf->offset, 0, sizeof(sbuf->offset));
+
+	if (!V4L2_TYPE_IS_OUTPUT(buf->type) && V4L2_TYPE_IS_MULTIPLANAR(buf->type)) {
+		if (!buf->m.planes || buf->length > SMFC_MAX_PLANES)
+			return -EINVAL;
+
+		for (plane = 0; plane < buf->length; plane++)
+			sbuf->offset[plane] = buf->m.planes[plane].data_offset;
 	}
 
 	return v4l2_m2m_qbuf(file, ctx->fh.m2m_ctx, buf);

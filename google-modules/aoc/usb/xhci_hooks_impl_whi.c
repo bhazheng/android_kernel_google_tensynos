@@ -89,6 +89,8 @@ static bool is_compatible_with_usb_audio_offload(struct usb_device *udev)
 	bool is_audio = false;
 
 	config = udev->config;
+	if (!config)
+		return false;
 	for (i = 0; i < config->desc.bNumInterfaces; i++) {
 		intfc = config->intf_cache[i];
 		for (j = 0; j < intfc->num_altsetting; j++) {
@@ -299,14 +301,14 @@ static int usb_audio_offload_init(struct xhci_hcd *xhci)
 	offload_data->offload_state = true;
 	offload_data->usb_audio_count = 0;
 
+	offload_data->xhci = xhci;
+	INIT_WORK(&offload_data->offload_connect_ws, offload_connect_work);
+
 	/* Notification for xhci driver probing */
 	usb_host_mode_state_notify(USB_CONNECTED);
 
 	aoc_alsa_usb_callback_register(setup_transfer_ring);
 	usb_register_notify(&xhci_udev_nb);
-	offload_data->xhci = xhci;
-
-	INIT_WORK(&offload_data->offload_connect_ws, offload_connect_work);
 
 	return 0;
 #if IS_ENABLED(CONFIG_USB_XHCI_GOOG_DMA)
@@ -362,7 +364,6 @@ static void usb_audio_offload_cleanup(struct xhci_hcd *xhci)
 
 	offload_data->usb_audio_offload = false;
 	offload_data->offload_state = false;
-	offload_data->xhci = NULL;
 
 	aoc_alsa_usb_callback_unregister();
 	usb_unregister_notify(&xhci_udev_nb);
@@ -371,6 +372,7 @@ static void usb_audio_offload_cleanup(struct xhci_hcd *xhci)
 	usb_host_mode_state_notify(USB_DISCONNECTED);
 
 	cancel_work_sync(&offload_data->offload_connect_ws);
+	offload_data->xhci = NULL;
 
 #if IS_ENABLED(CONFIG_USB_XHCI_GOOG_DMA)
 	xhci_goog_restore_dma_ops(dev);

@@ -403,8 +403,10 @@ static int gcip_thermal_cooling_register(struct gcip_thermal *thermal, const cha
 		return PTR_ERR(thermal->cdev);
 
 	ret = device_create_file(&thermal->cdev->device, &dev_attr_user_vote);
-	if (ret)
+	if (ret) {
 		thermal_cooling_device_unregister(thermal->cdev);
+		return ret;
+	}
 
 	ret = device_create_file(&thermal->cdev->device, &dev_attr_state2power_table);
 	if (ret)
