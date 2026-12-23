@@ -85,3 +85,4 @@
 0086-scsi-ufs-adapt-GS201-UFS-and-ufshcd-priv-for-Linux-7.4.patch
 0087-gs201-adapt-PCIe-DMA-SLG5100x-and-vh_sched-for-Linux-7.4.patch
 0088-sched-port-Android-18-scheduler-vendor-hooks-and-softirq-export-to-7.4.patch
+0089-google-modules-adapt-BMS-DRM-Mali-bcmdhd4389-and-mman-for-Linux-7.4.patch
