@@ -128,6 +128,7 @@ jobs:
               awk '/^endmenu/{last=NR} {a[NR]=$0} END{for(i=1;i<=NR;i++){if(i==last) print "source \"fs/nomount/Kconfig\""; print a[i]}}' \
                 linux/fs/Kconfig > linux/fs/Kconfig.tmp && mv linux/fs/Kconfig.tmp linux/fs/Kconfig
             version=7.3.6
+            touch linux/.scmversion
           fi
           test "$(make -s -C linux kernelversion)" = "$version"
           git -C linux rev-parse HEAD > logs/base.txt

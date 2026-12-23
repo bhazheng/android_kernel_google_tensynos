@@ -101,9 +101,10 @@ case "$1" in
     fi
     if [[ $version == 7.3.* ]]; then
       # ACK still supports C Binder; enable full GS201 vendor scheduler + Pixel EM parity.
-      scripts/config --file out/.config --set-str LOCALVERSION '-panther73-dev' \
+      scripts/config --file out/.config --set-str LOCALVERSION '-android18-7-panther-KernelSU-Next' \
+        -d LOCALVERSION_AUTO \
         -d RUST -d ANDROID_BINDER_IPC_RUST -e ANDROID_BINDER_IPC \
-        -m VH_SCHED -m PIXEL_EM -m VH_PREEMPTIRQ_TRACEPOINTS \
+        -m VH_SCHED -m PIXEL_EM -d VH_PREEMPTIRQ_TRACEPOINTS \
         -e RVH_SCHED_LIB -e USE_VENDOR_GROUP_UTIL -e USE_GROUP_THROTTLE \
         -d VH_PRIO_INHERITANCE
       if [[ -d drivers/kernelsu ]]; then
@@ -162,7 +163,7 @@ case "$1" in
         test -f out/security/selinux/flask.h || { echo "Missing generated security/selinux/flask.h"; exit 1; }
       fi
       for option in GS_ACPM EXYNOS_GS_COMMON_CLK SAMSUNG_IOMMU SCSI_UFS_EXYNOS_GS \
-        VH_SCHED PIXEL_EM VH_PREEMPTIRQ_TRACEPOINTS; do
+        VH_SCHED PIXEL_EM; do
         grep -Ex "CONFIG_$option=[ym]" out/.config || { echo "Missing $option"; exit 1; }
       done
       for rev in a0 b0 b0_v2-ipop; do
