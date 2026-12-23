@@ -131,28 +131,36 @@ static inline void task_tick_uclamp(struct rq *rq, struct task_struct *curr)
 	if (!uclamp_is_used())
 		return;
 
+	if (!curr->sched_class->uclamp_enabled || curr->se.sched_delayed ||
+	    !task_on_rq_queued(curr) || task_on_rq_migrating(curr))
+		return;
+
 	/*
 	 * Condition might have changed since we enqueued the task.
 	 */
 
-	can_ignore = uclamp_can_ignore_uclamp_max(rq, curr);
 	is_ignored = uclamp_is_ignore_uclamp_max(curr);
+	if (is_ignored) {
+		can_ignore = uclamp_can_ignore_uclamp_max(rq, curr);
+		if (!can_ignore)
+			reset_filters = true;
+	}
 
-	if (is_ignored && !can_ignore)
-		reset_filters = true;
-
-	can_ignore = uclamp_can_ignore_uclamp_min(rq, curr);
 	is_ignored = uclamp_is_ignore_uclamp_min(curr);
-
-	if (is_ignored && !can_ignore)
-		reset_filters = true;
+	if (is_ignored) {
+		can_ignore = uclamp_can_ignore_uclamp_min(rq, curr);
+		if (!can_ignore)
+			reset_filters = true;
+	}
 
 	if (reset_filters) {
 		uclamp_reset_ignore_uclamp_min(curr);
 		uclamp_reset_ignore_uclamp_max(curr);
 
-		uclamp_rq_inc_id(rq, curr, UCLAMP_MIN);
-		uclamp_rq_inc_id(rq, curr, UCLAMP_MAX);
+		if (!curr->uclamp[UCLAMP_MIN].active)
+			uclamp_rq_inc_id(rq, curr, UCLAMP_MIN);
+		if (!curr->uclamp[UCLAMP_MAX].active)
+			uclamp_rq_inc_id(rq, curr, UCLAMP_MAX);
 	}
 
 	/* Reset clamp idle holding when there is one RUNNABLE task */
@@ -165,14 +173,23 @@ static inline void task_tick_uclamp(struct rq *rq, struct task_struct *curr) {}
 
 void vh_scheduler_tick_pixel_mod(void *data, struct rq *rq)
 {
+	struct task_struct *curr, *donor;
+	bool check_rt;
 	struct rq_flags rf;
+
 	rq_lock(rq, &rf);
-	task_tick_uclamp(rq, rq->curr);
-	__update_util_est_invariance(rq, rq->curr, true);
+	curr = rq->curr;
+	donor = rq->donor;
+	task_tick_uclamp(rq, donor);
+	if (task_on_rq_queued(donor) && !donor->se.sched_delayed)
+		__update_util_est_invariance(rq, donor, true);
+	check_rt = donor == curr && !task_is_blocked(donor) &&
+		   donor->prio > 0 && donor->prio < MAX_RT_PRIO;
 	rq_unlock(rq, &rf);
 
 	/* Check if an RT task needs to move to a better fitting CPU */
-	check_migrate_rt_task(rq, rq->curr);
+	if (check_rt)
+		check_migrate_rt_task(rq, donor);
 
 	/* Should be really done when capacity change */
 	update_auto_fits_capacity();
@@ -190,7 +207,8 @@ void vh_sched_switch_pixel_mod(void *data, bool preempt, struct task_struct *pre
 {
 	struct rq *rq = task_rq(prev);
 
-	if (task_is_running(prev))
+	if (task_is_running(prev) && task_on_rq_queued(prev) &&
+	    !prev->se.sched_delayed && !task_is_blocked(prev))
 		__update_util_est_invariance(rq, prev, rq->nr_running > 1);
 }
 
@@ -264,18 +282,22 @@ void rvh_set_cpus_allowed_by_task(void *data, const struct cpumask *cpu_valid_ma
 	int best_energy_cpu = -1;
 
 	cpumask_and(&valid_mask, cpu_valid_mask, new_mask);
+	if (cpumask_empty(&valid_mask) || task_is_blocked(p))
+		goto out;
 
 	/* find a cpu again for the running/runnable/waking tasks
 	 * if their current cpu are not allowed
 	 */
-	if ((p->on_cpu || p->__state == TASK_WAKING || task_on_rq_queued(p)) &&
+	if ((p->on_cpu || READ_ONCE(p->__state) == TASK_WAKING || task_on_rq_queued(p)) &&
 		!cpumask_test_cpu(task_cpu(p), new_mask)) {
 		best_energy_cpu = find_energy_efficient_cpu(p, task_cpu(p), &valid_mask);
 
-		if (best_energy_cpu != -1)
+		if (best_energy_cpu >= 0 && best_energy_cpu < nr_cpu_ids &&
+		    cpumask_test_cpu(best_energy_cpu, &valid_mask))
 			*dest_cpu = best_energy_cpu;
 	}
 
+out:
 	trace_set_cpus_allowed_by_task(p, &valid_mask, *dest_cpu);
 
 	return;
