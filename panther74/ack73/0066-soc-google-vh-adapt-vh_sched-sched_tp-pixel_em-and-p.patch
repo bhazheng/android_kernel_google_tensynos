@@ -1,16 +1,16 @@
 From 0000000000000000000000000000000000000066 Mon Sep 17 00:00:00 2001
 From: bhazheng <70946115+bhazheng@users.noreply.github.com>
-Date: Wed, 23 Dec 2026 10:35:00 +0700
+Date: Wed, 23 Dec 2026 10:45:00 +0700
 Subject: [PATCH 66/66] soc: google: vh: adapt vh_sched, sched_tp, pixel_em, and preemptirq_long to ACK 7.3
 
 diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/Kbuild b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/Kbuild
-index 85ab647..d431124 100644
+index 85ab647..32eaa9c 100644
 --- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/Kbuild
 +++ b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/Kbuild
 @@ -1,5 +1,5 @@
  ## SPDX-License-Identifier: GPL-2.0-only
 -EXTRA_CFLAGS   += -I$(KERNEL_SRC)/drivers/android
-+ccflags-y += -I$(srctree)/drivers/android
++ccflags-y += -I$(srctree)/drivers/android -Wno-missing-prototypes
  
  ccflags-y += -I$(srctree) -I$(srctree)/$(src)
  
@@ -58,6 +58,22 @@ index 593d8e6..1539914 100644
  void rvh_rtmutex_prepare_setprio_pixel_mod(void *data, struct task_struct *p,
  	struct task_struct *pi_task)
  {
+diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/cpufreq_gov.c b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/cpufreq_gov.c
+index 0ecf588..83c235f 100644
+--- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/cpufreq_gov.c
++++ b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/cpufreq_gov.c
+@@ -1687,7 +1687,10 @@ static ssize_t limit_frequency_store(struct gov_attr_set *attr_set, const char *
+ 
+ 	policy = sg_policy->policy;
+ 
+-	index = cpufreq_frequency_table_target(policy, val, CPUFREQ_RELATION_H);
++	index = cpufreq_frequency_table_target(policy, val, policy->min,
++					       policy->max, CPUFREQ_RELATION_H);
++	if (index < 0)
++		return index;
+ 	tunables->limit_frequency = policy->freq_table[index].frequency;
+ 
+ 	return count;
 diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/fair.c b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/fair.c
 index 6e9416b..b367ba7 100644
 --- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/fair.c
@@ -316,6 +332,16 @@ index 476b981..c2ce281 100644
  #include <linux/sched/clock.h>
  
  #define CREATE_TRACE_POINTS
+diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/procfs_node.c b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/procfs_node.c
+index 7b09e14..86a1fc6 100644
+--- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/procfs_node.c
++++ b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/procfs_node.c
+@@ -3806,4 +3806,4 @@ out:
+ 	return -ENOMEM;
+ }
+ 
+-MODULE_IMPORT_NS(IDLE_INJECT);
++MODULE_IMPORT_NS("IDLE_INJECT");
 diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/rt.c b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/rt.c
 index edfa5a1..a1504b5 100644
 --- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/rt.c
@@ -390,18 +416,21 @@ index 2794f5a..ad6f0da 100644
  
  void vh_set_task_comm_pixel_mod(void *data, struct task_struct *p, bool exec)
 diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/sched_priv.h b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/sched_priv.h
-index 0b85788..d0fbb0a 100644
+index 0b85788..acd5867 100644
 --- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/sched_priv.h
 +++ b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/sched_priv.h
-@@ -96,7 +96,6 @@ static inline unsigned long task_runnable(struct task_struct *p)
+@@ -96,7 +96,9 @@ static inline unsigned long task_runnable(struct task_struct *p)
  {
  	return READ_ONCE(p->se.avg.runnable_avg);
  }
 -#include "../drivers/android/binder_internal.h"
++#ifndef SCHED_WARN_ON
++#define SCHED_WARN_ON(x)	WARN_ON_ONCE(x)
++#endif
  #include <asm/atomic.h>
  
  #define UCLAMP_STATS_SLOTS  21
-@@ -446,10 +445,10 @@ static inline unsigned long capacity_of(int cpu)
+@@ -446,10 +448,10 @@ static inline unsigned long capacity_of(int cpu)
  	return cpu_rq(cpu)->cpu_capacity;
  }
  
@@ -416,7 +445,7 @@ index 0b85788..d0fbb0a 100644
  
  static inline void
  uclamp_update_active_locked(struct task_struct *p, enum uclamp_id clamp_id)
-@@ -679,11 +678,11 @@ struct vendor_rq_struct {
+@@ -679,11 +681,11 @@ struct vendor_rq_struct {
  	atomic_t num_adpf_tasks;
  };
  
