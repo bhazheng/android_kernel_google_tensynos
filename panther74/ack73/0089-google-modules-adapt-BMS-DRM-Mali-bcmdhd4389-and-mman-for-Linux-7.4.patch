@@ -6,7 +6,7 @@ Subject: [PATCH 89/89] google-modules: adapt BMS, DRM, Mali, bcmdhd4389, and mma
 - include/linux/mman.h: guard dead-branch divisor in _calc_vm_trans()
   to eliminate Clang 21 -Wdivision-by-zero warnings in Mali builds.
 - google-modules/bms: replace removed gpio_set_value_cansleep() with
-  gpiod_set_value_cansleep(gpio_to_desc(...)) across max77759/max77779/p9221.
+  gpiod_set_raw_value_cansleep(gpio_to_desc(...)) across max77759/max77779/p9221.
 - google-modules/display/samsung: migrate drm_crtc_funcs/drm_plane_funcs
   from removed .reset to Linux 7.4 .atomic_create_state and drop removed
   <drm/drm_fb_helper.h> include.
@@ -17,7 +17,7 @@ Subject: [PATCH 89/89] google-modules: adapt BMS, DRM, Mali, bcmdhd4389, and mma
   remain_on_channel u64 *cookie -> u64 cookie.
 
 diff --git a/google-modules/bms/max77759_charger.c b/google-modules/bms/max77759_charger.c
-index 36c2718..850f215 100644
+index 36c2718..af5f3c0 100644
 --- a/google-modules/bms/max77759_charger.c
 +++ b/google-modules/bms/max77759_charger.c
 @@ -22,6 +22,7 @@
@@ -33,7 +33,7 @@ index 36c2718..850f215 100644
  
  	/* turn on/off pogo_ovp_en */
 -	gpio_set_value_cansleep(uc_data->pogo_ovp_en, enabled ?
-+	gpiod_set_value_cansleep(gpio_to_desc(uc_data->pogo_ovp_en), enabled ?
++	gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_ovp_en), enabled ?
  				!uc_data->pogo_ovp_en_act_low :
  				uc_data->pogo_ovp_en_act_low);
  }
@@ -42,7 +42,7 @@ index 36c2718..850f215 100644
  		/* turn off pogo_ovp */
  		if (uc_data->pogo_ovp_en > 0)
 -			gpio_set_value_cansleep(uc_data->pogo_ovp_en, uc_data->pogo_ovp_en_act_low);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->pogo_ovp_en), uc_data->pogo_ovp_en_act_low);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_ovp_en), uc_data->pogo_ovp_en_act_low);
  	} else if (cb_data->pogo_vin && !cb_data->wlcin_off) {
  		/* always disable USB when Dock is present */
  		insel_value &= ~MAX77759_CHG_CNFG_12_CHGINSEL;
@@ -51,7 +51,7 @@ index 36c2718..850f215 100644
  				/* Force to reset the FCCM mode to disable */
  				if (data->uc_data.ext_bst_mode > 0)
 -					gpio_set_value_cansleep(data->uc_data.ext_bst_mode, 0);
-+					gpiod_set_value_cansleep(gpio_to_desc(data->uc_data.ext_bst_mode), 0);
++					gpiod_set_raw_value_cansleep(gpio_to_desc(data->uc_data.ext_bst_mode), 0);
  				__pm_relax(data->otg_fccm_wake_lock);
  			}
  		}
@@ -60,16 +60,16 @@ index 36c2718..850f215 100644
  	if (vbatt > data->otg_fccm_vbatt_upperbd && !gpio_en) {
  		dev_info(data->dev, "enable fccm mode.\n");
 -		gpio_set_value_cansleep(data->uc_data.ext_bst_mode, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(data->uc_data.ext_bst_mode), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(data->uc_data.ext_bst_mode), 1);
  	} else if (vbatt < data->otg_fccm_vbatt_lowerbd && gpio_en) {
  		dev_info(data->dev, "disable fccm mode.\n");
 -		gpio_set_value_cansleep(data->uc_data.ext_bst_mode, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(data->uc_data.ext_bst_mode), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(data->uc_data.ext_bst_mode), 0);
  	}
  
  	schedule_delayed_work(&data->otg_fccm_worker, msecs_to_jiffies(30000));
 diff --git a/google-modules/bms/max77759_usecase.c b/google-modules/bms/max77759_usecase.c
-index fad289a..01cdf46 100644
+index fad289a..dba6914 100644
 --- a/google-modules/bms/max77759_usecase.c
 +++ b/google-modules/bms/max77759_usecase.c
 @@ -10,6 +10,7 @@
@@ -85,7 +85,7 @@ index fad289a..01cdf46 100644
  
  	/* VENDOR_EXTBST_CTRL control LSW1, the read will check the state */
 -	gpio_set_value_cansleep(uc_data->ext_bst_ctl, mode);
-+	gpiod_set_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), mode);
++	gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), mode);
  
  	/* b/182953320 load switch is optional */
  	if (uc_data->lsw1_is_open < 0 || uc_data->lsw1_is_closed < 0)
@@ -94,7 +94,7 @@ index fad289a..01cdf46 100644
  			/*  do it manually and re-read after 20ms */
  			for (loops = 0; loops < max_count; loops++) {
 -				gpio_set_value_cansleep(uc_data->ls1_en, 0);
-+				gpiod_set_value_cansleep(gpio_to_desc(uc_data->ls1_en), 0);
++				gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ls1_en), 0);
  				usleep_range(20 * USEC_PER_MSEC, 20 * USEC_PER_MSEC + 100);
  
  				ret = gpio_get_value_cansleep(uc_data->lsw1_is_open);
@@ -103,7 +103,7 @@ index fad289a..01cdf46 100644
  
  	if (uc_data->ls2_en >= 0)
 -		gpio_set_value_cansleep(uc_data->ls2_en, !!mode);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->ls2_en), !!mode);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ls2_en), !!mode);
  
  	return 0;
  }
@@ -112,25 +112,25 @@ index fad289a..01cdf46 100644
  	switch (mode) {
  	case EXT_MODE_OFF:
 -		gpio_set_value_cansleep(uc_data->bst_on, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->bst_on), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), 0);
  		break;
  	case EXT_MODE_OTG_5_0V:
  		if (uc_data->bst_sel > 0) {
 -			gpio_set_value_cansleep(uc_data->bst_sel, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->bst_sel), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_sel), 0);
  			usleep_range(100 * USEC_PER_MSEC, 100 * USEC_PER_MSEC + 100);
  		}
 -		gpio_set_value_cansleep(uc_data->bst_on, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->bst_on), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), 1);
  		break;
  	case EXT_MODE_OTG_7_5V: /* TODO: verify this */
  		if (uc_data->bst_sel > 0) {
 -			gpio_set_value_cansleep(uc_data->bst_sel, 1);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->bst_sel), 1);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_sel), 1);
  			usleep_range(100 * USEC_PER_MSEC, 100 * USEC_PER_MSEC + 100);
  		}
 -		gpio_set_value_cansleep(uc_data->bst_on, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->bst_on), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), 1);
  		break;
  	default:
  		return -EINVAL;
@@ -140,15 +140,15 @@ index fad289a..01cdf46 100644
  		if (state == WLC_SPOOFED && uc_data->wlc_spoof_gpio)
 -			gpio_set_value_cansleep(uc_data->wlc_spoof_gpio, 1);
 -		gpio_set_value_cansleep(uc_data->cpout_en, wlc_on);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->wlc_spoof_gpio), 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->cpout_en), wlc_on);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->wlc_spoof_gpio), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->cpout_en), wlc_on);
  	} else if (!wlc_on) {
  		/*
  		 * when
  		 *   uc_data->cpout_en != -EPROBE_DEFER && uc_data->wlc_en
  		 * could use uc_data->wlc_en with:
 -		 *   gpio_set_value_cansleep(uc_data->wlc_en, !!wlc_on);
-+		 *   gpiod_set_value_cansleep(gpio_to_desc(uc_data->wlc_en), !!wlc_on);
++		 *   gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->wlc_en), !!wlc_on);
  		 *
  		 * BUT need to resolve the race on start since toggling
  		 * ->wlc_en might not be undone by using ->cpout_en
@@ -157,7 +157,7 @@ index fad289a..01cdf46 100644
  	/* b/202526678 */
  	if (uc_data->wlc_vbus_en >= 0)
 -		gpio_set_value_cansleep(uc_data->wlc_vbus_en, wlc_on);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->wlc_vbus_en), wlc_on);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->wlc_vbus_en), wlc_on);
  
  	return ret;
  }
@@ -166,7 +166,7 @@ index fad289a..01cdf46 100644
  
  		if (uc_data->cpout21_en >= 0)
 -			gpio_set_value_cansleep(uc_data->cpout21_en, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->cpout21_en), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->cpout21_en), 0);
  	} else {
  		/* p9412 is already off from insel */
  		ret = gs101_wlc_en(uc_data, WLC_DISABLED);
@@ -175,7 +175,7 @@ index fad289a..01cdf46 100644
  	if (mode == GS101_WLCRX_CPOUT_5_2V) {
  		/* p9412: set CPOUT==5.2 only if on BPP */
 -		gpio_set_value_cansleep(uc_data->cpout_ctl, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->cpout_ctl), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->cpout_ctl), 1);
  
  		/* NOTE: no DC_IN to MW when WCIN_REG==4_85 unless CPOUT==5.2 */
  		ret =  max77759_chgr_reg_update(uc_data->client, MAX77759_CHG_CNFG_12,
@@ -184,7 +184,7 @@ index fad289a..01cdf46 100644
  	} else {
  		/* p9412: reset CPOUT to default */
 -		gpio_set_value_cansleep(uc_data->cpout_ctl, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->cpout_ctl), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->cpout_ctl), 0);
  
  		ret =  max77759_chgr_reg_update(uc_data->client, MAX77759_CHG_CNFG_12,
  					       MAX77759_CHG_CNFG_12_WCIN_REG_MASK,
@@ -193,7 +193,7 @@ index fad289a..01cdf46 100644
  	ret = gs101_ext_mode(uc_data, enable ? EXT_MODE_OTG_5_0V : EXT_MODE_OFF);
  	if (ret == 0 && uc_data->pogo_vout_en > 0)
 -		gpio_set_value_cansleep(uc_data->pogo_vout_en, enable);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), enable);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), enable);
  
  	return ret;
  }
@@ -202,7 +202,7 @@ index fad289a..01cdf46 100644
  	if (from_uc == GSU_MODE_WLC_DC) {
  		if (uc_data->dc_sw_gpio > 0)
 -			gpio_set_value_cansleep(uc_data->dc_sw_gpio, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->dc_sw_gpio), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->dc_sw_gpio), 0);
  		ret = gs101_ext_mode(uc_data, EXT_MODE_OFF);
  		if (ret < 0) {
  			pr_debug("%s: cannot change extmode ret:%d\n",
@@ -211,7 +211,7 @@ index fad289a..01cdf46 100644
  	/* b/178458456 exit from all OTG cases need to reset the limit */
  	if (uc_data->otg_enable > 0)
 -		gpio_set_value_cansleep(uc_data->otg_enable, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->otg_enable), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->otg_enable), 0);
  
  	/* transition to STBY (might need to be up) */
  	ret = max77759_chgr_mode_write(uc_data->client, MAX77759_CHGR_MODE_ALL_OFF);
@@ -220,7 +220,7 @@ index fad289a..01cdf46 100644
  
  	if (uc_data->ls1_en > 0)
 -		gpio_set_value_cansleep(uc_data->ls1_en, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->ls1_en), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ls1_en), 1);
  
  	msleep(100);
  
@@ -229,7 +229,7 @@ index fad289a..01cdf46 100644
  		/* b/178458456 */
  		if (uc_data->otg_enable > 0)
 -			gpio_set_value_cansleep(uc_data->otg_enable, 1);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->otg_enable), 1);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->otg_enable), 1);
  
  		/* NBC workaround */
  		ret = gs101_ls_mode(uc_data, 1);
@@ -238,7 +238,7 @@ index fad289a..01cdf46 100644
  		/* b/178458456 */
  		if (uc_data->otg_enable > 0)
 -			gpio_set_value_cansleep(uc_data->otg_enable, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->otg_enable), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->otg_enable), 0);
  	}
  
  	goto exit;
@@ -247,7 +247,7 @@ index fad289a..01cdf46 100644
  		/* this should be already set */
  		if (uc_data->sw_en >= 0)
 -			gpio_set_value_cansleep(uc_data->sw_en, 1);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->sw_en), 1);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->sw_en), 1);
  
  		ret = gs101_otg_update_ilim(uc_data, true);
  		if (ret < 0)
@@ -256,7 +256,7 @@ index fad289a..01cdf46 100644
  
  write_bst_mode:
 -	gpio_set_value_cansleep(uc_data->ext_bst_mode, mode);
-+	gpiod_set_value_cansleep(gpio_to_desc(uc_data->ext_bst_mode), mode);
++	gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_mode), mode);
  }
  
  /*
@@ -265,7 +265,7 @@ index fad289a..01cdf46 100644
  		 */
  		if (uc_data->pogo_ovp_en > 0)
 -			gpio_set_value_cansleep(uc_data->pogo_ovp_en, uc_data->pogo_ovp_en_act_low);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->pogo_ovp_en), uc_data->pogo_ovp_en_act_low);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_ovp_en), uc_data->pogo_ovp_en_act_low);
  		break;
  	case GSU_MODE_USB_WLC_RX:
  	case GSU_RAW_MODE:
@@ -274,7 +274,7 @@ index fad289a..01cdf46 100644
  	case GSU_MODE_WLC_DC:
  		if (uc_data->dc_sw_gpio > 0)
 -			gpio_set_value_cansleep(uc_data->dc_sw_gpio, 1);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->dc_sw_gpio), 1);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->dc_sw_gpio), 1);
  		ret = gs101_ext_mode(uc_data, EXT_MODE_OTG_5_0V);
  		if (ret < 0) {
  			pr_debug("%s: cannot change extmode ret:%d\n",
@@ -283,12 +283,12 @@ index fad289a..01cdf46 100644
  
  		if (uc_data->pogo_vout_en >= 0)
 -			gpio_set_value_cansleep(uc_data->pogo_vout_en, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), 0);
  	}
  
  	/* NBC workaround */
 diff --git a/google-modules/bms/max77779_usecase.c b/google-modules/bms/max77779_usecase.c
-index 557d619..dee9c0e 100644
+index 557d619..565f9fa 100644
 --- a/google-modules/bms/max77779_usecase.c
 +++ b/google-modules/bms/max77779_usecase.c
 @@ -10,6 +10,7 @@
@@ -306,8 +306,8 @@ index 557d619..dee9c0e 100644
 -	gpio_set_value_cansleep(uc_data->wlc_spoof_gpio,
 -				state == WLC_SPOOFED && uc_data->wlc_spoof_gpio);
 -	gpio_set_value_cansleep(uc_data->wlc_en, wlc_on);
-+	gpiod_set_value_cansleep(gpio_to_desc(uc_data->wlc_spoof_gpio), state == WLC_SPOOFED && uc_data->wlc_spoof_gpio);
-+	gpiod_set_value_cansleep(gpio_to_desc(uc_data->wlc_en), wlc_on);
++	gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->wlc_spoof_gpio), state == WLC_SPOOFED && uc_data->wlc_spoof_gpio);
++	gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->wlc_en), wlc_on);
  
  	return 0;
  }
@@ -316,7 +316,7 @@ index 557d619..dee9c0e 100644
  
  	if (uc_data->rtx_ready >= 0)
 -		gpio_set_value_cansleep(uc_data->rtx_ready, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->rtx_ready), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->rtx_ready), 1);
  
  	return ret;
  }
@@ -325,34 +325,34 @@ index 557d619..dee9c0e 100644
  	if (enable && otg) {
  		if (uc_data->pogo_vout_en >= 0)
 -			gpio_set_value_cansleep(uc_data->pogo_vout_en, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), 0);
  
  		if (uc_data->ext_bst_ctl >= 0)
 -			gpio_set_value_cansleep(uc_data->ext_bst_ctl, 1);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 1);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 1);
  
  		return 0;
  	}
  	if (!otg && uc_data->ext_bst_ctl >= 0)
 -		gpio_set_value_cansleep(uc_data->ext_bst_ctl, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 0);
  
  	if (enable) {
  		if (uc_data->bst_on >= 0)
 -			gpio_set_value_cansleep(uc_data->bst_on, true);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->bst_on), true);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), true);
  
  		if (uc_data->pogo_vout_en >= 0)
 -			gpio_set_value_cansleep(uc_data->pogo_vout_en, true);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), true);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), true);
  	} else {
  		if (uc_data->pogo_vout_en >= 0)
 -			gpio_set_value_cansleep(uc_data->pogo_vout_en, false);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), false);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), false);
  
  		if (uc_data->bst_on >= 0)
 -			gpio_set_value_cansleep(uc_data->bst_on, false);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->bst_on), false);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), false);
  	}
  
  	return 0;
@@ -361,7 +361,7 @@ index 557d619..dee9c0e 100644
  		need_stby = true;
  		if (uc_data->rtx_ready >= 0)
 -			gpio_set_value_cansleep(uc_data->rtx_ready, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->rtx_ready), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->rtx_ready), 0);
  		break;
  	case GSU_MODE_USB_OTG:
  		from_otg = true;
@@ -370,7 +370,7 @@ index 557d619..dee9c0e 100644
  
  	if (uc_data->rtx_available >= 0)
 -		gpio_set_value_cansleep(uc_data->rtx_available, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->rtx_available), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->rtx_available), 1);
  
  	uc_data->use_case = GSU_MODE_STANDBY;
  	return ret;
@@ -379,7 +379,7 @@ index 557d619..dee9c0e 100644
  
  	if (uc_data->rtx_ready >= 0)
 -		gpio_set_value_cansleep(uc_data->rtx_ready, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->rtx_ready), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->rtx_ready), 0);
  
  	return 0;
  }
@@ -388,24 +388,24 @@ index 557d619..dee9c0e 100644
  	if (enable) {
  		if (uc_data->bst_on >= 0)
 -			gpio_set_value_cansleep(uc_data->bst_on, 1);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->bst_on), 1);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), 1);
  
  		usleep_range(5 * USEC_PER_MSEC, 5 * USEC_PER_MSEC + 100);
  
  		if (uc_data->ext_bst_ctl >= 0)
 -			gpio_set_value_cansleep(uc_data->ext_bst_ctl, 1);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 1);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 1);
  
  	} else {
  		if (uc_data->ext_bst_ctl >= 0)
 -			gpio_set_value_cansleep(uc_data->ext_bst_ctl, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 0);
  
  		usleep_range(5 * USEC_PER_MSEC, 5 * USEC_PER_MSEC + 100);
  
  		if (uc_data->bst_on >= 0)
 -			gpio_set_value_cansleep(uc_data->bst_on, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->bst_on), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), 0);
  	}
  
  	return 0;
@@ -414,7 +414,7 @@ index 557d619..dee9c0e 100644
  
  	if (uc_data->rtx_available >= 0)
 -		gpio_set_value_cansleep(uc_data->rtx_available, rtx_avail);
-+		gpiod_set_value_cansleep(gpio_to_desc(uc_data->rtx_available), rtx_avail);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->rtx_available), rtx_avail);
  
  	return ret;
  }
@@ -423,12 +423,12 @@ index 557d619..dee9c0e 100644
  		uc_data->ext_bst_mode = of_get_named_gpio(node, "max77779,extbst-mode", 0);
  		if (uc_data->ext_bst_mode >= 0)
 -			gpio_set_value_cansleep(uc_data->ext_bst_mode, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(uc_data->ext_bst_mode), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_mode), 0);
  	}
  
  	/*  wlc_rx: disable when chgin, CPOUT is safe */
 diff --git a/google-modules/bms/p9221_charger.c b/google-modules/bms/p9221_charger.c
-index 3c9ce5b..305bda7 100644
+index 3c9ce5b..225790b 100644
 --- a/google-modules/bms/p9221_charger.c
 +++ b/google-modules/bms/p9221_charger.c
 @@ -15,6 +15,7 @@
@@ -444,10 +444,10 @@ index 3c9ce5b..305bda7 100644
  
  	if (charger->online && (msc_last == 1 || charger->last_capacity > 90) && !p9221_is_epp(charger))
 -		gpio_set_value_cansleep(charger->pdata->wcin_inlim_en_gpio, true);
-+		gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->wcin_inlim_en_gpio), true);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->wcin_inlim_en_gpio), true);
  	else
 -		gpio_set_value_cansleep(charger->pdata->wcin_inlim_en_gpio, false);
-+		gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->wcin_inlim_en_gpio), false);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->wcin_inlim_en_gpio), false);
  
  	dev_dbg(charger->dev, "wcin inlim check: online=%d, msc_last=%d, epp=%d\n",
  		 charger->online, msc_last, p9221_is_epp(charger));
@@ -457,7 +457,7 @@ index 3c9ce5b..305bda7 100644
  	if (charger->pdata->slct_gpio >= 0)
 -		gpio_set_value_cansleep(charger->pdata->slct_gpio,
 -			       charger->fake_force_epp ? 1 : 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->slct_gpio), charger->fake_force_epp ? 1 : 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->slct_gpio), charger->fake_force_epp ? 1 : 0);
  	return count;
  }
  
@@ -466,7 +466,7 @@ index 3c9ce5b..305bda7 100644
  		return -ENODEV;
  
 -	gpio_set_value_cansleep(charger->pdata->ldo_en_gpio, buf[0] != '0');
-+	gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->ldo_en_gpio), buf[0] != '0');
++	gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ldo_en_gpio), buf[0] != '0');
  
  	return count;
  }
@@ -475,7 +475,7 @@ index 3c9ce5b..305bda7 100644
  	value = (buf[0] != '0') ^ charger->pdata->qi_vbus_en_act_low;
  
 -	gpio_set_value_cansleep(charger->pdata->qi_vbus_en, value);
-+	gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->qi_vbus_en), value);
++	gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->qi_vbus_en), value);
  
  	return count;
  }
@@ -484,7 +484,7 @@ index 3c9ce5b..305bda7 100644
  		return -ENODEV;
  
 -	gpio_set_value_cansleep(charger->pdata->ext_ben_gpio, buf[0] != '0');
-+	gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->ext_ben_gpio), buf[0] != '0');
++	gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ext_ben_gpio), buf[0] != '0');
  
  	return count;
  }
@@ -493,7 +493,7 @@ index 3c9ce5b..305bda7 100644
  	}
  
 -	gpio_set_value_cansleep(charger->pdata->switch_gpio, buf[0] != '0');
-+	gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->switch_gpio), buf[0] != '0');
++	gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->switch_gpio), buf[0] != '0');
  
  	return count;
  }
@@ -502,21 +502,21 @@ index 3c9ce5b..305bda7 100644
  					      GBMS_CHGR_MODE_WLC_TX, enable);
  		if (charger->pdata->ben_gpio > 0)
 -			gpio_set_value_cansleep(charger->pdata->ben_gpio, enable);
-+			gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->ben_gpio), enable);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ben_gpio), enable);
  		return ret;
  	}
  
  	if (charger->pdata->ben_gpio > 0)
 -		gpio_set_value_cansleep(charger->pdata->ben_gpio, enable);
-+		gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->ben_gpio), enable);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ben_gpio), enable);
  	if (charger->pdata->switch_gpio > 0)
 -		gpio_set_value_cansleep(charger->pdata->switch_gpio, enable);
-+		gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->switch_gpio), enable);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->switch_gpio), enable);
  
  	/* some systems provide additional boost_gpio for charging level */
  	if (charger->pdata->boost_gpio > 0)
 -		gpio_set_value_cansleep(charger->pdata->boost_gpio, enable);
-+		gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->boost_gpio), enable);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->boost_gpio), enable);
  
  	return (charger->pdata->ben_gpio < 0 &&
  		charger->pdata->switch_gpio < 0) ? -ENODEV : 0;
@@ -525,19 +525,19 @@ index 3c9ce5b..305bda7 100644
  			p9382_rtx_enable(charger, false);
  		else if (ben_gpio == RTX_BEN_ENABLED)
 -			gpio_set_value_cansleep(ben_gpio, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(ben_gpio), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(ben_gpio), 0);
  		charger->ben_state = cfg;
  		break;
  	case RTX_BEN_ENABLED:
  		charger->ben_state = cfg;
  		if (ben_gpio >= 0)
 -			gpio_set_value_cansleep(ben_gpio, 1);
-+			gpiod_set_value_cansleep(gpio_to_desc(ben_gpio), 1);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(ben_gpio), 1);
  		break;
  	case RTX_BEN_ON:
  		charger->ben_state = cfg;
 diff --git a/google-modules/bms/p9221_chip.c b/google-modules/bms/p9221_chip.c
-index d6aac4b..703a2b0 100644
+index d6aac4b..8b9b631 100644
 --- a/google-modules/bms/p9221_chip.c
 +++ b/google-modules/bms/p9221_chip.c
 @@ -1,3 +1,4 @@
@@ -550,7 +550,7 @@ index d6aac4b..703a2b0 100644
  
  	logbuffer_log(chgr->log, "%s: set gpio %d to %d", __func__, gpio, value);
 -	gpio_set_value_cansleep(gpio, value);
-+	gpiod_set_value_cansleep(gpio_to_desc(gpio), value);
++	gpiod_set_raw_value_cansleep(gpio_to_desc(gpio), value);
  
  	return 0;
  }
@@ -559,7 +559,7 @@ index d6aac4b..703a2b0 100644
  		    value && charger->online && !charger->online_spoof) {
  			if (charger->pdata->ldo_en_gpio > 0) {
 -				gpio_set_value_cansleep(charger->pdata->ldo_en_gpio, 1);
-+				gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->ldo_en_gpio), 1);
++				gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ldo_en_gpio), 1);
  				logbuffer_prlog(charger->log,
  					"online_spoof=1 ldo_en=1 online=%d", charger->online);
  			} else {
@@ -568,7 +568,7 @@ index d6aac4b..703a2b0 100644
  		mutex_unlock(&charger->irq_det_lock);
  		if (!value && charger->pdata->ldo_en_gpio > 0) {
 -			gpio_set_value_cansleep(charger->pdata->ldo_en_gpio, 0);
-+			gpiod_set_value_cansleep(gpio_to_desc(charger->pdata->ldo_en_gpio), 0);
++			gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ldo_en_gpio), 0);
  			logbuffer_prlog(charger->log, "pxxx_gpio online_spoof=0 ldo_en_gpio=0");
  		}
  		pr_debug("%s: GPIO offset=%d value=%d charger->det_status:%d online=%d",
@@ -799,7 +799,7 @@ index 33c4fa5..bdabc74 100644
  };
  
 diff --git a/google-modules/wlan/bcm4389/wl_cfgscan.c b/google-modules/wlan/bcm4389/wl_cfgscan.c
-index e8b4d07..e7c5d26 100644
+index e8b4d07..479d6b6 100644
 --- a/google-modules/wlan/bcm4389/wl_cfgscan.c
 +++ b/google-modules/wlan/bcm4389/wl_cfgscan.c
 @@ -4753,18 +4753,17 @@ wl_priortize_scan_over_listen(struct bcm_cfg80211 *cfg,
@@ -832,7 +832,7 @@ index e8b4d07..e7c5d26 100644
 -			id = ++cfg->last_roc_id;
 -		}
 -		*cookie = id;
-+		cfg->last_roc_id = (u32)cookie;
++		cfg->last_roc_id = cookie;
  
  		/* Notify userspace that listen has started */
 -		CFG80211_READY_ON_CHANNEL(cfgdev, *cookie, channel, channel_type, duration, flags);

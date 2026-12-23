@@ -100,7 +100,7 @@ index 7c2f063..4b5440d 100644
  	return 0;
  }
 diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/rt.c b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/rt.c
-index 5629cd8..4427563 100644
+index 5629cd8..d55d18b 100644
 --- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/rt.c
 +++ b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/rt.c
 @@ -376,7 +376,7 @@ static int find_lowest_rq(struct task_struct *p, struct cpumask *backup_mask)
@@ -125,7 +125,7 @@ index 5629cd8..4427563 100644
 -		return;
 -
 -	if (exec_ctx != p || task_is_blocked(p) || p->nr_cpus_allowed == 1)
-+	if (!ret || !lowest_mask || cpumask_empty(lowest_mask))
++	if (!ret || !lowest_mask || cpumask_empty(lowest_mask) || task_is_blocked(p))
  		return;
  
 -	best_cpu = find_least_loaded_cpu(p, lowest_mask, &backup_mask);
@@ -135,8 +135,8 @@ index 5629cd8..4427563 100644
 -	if (!cpumask_test_cpu(best_cpu, lowest_mask) ||
 -	    !cpumask_test_cpu(best_cpu, p->cpus_ptr) ||
 -	    cpu_busy_with_softirqs(best_cpu))
-+	best_cpu = __find_lowest_rq(p, lowest_mask, &backup_mask);
-+	if (best_cpu >= 0 &&
++	best_cpu = find_least_loaded_cpu(p, lowest_mask, &backup_mask);
++	if (best_cpu >= 0 && best_cpu < nr_cpu_ids &&
 +	    cpumask_test_cpu(best_cpu, lowest_mask) &&
 +	    cpumask_test_cpu(best_cpu, p->cpus_ptr) &&
 +	    !cpu_busy_with_softirqs(best_cpu)) {

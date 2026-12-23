@@ -10,7 +10,7 @@ Subject: [PATCH 87/87] gs201: adapt PCIe, DMA, SLG5100x, and vh_sched for Linux 
 - samsung-dma.c: replace removed dma_request_slave_channel() with
   dma_request_chan().
 - slg51000-core.c, slg51002-core.c: replace removed legacy
-  gpio_set_value_cansleep() with gpiod_set_value_cansleep(gpio_to_desc()).
+  gpio_set_value_cansleep() with gpiod_set_raw_value_cansleep(gpio_to_desc()).
 - vh/kernel/sched: add cpu_busy_with_softirqs() fallback, remove dropped
   trace/hooks/topology.h hook, use sched_feat_keys[].key_{true,false}.key
   for Linux 7.4 union sched_feat_key, and update cpupri_find_fitness()
@@ -34,7 +34,7 @@ index 8d4cc46..1fef659 100644
  }
  
 diff --git a/google-modules/soc/gs/drivers/mfd/slg51000-core.c b/google-modules/soc/gs/drivers/mfd/slg51000-core.c
-index eb39bcf..8b23077 100644
+index eb39bcf..634c179 100644
 --- a/google-modules/soc/gs/drivers/mfd/slg51000-core.c
 +++ b/google-modules/soc/gs/drivers/mfd/slg51000-core.c
 @@ -13,6 +13,7 @@
@@ -50,19 +50,19 @@ index eb39bcf..8b23077 100644
  
  	if (gpio_is_valid(chip->chip_bb_pin)) {
 -		gpio_set_value_cansleep(chip->chip_bb_pin, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 1);
  		usleep_range(2000, 2020);
  	}
  
  	if (gpio_is_valid(chip->chip_buck_pin)) {
 -		gpio_set_value_cansleep(chip->chip_buck_pin, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 1);
  		usleep_range(2000, 2020);
  	}
  
  	if (gpio_is_valid(chip->chip_cs_pin)) {
 -		gpio_set_value_cansleep(chip->chip_cs_pin, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_cs_pin), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_cs_pin), 1);
  
  		/*
  		* According to datasheet, turn-on time from CS HIGH to Ready
@@ -71,7 +71,7 @@ index eb39bcf..8b23077 100644
  
  	if (gpio_is_valid(chip->chip_pu_pin)) {
 -		gpio_set_value_cansleep(chip->chip_pu_pin, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 1);
  		usleep_range(1000, 1020);
  	}
  
@@ -80,13 +80,13 @@ index eb39bcf..8b23077 100644
  	/* power off */
  	if (gpio_is_valid(chip->chip_pu_pin)) {
 -		gpio_set_value_cansleep(chip->chip_pu_pin, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 0);
  		usleep_range(1000, 1020);
  	}
  
  	if (gpio_is_valid(chip->chip_cs_pin)) {
 -		gpio_set_value_cansleep(chip->chip_cs_pin, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_cs_pin), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_cs_pin), 0);
  		/* Put SLG51000 back to Reset state */
  		usleep_range(SLEEP_10000_USEC,
  				SLEEP_10000_USEC + SLEEP_RANGE_USEC);
@@ -94,18 +94,18 @@ index eb39bcf..8b23077 100644
  
  	if (gpio_is_valid(chip->chip_buck_pin)) {
 -		gpio_set_value_cansleep(chip->chip_buck_pin, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 0);
  		usleep_range(1000, 1020);
  	}
  
  	if (gpio_is_valid(chip->chip_bb_pin)) {
 -		gpio_set_value_cansleep(chip->chip_bb_pin, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 0);
  		usleep_range(1000, 1020);
  	}
  
 diff --git a/google-modules/soc/gs/drivers/mfd/slg51002-core.c b/google-modules/soc/gs/drivers/mfd/slg51002-core.c
-index acfcdc1..f6c1efb 100644
+index acfcdc1..fe3dd7e 100644
 --- a/google-modules/soc/gs/drivers/mfd/slg51002-core.c
 +++ b/google-modules/soc/gs/drivers/mfd/slg51002-core.c
 @@ -12,6 +12,7 @@
@@ -121,13 +121,13 @@ index acfcdc1..f6c1efb 100644
  
  	if (gpio_is_valid(chip->chip_bb_pin)) {
 -		gpio_set_value_cansleep(chip->chip_bb_pin, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 1);
  		usleep_range(2000, 2020);
  	}
  
  	if (gpio_is_valid(chip->chip_buck_pin)) {
 -		gpio_set_value_cansleep(chip->chip_buck_pin, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 1);
  		usleep_range(2000, 2020);
  	}
  
@@ -136,7 +136,7 @@ index acfcdc1..f6c1efb 100644
  
  	if (gpio_is_valid(chip->chip_pu_pin)) {
 -		gpio_set_value_cansleep(chip->chip_pu_pin, 1);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 1);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 1);
  		usleep_range(1000, 1020);
  	}
  
@@ -145,19 +145,19 @@ index acfcdc1..f6c1efb 100644
  	/* power off */
  	if (gpio_is_valid(chip->chip_pu_pin)) {
 -		gpio_set_value_cansleep(chip->chip_pu_pin, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 0);
  		usleep_range(1000, 1020);
  	}
  
  	if (gpio_is_valid(chip->chip_buck_pin)) {
 -		gpio_set_value_cansleep(chip->chip_buck_pin, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 0);
  		usleep_range(1000, 1020);
  	}
  
  	if (gpio_is_valid(chip->chip_bb_pin)) {
 -		gpio_set_value_cansleep(chip->chip_bb_pin, 0);
-+		gpiod_set_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 0);
++		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 0);
  		usleep_range(1000, 1020);
  	}
  
