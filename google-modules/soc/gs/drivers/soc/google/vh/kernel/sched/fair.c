@@ -29,7 +29,7 @@ raw_spinlock_t vendor_sched_pixel_em_lock;
 EXPORT_SYMBOL_GPL(vendor_sched_pixel_em_lock);
 #endif
 
-extern inline void update_misfit_status(struct task_struct *p, struct rq *rq);
+extern void update_misfit_status(struct task_struct *p, struct rq *rq);
 
 #if IS_ENABLED(CONFIG_USE_VENDOR_GROUP_UTIL)
 extern int ___update_load_sum(u64 now, struct sched_avg *sa,
@@ -135,7 +135,7 @@ static unsigned long capacity_curr_of(int cpu)
 /* Runqueue only has SCHED_IDLE tasks enqueued */
 static int sched_idle_rq(struct rq *rq)
 {
-	return unlikely(rq->nr_running == rq->cfs.idle_h_nr_running &&
+	return unlikely(rq->nr_running == rq->cfs.h_nr_idle &&
 			rq->nr_running);
 }
 
@@ -288,7 +288,7 @@ unsigned int uclamp_rq_max_value(struct rq *rq, enum uclamp_id clamp_id,
  * This "local max aggregation" allows to track the exact "requested" value
  * for each bucket when all its RUNNABLE tasks require the same clamp.
  */
-inline void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
+void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
 			     enum uclamp_id clamp_id)
 {
 	struct uclamp_rq *uc_rq = &rq->uclamp[clamp_id];
@@ -329,7 +329,7 @@ inline void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
  * always valid. If it's detected they are not, as defensive programming,
  * enforce the expected state and warn.
  */
-inline void uclamp_rq_dec_id(struct rq *rq, struct task_struct *p,
+void uclamp_rq_dec_id(struct rq *rq, struct task_struct *p,
 			     enum uclamp_id clamp_id)
 {
 	struct uclamp_rq *uc_rq = &rq->uclamp[clamp_id];
@@ -404,7 +404,7 @@ prio_changed_fair(struct rq *rq, struct task_struct *p, int oldprio)
 	if (!task_on_rq_queued(p))
 		return;
 
-	if (rq->cfs.nr_running == 1)
+	if (rq->cfs.h_nr_queued == 1)
 		return;
 
 	/*
@@ -412,7 +412,7 @@ prio_changed_fair(struct rq *rq, struct task_struct *p, int oldprio)
 	 * our priority decreased, or if we are not currently running on
 	 * this runqueue and our priority is higher than the current's
 	 */
-	if (task_current(rq, p)) {
+	if (task_current_donor(rq, p)) {
 		if (p->prio > oldprio)
 			resched_curr(rq);
 	} else
@@ -848,7 +848,7 @@ unsigned long cpu_util_cfs_group_mod(int cpu)
 		// TODO: right now the limit of util_est is per task
 		// consider to make it per group.
 		util = max_t(unsigned long, util,
-			     READ_ONCE(rq->cfs.avg.util_est.enqueued));
+			     READ_ONCE(rq->cfs.avg.util_est));
 	}
 
 	return util;
@@ -900,7 +900,7 @@ static inline unsigned long get_group_util(int cpu, struct task_struct *p, unsig
 #else
 static unsigned long group_util_without(int cpu, struct task_struct *p, unsigned long max)
 {
-	unsigned long util = READ_ONCE(task_group(p)->cfs_rq[cpu]->avg.util_avg);
+	unsigned long util = READ_ONCE(tg_cfs_rq(task_group(p), cpu)->avg.util_avg);
 
 	if (cpu != task_cpu(p) || !READ_ONCE(p->se.avg.last_update_time))
 		goto out;
@@ -980,7 +980,7 @@ static unsigned long cpu_util_without(int cpu, struct task_struct *p, unsigned l
 	 */
 	if (sched_feat(UTIL_EST)) {
 		unsigned int estimated =
-			READ_ONCE(cfs_rq->avg.util_est.enqueued);
+			READ_ONCE(cfs_rq->avg.util_est);
 
 		/*
 		 * Despite the following checks we still have a small window
@@ -1150,7 +1150,7 @@ static unsigned long cpu_util_next(int cpu, struct task_struct *p, int dst_cpu)
 		util = max_t(long, READ_ONCE(rq->cfs.avg.util_avg) - unclamped_util + util, 0);
 
 	if (sched_feat(UTIL_EST)) {
-		util_est = READ_ONCE(rq->cfs.avg.util_est.enqueued);
+		util_est = READ_ONCE(rq->cfs.avg.util_est);
 
 		if (dst_cpu == cpu)
 			util_est += _task_util_est(p);
@@ -1415,7 +1415,7 @@ static void prio_changed(struct task_struct *p, int old_prio, int new_prio)
 	update_rq_clock(rq);
 
 	queued = task_on_rq_queued(p);
-	running = task_current(rq, p);
+	running = task_current_donor(rq, p);
 
 	if (queued)
 		p->sched_class->dequeue_task(rq, p, DEQUEUE_SAVE | DEQUEUE_NOCLOCK);
@@ -2607,7 +2607,8 @@ static struct task_struct *detach_important_task(struct rq *src_rq, int dst_cpu)
 		if (!cpumask_test_cpu(dst_cpu, p->cpus_ptr))
 			continue;
 
-		if (task_on_cpu(src_rq, p))
+		if (task_on_cpu(src_rq, p) || p->se.sched_delayed ||
+		    task_is_blocked(p) || is_migration_disabled(p))
 			continue;
 
 		if (is_binder_task(p))
@@ -2761,7 +2762,7 @@ void sched_newidle_balance_pixel_mod(void *data, struct rq *this_rq, struct rq_f
 			continue;
 		}
 
-		if (cpu_importnace <= DEFAULT_IMPRATANCE_THRESHOLD || !src_rq->cfs.nr_running) {
+		if (cpu_importnace <= DEFAULT_IMPRATANCE_THRESHOLD || !src_rq->cfs.nr_queued) {
 			rq_unlock_irqrestore(src_rq, &src_rf);
 			continue;
 		}
@@ -2789,11 +2790,11 @@ void sched_newidle_balance_pixel_mod(void *data, struct rq *this_rq, struct rq_f
 	 * have been enqueued in the meantime. Since we're not going idle,
 	 * pretend we pulled a task.
 	 */
-	if (this_rq->cfs.h_nr_running && !*pulled_task)
+	if (this_rq->cfs.h_nr_queued && !*pulled_task)
 		*pulled_task = 1;
 
 	/* Is there a task of a high priority class? */
-	if (this_rq->nr_running != this_rq->cfs.h_nr_running)
+	if (this_rq->nr_running != this_rq->cfs.h_nr_queued)
 		*pulled_task = -1;
 
 	if (*pulled_task)
@@ -2949,7 +2950,7 @@ void rvh_dequeue_task_fair_pixel_mod(void *data, struct rq *rq, struct task_stru
 		int group = get_utilization_group(p, get_vendor_group(p));
 
 		raw_spin_lock_irqsave(&vendor_cfs_util[group][rq->cpu].lock, irqflags);
-		if (!rq->cfs.h_nr_running)
+		if (!rq->cfs.h_nr_queued)
 			vendor_cfs_util[group][rq->cpu].util_est = 0;
 		else
 			lsub_positive(&vendor_cfs_util[group][rq->cpu].util_est,

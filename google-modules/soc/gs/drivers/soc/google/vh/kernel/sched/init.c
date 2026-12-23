@@ -11,10 +11,8 @@
 #include <linux/cpufreq.h>
 #include <linux/module.h>
 #include <linux/suspend.h>
-#include <trace/hooks/binder.h>
 #include <trace/hooks/cgroup.h>
 #include <trace/hooks/sched.h>
-#include <trace/hooks/suspend.h>
 #include <trace/hooks/topology.h>
 #include <trace/hooks/cpufreq.h>
 
@@ -72,17 +70,8 @@ extern void rvh_enqueue_task_fair_pixel_mod(void *data, struct rq *rq, struct ta
 					    int flags);
 extern void rvh_dequeue_task_fair_pixel_mod(void *data, struct rq *rq, struct task_struct *p,
 					    int flags);
-extern void vh_binder_set_priority_pixel_mod(void *data, struct binder_transaction *t,
-	struct task_struct *task);
-extern void vh_binder_restore_priority_pixel_mod(void *data, struct binder_transaction *t,
-	struct task_struct *task);
-extern void vh_binder_proc_transaction_finish(void *data, struct binder_proc *proc,
-		struct binder_transaction *t, struct task_struct *binder_th_task,
-		bool pending_async, bool sync);
 extern void rvh_rtmutex_prepare_setprio_pixel_mod(void *data, struct task_struct *p,
 	struct task_struct *pi_task);
-extern void vh_dump_throttled_rt_tasks_mod(void *data, int cpu, u64 clock, ktime_t rt_period,
-					   u64 rt_runtime, s64 rt_period_timer_expires);
 
 #if IS_ENABLED(CONFIG_RVH_SCHED_LIB)
 extern void rvh_sched_setaffinity_mod(void *data, struct task_struct *task,
@@ -322,6 +311,7 @@ static int vh_sched_pm_notify(struct notifier_block *nb,
 
 	case PM_POST_SUSPEND:
 		in_suspend_resume = false;
+		vh_sched_resume_end(NULL, NULL);
 		break;
 	default:
 		break;
@@ -538,31 +528,12 @@ static int vh_sched_init(void)
 	if (ret)
 		return ret;
 
-	ret = register_trace_android_vh_dump_throttled_rt_tasks(vh_dump_throttled_rt_tasks_mod,
-								NULL);
-	if (ret)
-		return ret;
-
 #if IS_ENABLED(CONFIG_RVH_SCHED_LIB)
 
 	ret = register_trace_android_rvh_sched_setaffinity(rvh_sched_setaffinity_mod, NULL);
 	if (ret)
 		return ret;
 #endif /* IS_ENABLED(CONFIG_RVH_SCHED_LIB) */
-
-	ret = register_trace_android_vh_binder_set_priority(
-		vh_binder_set_priority_pixel_mod, NULL);
-	if (ret)
-		return ret;
-
-	ret = register_trace_android_vh_binder_restore_priority(
-		vh_binder_restore_priority_pixel_mod, NULL);
-	if (ret)
-		return ret;
-
-	ret = register_trace_android_vh_binder_proc_transaction_finish(vh_binder_proc_transaction_finish, NULL);
-	if (ret)
-		return ret;
 
 	ret = register_trace_android_vh_use_amu_fie(android_vh_use_amu_fie_pixel_mod, NULL);
 	if (ret)
@@ -595,10 +566,6 @@ static int vh_sched_init(void)
 	if (ret)
 		return ret;
 
-	ret = register_trace_android_vh_resume_end(vh_sched_resume_end, NULL);
-	if (ret)
-		return ret;
-
 	ret = register_trace_android_rvh_try_to_wake_up_success(
 		rvh_try_to_wake_up_success_pixel_mod, NULL);
 	if (ret)
@@ -616,4 +583,5 @@ static int vh_sched_init(void)
 }
 
 module_init(vh_sched_init);
+MODULE_DESCRIPTION("Google Pixel vendor scheduler hooks");
 MODULE_LICENSE("GPL v2");

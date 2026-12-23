@@ -223,7 +223,7 @@ static void sched_overutilized(void *data, struct root_domain *rd, bool overutil
 	if (trace_sched_overutilized_enabled()) {
 		char span[SPAN_SIZE];
 
-		cpumap_print_to_pagebuf(false, span, sched_trace_rd_span(rd));
+		scnprintf(span, sizeof(span), "%*pb", cpumask_pr_args(sched_trace_rd_span(rd)));
 
 		trace_sched_overutilized(overutilized, span);
 	}
@@ -273,4 +273,5 @@ static void sched_tp_finish(void)
 module_init(sched_tp_init);
 module_exit(sched_tp_finish);
 
+MODULE_DESCRIPTION("Google Pixel scheduler tracepoints");
 MODULE_LICENSE("GPL");

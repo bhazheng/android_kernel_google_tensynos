@@ -1687,7 +1687,10 @@ static ssize_t limit_frequency_store(struct gov_attr_set *attr_set, const char *
 
 	policy = sg_policy->policy;
 
-	index = cpufreq_frequency_table_target(policy, val, CPUFREQ_RELATION_H);
+	index = cpufreq_frequency_table_target(policy, val, policy->min,
+					       policy->max, CPUFREQ_RELATION_H);
+	if (index < 0)
+		return index;
 	tunables->limit_frequency = policy->freq_table[index].frequency;
 
 	return count;

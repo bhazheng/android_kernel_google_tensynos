@@ -8,7 +8,7 @@
 #define _SCHED_EVENTS_H
 
 #define PATH_SIZE		64
-#define __SPAN_SIZE		(round_up(NR_CPUS, 4)/4)
+#define __SPAN_SIZE		(round_up(NR_CPUS, 4)/4 + 16)
 #define SPAN_SIZE		(__SPAN_SIZE > MAX_SPAN_SIZE ? MAX_SPAN_SIZE : __SPAN_SIZE)
 
 #include <linux/tracepoint.h>

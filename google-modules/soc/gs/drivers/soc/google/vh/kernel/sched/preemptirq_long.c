@@ -6,6 +6,7 @@
 #include <linux/sched.h>
 #include <linux/sysctl.h>
 #include <linux/printk.h>
+#include <linux/ftrace.h>
 #include <linux/sched/clock.h>
 
 #define CREATE_TRACE_POINTS

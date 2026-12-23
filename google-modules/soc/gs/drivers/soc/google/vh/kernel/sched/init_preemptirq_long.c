@@ -53,4 +53,5 @@ static int vh_long_preemptirq_init(void)
 }
 
 module_init(vh_long_preemptirq_init);
+MODULE_DESCRIPTION("Google Pixel long preempt/IRQ latency hooks");
 MODULE_LICENSE("GPL v2");
