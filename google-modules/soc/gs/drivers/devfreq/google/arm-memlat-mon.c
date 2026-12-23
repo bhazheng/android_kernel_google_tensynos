@@ -125,8 +125,14 @@ int get_ev_data(int cpu, int inst_ev, int cyc_ev, int stall_ev, int cachemiss_ev
 				      unsigned long *stall, unsigned long *cachemiss)
 {
 	struct memlat_cpu_grp *cpu_grp = per_cpu(cpu_grp_p, cpu);
-	struct memlat_mon *mons = cpu_grp->mons;
-	struct cpu_data *cpu_data = to_cpu_data(cpu_grp, cpu);
+	struct memlat_mon *mons;
+	struct cpu_data *cpu_data;
+
+	if (!cpu_grp || !cpu_grp->mons)
+		return -ENODEV;
+
+	mons = cpu_grp->mons;
+	cpu_data = to_cpu_data(cpu_grp, cpu);
 
 	if (cpu_grp->common_ev_ids[INST_IDX] != inst_ev ||
 	    cpu_grp->common_ev_ids[CYC_IDX] != cyc_ev ||

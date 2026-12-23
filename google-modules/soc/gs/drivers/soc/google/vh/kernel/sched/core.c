@@ -126,7 +126,8 @@ static inline void task_tick_uclamp(struct rq *rq, struct task_struct *curr)
 {
 	bool can_ignore;
 	bool is_ignored;
-	bool reset_filters = false;
+	bool reset_min = false;
+	bool reset_max = false;
 
 	if (!uclamp_is_used())
 		return;
@@ -143,28 +144,29 @@ static inline void task_tick_uclamp(struct rq *rq, struct task_struct *curr)
 	if (is_ignored) {
 		can_ignore = uclamp_can_ignore_uclamp_max(rq, curr);
 		if (!can_ignore)
-			reset_filters = true;
+			reset_max = true;
 	}
 
 	is_ignored = uclamp_is_ignore_uclamp_min(curr);
 	if (is_ignored) {
 		can_ignore = uclamp_can_ignore_uclamp_min(rq, curr);
 		if (!can_ignore)
-			reset_filters = true;
+			reset_min = true;
 	}
 
-	if (reset_filters) {
+	if (reset_min) {
 		uclamp_reset_ignore_uclamp_min(curr);
-		uclamp_reset_ignore_uclamp_max(curr);
-
 		if (!curr->uclamp[UCLAMP_MIN].active)
 			uclamp_rq_inc_id(rq, curr, UCLAMP_MIN);
+	}
+	if (reset_max) {
+		uclamp_reset_ignore_uclamp_max(curr);
 		if (!curr->uclamp[UCLAMP_MAX].active)
 			uclamp_rq_inc_id(rq, curr, UCLAMP_MAX);
 	}
 
 	/* Reset clamp idle holding when there is one RUNNABLE task */
-	if (reset_filters && rq->uclamp_flags & UCLAMP_FLAG_IDLE)
+	if ((reset_min || reset_max) && rq->uclamp_flags & UCLAMP_FLAG_IDLE)
 		rq->uclamp_flags &= ~UCLAMP_FLAG_IDLE;
 }
 #else

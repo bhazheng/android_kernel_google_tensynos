@@ -141,11 +141,9 @@ unsigned int map_scaling_freq(int cpu, unsigned int freq)
 }
 
 #if !IS_ENABLED(CONFIG_TICK_DRIVEN_LATGOV)
-extern int get_ev_data(int cpu, unsigned long *inst, unsigned long *cyc,
-			unsigned long *stall, unsigned long *l2_cachemiss,
-			unsigned long *l3_cachemiss, unsigned long *mem_stall,
-			unsigned long *l2_cache_wb, unsigned long *l3_cache_access,
-			unsigned long *mem_count, unsigned long *cpu_freq);
+extern int get_ev_data(int cpu, int inst_ev, int cyc_ev, int stall_ev, int cachemiss_ev,
+			unsigned long *inst, unsigned long *cyc,
+			unsigned long *stall, unsigned long *cachemiss);
 #endif
 
 /************************ Governor internals ***********************/
@@ -1304,6 +1302,7 @@ void pmu_poll_disable(void)
 		}
 
 		spin_lock(&pmu_poll_enable_lock);
+		pmu_poll_in_progress = false;
 		pmu_poll_cancelling = false;
 	}
 
@@ -1325,8 +1324,6 @@ static void pmu_limit_work(struct kthread_work *work)
 
 #if IS_ENABLED(CONFIG_TICK_DRIVEN_LATGOV)
 	struct gs_cpu_perf_data perf_data;
-#else
-	unsigned long l2_cache_wb, l2_cachemiss, l3_cache_access, mem_count;
 #endif
 
 	while (cpu < pixel_cpu_num) {
@@ -1375,15 +1372,16 @@ static void pmu_limit_work(struct kthread_work *work)
 			mem_stall = perf_data.perf_ev_last_delta[PERF_STALL_BACKEND_MEM_IDX];
 			stall = 0;
 #else
-			ret = get_ev_data(ccpu, &inst, &cyc, &stall, &l2_cachemiss,
-					  &l3_cachemiss, &mem_stall, &l2_cache_wb,
-					  &l3_cache_access, &mem_count, &cpu_freq);
+			ret = get_ev_data(ccpu, 0x08, 0x11, 0x24, 0x2a,
+					  &inst, &cyc, &stall, &l3_cachemiss);
 
 			if (ret) {
 				sg_policy->tunables->pmu_limit_enable = false;
 				pr_err_ratelimited("pmu ev_data read fail\n");
 				goto update_next_max_freq;
 			}
+			mem_stall = stall;
+			cpu_freq = policy->cur;
 #endif
 
 			if (inst == 0 || cyc == 0) {
