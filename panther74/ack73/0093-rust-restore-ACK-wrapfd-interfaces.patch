@@ -1,0 +1,98 @@
+From 92caf2c83703eab0952d48c15ca9504487d52979 Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 19:12:41 +0700
+Subject: [PATCH] rust: restore ACK anon_inodes, DMA buffer and miscdevice poll
+ interfaces
+
+
+diff --git a/rust/kernel/dma_buf/mod.rs b/rust/kernel/dma_buf/mod.rs
+index 4764a82..d668201 100644
+--- a/rust/kernel/dma_buf/mod.rs
++++ b/rust/kernel/dma_buf/mod.rs
+@@ -2,8 +2,11 @@
+ 
+ //! DMA-buf subsystem abstractions.
+ 
++pub mod buf;
+ pub mod dma_fence;
+ 
++pub use buf::{CpuAccess, DmaBuf, DmaBufAttachment, DmaBufMapping, DmaBufVmap};
++
+ pub use self::dma_fence::{
+     DriverFence,
+     Fence,
+diff --git a/rust/kernel/lib.rs b/rust/kernel/lib.rs
+index 1ab4112..d2a7ac2 100644
+--- a/rust/kernel/lib.rs
++++ b/rust/kernel/lib.rs
+@@ -45,6 +45,7 @@ pub use ffi;
+ 
+ pub mod acpi;
+ pub mod alloc;
++pub mod anon_inodes;
+ #[cfg(CONFIG_AUXILIARY_BUS)]
+ pub mod auxiliary;
+ pub mod bitfield;
+diff --git a/rust/kernel/miscdevice.rs b/rust/kernel/miscdevice.rs
+index 900676e..add246f 100644
+--- a/rust/kernel/miscdevice.rs
++++ b/rust/kernel/miscdevice.rs
+@@ -25,6 +25,7 @@ use crate::{
+     module::this_module,
+     prelude::*,
+     seq_file::SeqFile,
++    sync::poll::PollTable,
+     types::{
+         ForeignOwnable,
+         Opaque, //
+@@ -228,6 +229,14 @@ pub trait MiscDevice: Sized + Sync {
+         _m: &SeqFile,
+         _file: &File,
+     );
++
++    /// Poll this miscdevice.
++    #[optional]
++    fn poll(
++        _device: <Self::File as ForeignOwnable>::Borrowed<'_>,
++        _file: &File,
++        _table: PollTable<'_>,
++    ) -> Result<bindings::__poll_t>;
+ }
+ 
+ /// A vtable for the file operations of a Rust miscdevice.
+@@ -426,6 +435,27 @@ impl<T: MiscDevice> MiscdeviceVTable<T> {
+         T::show_fdinfo(device, m, file);
+     }
+ 
++    unsafe extern "C" fn poll(
++        file: *mut bindings::file,
++        poll_table: *mut bindings::poll_table_struct,
++    ) -> bindings::__poll_t {
++        // SAFETY: The poll ioctl call of a file can access the private data.
++        let private = unsafe { (*file).private_data };
++        // SAFETY: Ioctl calls can borrow the private data of the file.
++        let device = unsafe { <T::File as ForeignOwnable>::borrow(private) };
++        // * The file is valid for the duration of this call.
++        // * There is no active fdget_pos region on the file on this thread.
++        let file = unsafe { File::from_raw_file(file) };
++        // SAFETY: `poll_table` is a mutable raw pointer to a valid, initialized `struct
++        // poll_table_struct` per function contract, or a null pointer.
++        let poll_table = unsafe { PollTable::from_raw(poll_table) };
++
++        match T::poll(device, file, poll_table) {
++            Ok(ret) => ret,
++            Err(_err) => bindings::POLLERR,
++        }
++    }
++
+     const VTABLE: bindings::file_operations = bindings::file_operations {
+         open: Some(Self::open),
+         release: Some(Self::release),
+@@ -458,6 +488,7 @@ impl<T: MiscDevice> MiscdeviceVTable<T> {
+         } else {
+             None
+         },
++        poll: if T::HAS_POLL { Some(Self::poll) } else { None },
+         owner: this_module::<T::OwnerModule>().as_ptr(),
+         ..pin_init::zeroed()
+     };

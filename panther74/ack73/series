@@ -89,3 +89,7 @@
 0090-gpu-mali-clear-DMA-metadata-before-page-release.patch
 0091-wifi-bcm4389-match-non-P2P-remain-on-channel-declaration.patch
 0092-media-smfc-recover-ioctl-context-from-the-open-file.patch
+0093-rust-restore-ACK-wrapfd-interfaces.patch
+0094-wifi-cfg80211-use-v7.4-cookie-values.patch
+0095-ufs-restore-ACK-reserved-command-check.patch
+0096-wifi-remove-unused-pairwise-locals.patch
