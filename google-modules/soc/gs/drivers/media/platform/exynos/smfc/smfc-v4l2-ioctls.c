@@ -471,7 +471,7 @@ err:
 
 static int smfc_v4l2_querycap(struct file *filp, void *fh, struct v4l2_capability *cap)
 {
-	struct smfc_dev *smfc = v4l2_fh_to_smfc_ctx(fh)->smfc;
+	struct smfc_dev *smfc = video_drvdata(filp);
 
 	strscpy_pad(cap->driver, MODULE_NAME, sizeof(cap->driver));
 	strscpy_pad(cap->bus_info, dev_name(smfc->dev), sizeof(cap->bus_info));
