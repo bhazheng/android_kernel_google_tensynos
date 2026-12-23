@@ -2591,7 +2591,7 @@ static int enable_hrtick_show(struct seq_file *m, void *v)
 {
 	bool enabled;
 
-	enabled = static_key_enabled(&sched_feat_keys[__SCHED_FEAT_HRTICK]);
+	enabled = sched_feat(HRTICK);
 	seq_printf(m, "%d\n", enabled);
 	return 0;
 }
