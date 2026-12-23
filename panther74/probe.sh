@@ -18,7 +18,24 @@ case "$1" in
       compile "gs201-$rev.dts" base.dtb
       fdtoverlay -i base.dtb -o merged.dtb panther.dtbo
       fdtget merged.dtb / model | grep -Fx 'GS201 PANTHER MP based on GS201'
-      echo "Verified $rev"
+      # A shared USI port may have several protocol nodes but only one owner.
+      fdtget -l merged.dtb / > usi-nodes.txt
+      declare -A owner=()
+      ports=0
+      while read -r node; do
+        [[ $node =~ ^(spi|hsi2c|serial)@([[:xdigit:]]+)$ ]] || continue
+        addr=${BASH_REMATCH[2],,}
+        status=$(fdtget -t s -d okay merged.dtb "/$node" status)
+        [[ $status == okay || $status == ok ]] || continue
+        if [[ -n ${owner[$addr]:-} ]]; then
+          echo "ERROR: $rev enables both ${owner[$addr]} and $node" >&2
+          exit 1
+        fi
+        owner[$addr]=$node
+        ((ports+=1))
+      done < usi-nodes.txt
+      (( ports > 0 ))
+      echo "Verified $rev ($ports active SPI, I2C and serial controllers)"
     done
     ;;
   build|soc|modules|image)

@@ -65,3 +65,7 @@
 0065-sched-expand-task_struct-vendor-data-array-for-GS201.patch
 0066-soc-google-vh-adapt-vh_sched-sched_tp-pixel_em-and-p.patch
 0067-sched-fair-export-cpu-util-cfs-for-GS201.patch
+0068-soc-google-share-the-thermal-frequency-cap-prototype.patch
+0069-soc-google-check-scheduler-hook-prototypes-across-files.patch
+0070-soc-google-follow-flat-EEVDF-selection-and-donor-priority.patch
+0071-soc-google-respect-ACK-proxy-execution-in-RT-placement.patch

@@ -3808,7 +3808,7 @@ index 494852a..5d086c5 100644
  		};
  
 diff --git a/scripts/link-vmlinux.sh b/scripts/link-vmlinux.sh
-index ab0b812..9166763 100644
+index ab0b812..9166763 100755
 --- a/scripts/link-vmlinux.sh
 +++ b/scripts/link-vmlinux.sh
 @@ -127,6 +127,10 @@ kallsyms()

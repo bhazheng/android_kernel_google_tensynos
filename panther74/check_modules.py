@@ -1,5 +1,6 @@
 """Verify Panther boot dependencies and account for each Google Kbuild target."""
 import csv
+import graphlib
 import pathlib
 import re
 import sys
@@ -54,6 +55,39 @@ for pname, pdir in parts:
         for d in deps.get(m, ()):
             if d not in avail:
                 errors.append(f"[{pname}] staged module {m} missing dep {d}")
+
+# Android resolves soft dependencies by module name across partitions.
+def module_key(name):
+    return pathlib.Path(name).name.removesuffix(".ko").replace("-", "_")
+
+
+order = graphlib.TopologicalSorter()
+for module, requires in deps.items():
+    order.add(module_key(module), *map(module_key, requires))
+for pname, pdir in parts:
+    for line in (pdir / "modules.alias").read_text().splitlines():
+        fields = line.split("#", 1)[0].split()
+        if fields and (fields[0] != "alias" or len(fields) != 3):
+            errors.append(f"[{pname}] malformed alias: {line}")
+    for line in (pdir / "modules.softdep").read_text().splitlines():
+        fields = line.split("#", 1)[0].split()
+        if not fields:
+            continue
+        if len(fields) < 3 or fields[0] != "softdep" or fields[2] not in ("pre:", "post:"):
+            errors.append(f"[{pname}] malformed softdep: {line}")
+            continue
+        module = module_key(fields[1])
+        for token in fields[2:]:
+            if token in ("pre:", "post:"):
+                before = token == "pre:"
+            elif before:
+                order.add(module, module_key(token))
+            else:
+                order.add(module_key(token), module)
+try:
+    order.prepare()
+except graphlib.CycleError as exc:
+    errors.append("Hard/soft dependency cycle: " + " -> ".join(exc.args[1]))
 
 # Other device variants request drivers that Panther does not ship.
 cfg = vdlkm_etc / "init.insmod.panther.cfg"

@@ -19,14 +19,14 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 2G
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /panther74/
       - name: Fetch pinned GS201 donor
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: sidharthify/android_kernel_google_gs201
           ref: 0224ca015a5cb909aa479108ea2f0caf2af4f3fa
@@ -39,7 +39,7 @@ jobs:
             /build_config/
       - name: Fetch pinned KernelSU-Next (pershoot dev-susfs)
         if: ${{ !inputs.upstream74 }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: pershoot/KernelSU-Next
           ref: ca03c0f9b08dbf74694f3f5480bb39c9df3c43f2
@@ -48,7 +48,7 @@ jobs:
           persist-credentials: false
       - name: Fetch pinned NoMount (maxsteeel dev)
         if: ${{ !inputs.upstream74 }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: maxsteeel/nomount
           ref: 770d0023a3a3644ee5b954eb2259aaa74126646e
@@ -56,13 +56,13 @@ jobs:
           path: nomount
           persist-credentials: false
       - if: inputs.upstream74
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: torvalds/linux
           ref: 87b69755cfd30f028f8f8822a7f1ea88036f7d88
           path: linux
           persist-credentials: false
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: ack-cache
         if: ${{ !inputs.upstream74 }}
         with:
@@ -73,7 +73,7 @@ jobs:
         run: |
           git init linux
           git -C linux fetch --depth=1 --no-tags https://android.googlesource.com/kernel/common "$ACK"
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: ${{ !inputs.upstream74 && steps.ack-cache.outputs.cache-hit != 'true' }}
         with:
           path: linux/.git
@@ -131,7 +131,7 @@ jobs:
           fi
           test "$(make -s -C linux kernelversion)" = "$version"
           git -C linux rev-parse HEAD > logs/base.txt
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: pahole
         with:
           path: toolchain/pahole-v1.29
@@ -141,12 +141,12 @@ jobs:
         run: |
           bash panther74/pahole.sh toolchain | tee -a logs/toolchain.txt
           echo "$PWD/toolchain/pahole-v1.29/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.pahole.outputs.cache-hit != 'true'
         with:
           path: toolchain/pahole-v1.29
           key: pahole-${{ hashFiles('panther74/pahole.sh') }}
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: llvm
         with:
           path: toolchain/neutron-clang-06092026
@@ -156,7 +156,7 @@ jobs:
         run: |
           bash panther74/neutron-clang.sh toolchain | tee -a logs/toolchain.txt
           echo "$PWD/toolchain/neutron-clang-06092026/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.llvm.outputs.cache-hit != 'true'
         with:
           path: toolchain/neutron-clang-06092026
@@ -166,7 +166,7 @@ jobs:
         continue-on-error: true
         run: bash panther74/probe.sh dt 2>&1 | tee logs/device-tree.log
         shell: bash
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: compiler-cache
         with:
           path: .ccache
@@ -205,16 +205,6 @@ jobs:
         if: github.ref_name != 'panther-ack73-compile'
         shell: bash
         run: bash panther74/probe.sh image 2>&1 | tee logs/image.log
-      - name: Count compile and link warnings by stage
-        if: always() && steps.compile.outcome != 'skipped'
-        shell: bash
-        run: |
-          for stage in build modules image; do
-            [[ -f logs/$stage.log ]] || continue
-            awk 'tolower($0) ~ /warning:|warning \(|^warn(ing)? /' "logs/$stage.log" > "logs/$stage-warnings.txt"
-            sort "logs/$stage-warnings.txt" | uniq -c | sort -rn > "logs/$stage-warning-counts.txt"
-            echo "$stage.log emitted $(wc -l < "logs/$stage-warnings.txt") warnings across $(wc -l < "logs/$stage-warning-counts.txt") distinct diagnostics." >> "$GITHUB_STEP_SUMMARY"
-          done
       - name: Collect kernel and compare donor module lists
         if: github.ref_name != 'panther-ack73-compile'
         shell: bash
@@ -237,13 +227,23 @@ jobs:
         if: github.ref_name != 'panther-ack73-compile'
         shell: bash
         run: bash panther74/package-ci.sh 2>&1 | tee logs/package.log
-      - uses: actions/upload-artifact@v4
+      - name: Report all build, device tree and packaging warnings
+        if: always()
+        shell: bash
+        run: |
+          for stage in device-tree build modules image package; do
+            [[ -f logs/$stage.log ]] || continue
+            awk 'tolower($0) ~ /warning:|warning \(|(^|[[:space:]])warn(ing)?[[:space:]]/' "logs/$stage.log" > "logs/$stage-warnings.txt"
+            sort "logs/$stage-warnings.txt" | uniq -c | sort -rn > "logs/$stage-warning-counts.txt"
+            echo "$stage.log emitted $(wc -l < "logs/$stage-warnings.txt") warnings across $(wc -l < "logs/$stage-warning-counts.txt") distinct diagnostics." >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v7
         if: github.ref_name != 'panther-ack73-compile'
         with:
           name: panther-yaap-pack
           path: yaap-pack-out/
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.ref_name != 'panther-ack73-compile'
         with:
           name: panther-kernel-build
@@ -252,7 +252,7 @@ jobs:
           retention-days: 7
       - if: always() && steps.compile.outcome != 'skipped'
         run: ccache --show-stats
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: ${{ !cancelled() && steps.compile.outcome != 'skipped' && steps.compiler-cache.outputs.cache-hit != 'true' }}
         with:
           path: .ccache
@@ -260,7 +260,7 @@ jobs:
       - name: Require overlay checks
         if: always() && steps.dt.outcome == 'failure'
         run: exit 1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: panther-kernel-diagnostics

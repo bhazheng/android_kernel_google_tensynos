@@ -57,7 +57,7 @@ for dtso in "$dts_src"/gs201-*.dtso; do
   base=$(basename "$dtso" .dtso)
   clang -E -x assembler-with-cpp -nostdinc -undef -D__DTS__ \
     -I "$gs/include/dtc" -I "$ksrc/scripts/dtc/include-prefixes" "$dtso" |
-    dtc -q -I dts -O dtb -i "$dts_src" -o "$dtbo_work/$base.dtbo"
+    dtc -I dts -O dtb -i "$dts_src" -o "$dtbo_work/$base.dtbo"
 done
 
 python3 - "$dtbo_work" "$out/dtbo.raw.img" <<'PY'
@@ -161,8 +161,8 @@ stage_modules() {
 
   # Create depmod inputs
   : > "$dep_mod/modules.order"
-  cp "$kout/modules.builtin" "$dep_mod/modules.builtin" 2>/dev/null || : > "$dep_mod/modules.builtin"
-  cp "$kout/modules.builtin.modinfo" "$dep_mod/modules.builtin.modinfo" 2>/dev/null || : > "$dep_mod/modules.builtin.modinfo"
+  cp "$kout/modules.builtin" "$dep_mod/modules.builtin"
+  cp "$kout/modules.builtin.modinfo" "$dep_mod/modules.builtin.modinfo"
 
   depmod -b "$dep_root" -F "$kout/System.map" "$krel"
 
@@ -416,15 +416,11 @@ cp "$vkb_stage/lib/modules"/*.ko "$union_mod/extra/"
 cp "$sdlkm_stage/lib/modules"/*.ko "$union_mod/extra/"
 cp "$vdlkm_stage/lib/modules"/*.ko "$union_mod/extra/"
 : > "$union_mod/modules.order"
-cp "$kout/modules.builtin" "$union_mod/modules.builtin" 2>/dev/null || : > "$union_mod/modules.builtin"
-cp "$kout/modules.builtin.modinfo" "$union_mod/modules.builtin.modinfo" 2>/dev/null || : > "$union_mod/modules.builtin.modinfo"
-if ! depmod_err=$(depmod -e -b "$union_root" -F "$kout/System.map" "$krel" 2>&1); then
-  echo "Union depmod failed: $depmod_err" >&2
-  exit 1
-fi
-if grep -q "needs unknown symbol" <<< "$depmod_err"; then
-  echo "ERROR: Unknown symbols found in staged modules:" >&2
-  echo "$depmod_err" >&2
+cp "$kout/modules.builtin" "$union_mod/modules.builtin"
+cp "$kout/modules.builtin.modinfo" "$union_mod/modules.builtin.modinfo"
+depmod -e -b "$union_root" -F "$kout/System.map" "$krel" 2>&1 | tee "$root/logs/union-depmod.txt"
+if grep -q "needs unknown symbol" "$root/logs/union-depmod.txt"; then
+  echo "ERROR: Unknown symbols found in staged modules" >&2
   exit 1
 fi
 python3 "$root/panther74/check_modules.py" "$union_mod/modules.dep" \
