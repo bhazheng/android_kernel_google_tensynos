@@ -86,7 +86,7 @@ static void pixel_ufs_log_slowio(struct ufs_hba *hba,
 	if (likely(iotime_us < ufs->slowio_min_us))
 		return;
 
-	if ((cmd != NULL)) {
+	if (cmd && ufshcd_is_scsi_cmd(cmd)) {
 		opcode = (u8)(*cmd->cmnd);
 		optype = pixel_ufs_get_slowio_optype(opcode);
 		if (optype < PIXEL_SLOWIO_OP_MAX) {
@@ -117,7 +117,7 @@ static int pixel_ufs_get_cmd_type(struct scsi_cmnd *cmd,
 {
 	u8 scsi_op_code;
 
-	if (!cmd)
+	if (!cmd || !ufshcd_is_scsi_cmd(cmd))
 		return -EINVAL;
 
 	scsi_op_code = (u8)(*cmd->cmnd);
@@ -622,7 +622,7 @@ static void pixel_ufs_trace_upiu_cmd(struct ufs_hba *hba,
 	lrbp = scsi_cmd_priv(cmd);
 	lun = lrbp->lun;
 
-	if ((cmd != NULL)) {
+	if (cmd && ufshcd_is_scsi_cmd(cmd)) {
 		tag = scsi_cmd_to_rq(cmd)->tag;
 		event = (is_start) ? EVENT_SCSI_SEND : EVENT_SCSI_COMPL;
 		opcode = cmd->cmnd[0];
@@ -746,7 +746,7 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
 		pixel_ufs_trace_upiu_cmd(hba, cmd, false);
 	}
 
-	if (!cmd)
+	if (!cmd || !ufshcd_is_scsi_cmd(cmd))
 		return;
 
 	lrbp = scsi_cmd_priv(cmd);
@@ -809,7 +809,7 @@ static void pixel_ufs_prepare_command(void *data, struct ufs_hba *hba,
 
 	*err = 0;
 
-	if (!cmd || !cmd)
+	if (!cmd || !ufshcd_is_scsi_cmd(cmd))
 		return;
 
 	rq = scsi_cmd_to_rq(cmd);

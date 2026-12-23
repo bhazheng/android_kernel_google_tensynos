@@ -6,6 +6,7 @@
 #include <linux/pm_runtime.h>
 #include <ufs/ufshcd.h>
 
+bool ufshcd_is_scsi_cmd(struct scsi_cmnd *cmd);
 void ufshcd_enable_intr(struct ufs_hba *hba, u32 intrs);
 
 static inline bool ufshcd_is_user_access_allowed(struct ufs_hba *hba)
