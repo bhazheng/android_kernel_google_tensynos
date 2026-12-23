@@ -203,18 +203,9 @@ index 673ba93..3422e2f 100644
  	if (pVL53L1_DeviceInfo->ProductType == 0xAA) {
  		pVL53L1_DeviceInfo->Name[5] = '3';
 diff --git a/google-modules/soc/gs/drivers/input/misc/vl53l1/stmvl53l1_module.c b/google-modules/soc/gs/drivers/input/misc/vl53l1/stmvl53l1_module.c
-index 34648ca..228c199 100644
+index 34648ca..1899429 100644
 --- a/google-modules/soc/gs/drivers/input/misc/vl53l1/stmvl53l1_module.c
 +++ b/google-modules/soc/gs/drivers/input/misc/vl53l1/stmvl53l1_module.c
-@@ -106,7 +106,7 @@
-  */
- #define STMVL53L1_CFG_ROI_DEBUG 0
- 
--/** @} */ /* ingroup vl53l1_mod_dbg*/
-+/** @}Ãƒâ€šÃ‚Â */ /* ingroup vl53l1_mod_dbg*/
- 
- static inline void st_gettimeofday(struct timespec64 *tv)
- {
 @@ -2197,7 +2197,7 @@ static struct attribute *stmvl53l1_attributes[] = {
  };
  
