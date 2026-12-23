@@ -33,7 +33,7 @@
 #endif
 
 #include <thermal_core.h>
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM_THERMAL)
+#if IS_ENABLED(CONFIG_GS_ACPM_THERMAL)
 #include "exynos_acpm_tmu.h"
 #endif
 #include <soc/google/exynos-cpuhp.h>
@@ -2377,7 +2377,7 @@ static void pause_stats_setup(struct gs_tmu_data *data)
 	spin_lock_init(&stats->lock);
 }
 
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM_THERMAL)
+#if IS_ENABLED(CONFIG_GS_ACPM_THERMAL)
 static u8 tmu_id;
 static u16 tmu_reg_offset;
 static u32 tmu_reg_val;
@@ -3227,7 +3227,7 @@ static int gs_tmu_probe(struct platform_device *pdev)
 		goto err_sensor;
 
 	if (list_empty(&dtm_dev_list)) {
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM_THERMAL)
+#if IS_ENABLED(CONFIG_GS_ACPM_THERMAL)
 		exynos_acpm_tmu_init();
 		exynos_acpm_tmu_set_init(&cap);
 #endif
@@ -3349,7 +3349,7 @@ static void gs_tmu_remove(struct platform_device *pdev)
 #if IS_ENABLED(CONFIG_PM_SLEEP)
 static int gs_tmu_suspend(struct device *dev)
 {
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM_THERMAL)
+#if IS_ENABLED(CONFIG_GS_ACPM_THERMAL)
 	struct platform_device *pdev = to_platform_device(dev);
 	struct gs_tmu_data *data = platform_get_drvdata(pdev);
 
@@ -3374,7 +3374,7 @@ static int gs_tmu_suspend(struct device *dev)
 static int gs_tmu_resume(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
-#if IS_ENABLED(CONFIG_EXYNOS_ACPM_THERMAL)
+#if IS_ENABLED(CONFIG_GS_ACPM_THERMAL)
 	struct gs_tmu_data *data = platform_get_drvdata(pdev);
 	struct cpumask mask;
 	int temp, stat;
