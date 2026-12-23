@@ -7670,7 +7670,6 @@ wl_cfg80211_add_key(struct wiphy *wiphy, struct net_device *dev,
 	struct key_params *params)
 #endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0) || WL_MLO_BKPORT */
 {
-	bool pairwise = (key_type == NL80211_KEYTYPE_PAIRWISE);
 	struct net_device *dev = wireless->netdev;
 
 	if (!dev)
@@ -7907,7 +7906,6 @@ wl_cfg80211_del_key(struct wiphy *wiphy, struct net_device *dev,
 	u8 key_idx, bool pairwise, const u8 *mac_addr)
 #endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0) || WL_MLO_BKPORT */
 {
-	bool pairwise = (key_type == NL80211_KEYTYPE_PAIRWISE);
 	struct net_device *dev = wireless->netdev;
 
 	if (!dev)
@@ -7986,7 +7984,6 @@ wl_cfg80211_get_key(struct wiphy *wiphy, struct net_device *dev,
 	void (*callback) (void *cookie, struct key_params * params))
 #endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0) || WL_MLO_BKPORT */
 {
-	bool pairwise = (key_type == NL80211_KEYTYPE_PAIRWISE);
 	struct net_device *dev = wireless->netdev;
 
 	if (!dev)
