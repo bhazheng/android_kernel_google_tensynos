@@ -3355,7 +3355,7 @@ bool dhd_runtimepm_state(dhd_pub_t *dhd)
 				}
 			}
 #endif /* DHD_KERNEL_SCHED_DEBUG && DHD_FW_COREDUMP */
-			wait_event(bus->rpm_queue, bus->bus_wake);
+			wait_event_idle(bus->rpm_queue, bus->bus_wake);
 
 			DHD_GENERAL_LOCK(dhd, flags);
 			DHD_BUS_BUSY_CLEAR_RPM_SUSPEND_DONE(dhd);
