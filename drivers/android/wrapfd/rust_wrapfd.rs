@@ -44,11 +44,13 @@ impl InPlaceModule for WrapFdModule {
             name: kernel::c_str!("wrapfd"),
         };
 
+        // SAFETY: The pinned module owns the registration until module teardown,
+        // when dropping the field deregisters the device.
+        let registration = unsafe {
+            kernel::miscdevice::MiscDeviceRegistration::register(options, Ok(WrapFdDevice))
+        };
         try_pin_init!(Self {
-            miscdev <- kernel::miscdevice::MiscDeviceRegistration::register(
-                options,
-                Ok(WrapFdDevice),
-            ),
+            miscdev <- registration,
         })
     }
 }
