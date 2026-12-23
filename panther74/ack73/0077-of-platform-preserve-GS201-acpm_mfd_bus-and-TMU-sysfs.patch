@@ -1,0 +1,63 @@
+From 0ef68ffb2aa5e3b55a1453e72c233505c5190f5f Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:38:03 +0700
+Subject: [PATCH] of: platform: preserve GS201 acpm_mfd_bus and TMU sysfs paths
+
+Android vendor SELinux genfscon rules hardcode /devices/platform/ paths
+for acpm_mfd_bus@18100000, acpm_mfd_bus@18110000 (sysfs_odpm / energy_value
+used by android.hardware.thermal-service.pixel) and 100a0000.{MID,LITTLE,ISP}
+/ 100b0000.{TPU,AUR} (sysfs_thermal).
+
+Map acpm_mfd_bus-0/1 back to their legacy platform bus IDs and populate
+children of tmu-* simple-bus containers directly under the platform bus
+so vendor SELinux labeling works cleanly while keeping dtc at 0 warnings.
+
+diff --git a/drivers/of/platform.c b/drivers/of/platform.c
+index 8b1e764..f5ef8c0 100644
+--- a/drivers/of/platform.c
++++ b/drivers/of/platform.c
+@@ -358,6 +358,19 @@ static int of_platform_bus_create(struct device_node *bus,
+ 		platform_data = auxdata->platform_data;
+ 	}
+ 
++	/*
++	 * Preserve legacy GS201 sysfs device paths required by Android vendor
++	 * SELinux genfscon rules (sysfs_odpm / sysfs_thermal) while keeping
++	 * the device tree free of dtc unit_address_vs_reg and unique_unit_address
++	 * warnings.
++	 */
++	if (!bus_id && of_device_is_compatible(bus, "google,i2c-acpm")) {
++		if (of_node_name_eq(bus, "acpm_mfd_bus-0"))
++			bus_id = "acpm_mfd_bus@18100000";
++		else if (of_node_name_eq(bus, "acpm_mfd_bus-1"))
++			bus_id = "acpm_mfd_bus@18110000";
++	}
++
+ 	if (of_device_is_compatible(bus, "arm,primecell")) {
+ 		/*
+ 		 * Don't return an error here to keep compatibility with older
+@@ -371,11 +384,19 @@ static int of_platform_bus_create(struct device_node *bus,
+ 	if (!dev || !of_match_node(matches, bus))
+ 		return 0;
+ 
+-	for_each_child_of_node_scoped(bus, child) {
+-		pr_debug("   create child: %pOF\n", child);
+-		rc = of_platform_bus_create(child, matches, lookup, &dev->dev, strict);
+-		if (rc)
+-			break;
++	{
++		struct device *child_parent = &dev->dev;
++
++		if (of_device_is_compatible(bus, "simple-bus") &&
++		    !strncmp(bus->name, "tmu-", 4))
++			child_parent = parent;
++
++		for_each_child_of_node_scoped(bus, child) {
++			pr_debug("   create child: %pOF\n", child);
++			rc = of_platform_bus_create(child, matches, lookup, child_parent, strict);
++			if (rc)
++				break;
++		}
+ 	}
+ 	of_node_set_flag(bus, OF_POPULATED_BUS);
+ 	return rc;

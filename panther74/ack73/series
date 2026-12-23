@@ -74,3 +74,4 @@
 0074-arm64-dts-gs201-align-node-unit-addresses-with-reg.patch
 0075-arm64-dts-gs201-separate-shared-TMU-syscon-and-USI.patch
 0076-sys-report-LTS-uname-release-to-Android-17-netbpfload.patch
+0077-of-platform-preserve-GS201-acpm_mfd_bus-and-TMU-sysfs.patch
