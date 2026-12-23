@@ -1,0 +1,149 @@
+From 1ec4fab1aec3076be42a1d8a3891317198e88f0f Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:27:25 +0700
+Subject: [PATCH] sched: restore ACK GPL exports required by the Pixel
+ scheduler
+
+
+diff --git a/kernel/cgroup/cpuset.c b/kernel/cgroup/cpuset.c
+index e379990..1468adb 100644
+--- a/kernel/cgroup/cpuset.c
++++ b/kernel/cgroup/cpuset.c
+@@ -1990,7 +1990,7 @@ static int update_parent_effective_cpumask(struct cpuset *cs, int cmd,
+ 		 * checks have passed. At this point, the following condition
+ 		 * should hold.
+ 		 *
+-		 * (cs->effective_xcpus & cpu_active_mask) ⊆ parent->effective_cpus
++		 * (cs->effective_xcpus & cpu_active_mask) âŠ† parent->effective_cpus
+ 		 *
+ 		 * Warn if it is not the case.
+ 		 */
+@@ -4286,6 +4286,7 @@ void cpuset_cpus_allowed(struct task_struct *tsk, struct cpumask *pmask)
+ 	__cpuset_cpus_allowed_locked(tsk, pmask);
+ 	spin_unlock_irqrestore(&callback_lock, flags);
+ }
++EXPORT_SYMBOL_GPL(cpuset_cpus_allowed);
+ 
+ /**
+  * cpuset_cpus_allowed_fallback - final fallback before complete catastrophe.
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+index 53e8e90..02536d6 100644
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -226,6 +226,7 @@ __read_mostly unsigned int sysctl_sched_features =
+ #include "features.h"
+ 	0;
+ #undef SCHED_FEAT
++EXPORT_SYMBOL_GPL(sysctl_sched_features);
+ 
+ /*
+  * Print a warning if need_resched is set for the given duration (if
+@@ -2935,6 +2936,7 @@ out_unlock:
+ 	put_task_struct(p);
+ 	return 0;
+ }
++EXPORT_SYMBOL_GPL(push_cpu_stop);
+ 
+ static inline void mm_update_cpus_allowed(struct mm_struct *mm, const cpumask_t *affmask);
+ 
+@@ -10887,6 +10889,7 @@ const int sched_prio_to_weight[40] = {
+  /*  10 */       110,        87,        70,        56,        45,
+  /*  15 */        36,        29,        23,        18,        15,
+ };
++EXPORT_SYMBOL_GPL(sched_prio_to_weight);
+ 
+ /*
+  * Inverse (2^32/x) values of the sched_prio_to_weight[] array, pre-calculated.
+@@ -10905,6 +10908,7 @@ const u32 sched_prio_to_wmult[40] = {
+  /*  10 */  39045157,  49367440,  61356676,  76695844,  95443717,
+  /*  15 */ 119304647, 148102320, 186737708, 238609294, 286331153,
+ };
++EXPORT_SYMBOL_GPL(sched_prio_to_wmult);
+ 
+ void call_trace_sched_update_nr_running(struct rq *rq, int count)
+ {
+diff --git a/kernel/sched/ext/ext.c b/kernel/sched/ext/ext.c
+index 708f15b..1811c20 100644
+--- a/kernel/sched/ext/ext.c
++++ b/kernel/sched/ext/ext.c
+@@ -130,6 +130,7 @@ static LIST_HEAD(scx_tasks);
+ /* ops enable/disable */
+ DEFINE_MUTEX(scx_enable_mutex);
+ DEFINE_STATIC_KEY_FALSE(__scx_enabled);
++EXPORT_SYMBOL_GPL(__scx_enabled);
+ DEFINE_PERCPU_RWSEM(scx_fork_rwsem);
+ static atomic_t scx_enable_state_var = ATOMIC_INIT(SCX_DISABLED);
+ static DEFINE_RAW_SPINLOCK(scx_bypass_lock);
+@@ -3949,7 +3950,7 @@ static void kick_sync_wait_bal_cb(struct rq *rq)
+ 
+ 	/*
+ 	 * Drop rq lock and enable IRQs while waiting. IRQs must be enabled
+-	 * — a target CPU may be waiting for us to process an IPI (e.g. TLB
++	 * â€” a target CPU may be waiting for us to process an IPI (e.g. TLB
+ 	 * flush) while we wait for its kick_sync to advance.
+ 	 *
+ 	 * Also, keep advancing our own kick_sync so that new kick_sync waits
+@@ -5243,7 +5244,7 @@ static void process_ddsp_deferred_locals(struct rq *rq)
+  *   rq_is_open() is true.
+  *
+  * An IMMED task is kept (returns %false) only if it's the first task in the DSQ
+- * AND the current task is done — i.e. it will execute immediately. All other
++ * AND the current task is done â€” i.e. it will execute immediately. All other
+  * IMMED tasks are reenqueued. This means if a non-IMMED task sits at the head,
+  * every IMMED task behind it gets reenqueued.
+  *
+@@ -9877,7 +9878,7 @@ static void kick_cpus_irq_workfn(struct irq_work *irq_work)
+ 	}
+ 
+ 	/*
+-	 * Can't wait in hardirq — kick_sync can't advance, deadlocking if
++	 * Can't wait in hardirq â€” kick_sync can't advance, deadlocking if
+ 	 * CPUs wait for each other. Defer to kick_sync_wait_bal_cb().
+ 	 */
+ 	if (should_wait) {
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index 1109f65..02a0131 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -101,6 +101,7 @@ unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_LOG;
+  * (default: 0.70 msec * (1 + ilog(ncpus)), units: nanoseconds)
+  */
+ unsigned int sysctl_sched_base_slice			= 700000ULL;
++EXPORT_SYMBOL_GPL(sysctl_sched_base_slice);
+ static unsigned int normalized_sysctl_sched_base_slice	= 700000ULL;
+ 
+ /*
+diff --git a/kernel/sched/pelt.c b/kernel/sched/pelt.c
+index 33ecef1..26959f4 100644
+--- a/kernel/sched/pelt.c
++++ b/kernel/sched/pelt.c
+@@ -177,7 +177,7 @@ accumulate_sum(u64 delta, struct sched_avg *sa,
+  *   load_avg = u_0` + y*(u_0 + u_1*y + u_2*y^2 + ... )
+  *            = u_0 + u_1*y + u_2*y^2 + ... [re-labeling u_i --> u_{i+1}]
+  */
+-static __always_inline int
++__always_inline int
+ ___update_load_sum(u64 now, struct sched_avg *sa,
+ 		  unsigned long load, unsigned long runnable, int running)
+ {
+@@ -229,6 +229,7 @@ ___update_load_sum(u64 now, struct sched_avg *sa,
+ 
+ 	return 1;
+ }
++EXPORT_SYMBOL_GPL(___update_load_sum);
+ 
+ /*
+  * When syncing *_avg with *_sum, we must take into account the current
+diff --git a/kernel/sched/pelt.h b/kernel/sched/pelt.h
+index e976a41..b1f9a70 100644
+--- a/kernel/sched/pelt.h
++++ b/kernel/sched/pelt.h
+@@ -6,6 +6,8 @@
+ 
+ #include "sched-pelt.h"
+ 
++int ___update_load_sum(u64 now, struct sched_avg *sa, unsigned long load,
++		       unsigned long runnable, int running);
+ int __update_load_avg_blocked_se(u64 now, struct sched_entity *se);
+ int __update_load_avg_se(u64 now, struct cfs_rq *cfs_rq, struct sched_entity *se);
+ int __update_load_avg_cfs_rq(u64 now, struct cfs_rq *cfs_rq);

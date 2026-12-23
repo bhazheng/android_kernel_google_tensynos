@@ -119,7 +119,7 @@ case "$1" in
           -d LOCALVERSION_AUTO \
           -e RUST -e ANDROID_BINDER_IPC_RUST -d ANDROID_BINDER_IPC \
           -e LTO_NONE -d LTO_CLANG_THIN -e GENDWARFKSYMS -d BASIC_MODVERSIONS \
-          -m VH_SCHED -m PIXEL_EM -d VH_PREEMPTIRQ_TRACEPOINTS \
+          -m GS_ACPM_THERMAL -d EXYNOS_ACPM_THERMAL -m VH_SCHED -m PIXEL_EM -d VH_PREEMPTIRQ_TRACEPOINTS \
           -e RVH_SCHED_LIB -e USE_VENDOR_GROUP_UTIL -e USE_GROUP_THROTTLE \
           -d VH_PRIO_INHERITANCE
       else
@@ -154,7 +154,8 @@ case "$1" in
     done
     if [[ $version == 7.3.* || $version == 7.4.* ]]; then
       if [[ $version == 7.4.* ]]; then
-        binder_lto_opts=(RUST ANDROID_BINDER_IPC_RUST LTO_NONE MODVERSIONS GENDWARFKSYMS)
+        grep -Fx "CONFIG_GS_ACPM_THERMAL=m" out/.config || exit 1
+        binder_lto_opts=(RUST ANDROID_WRAPFD ANDROID_BINDER_IPC_RUST LTO_NONE MODVERSIONS GENDWARFKSYMS)
       else
         binder_lto_opts=(ANDROID_BINDER_IPC ANDROID_BINDERFS LTO_CLANG_THIN MODVERSIONS BASIC_MODVERSIONS GPIO_SHARED_PROXY)
       fi

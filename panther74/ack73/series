@@ -95,3 +95,6 @@
 0096-wifi-remove-unused-pairwise-locals.patch
 0097-android-wrapfd-adapt-pinned-registration-for-7.4.patch
 0098-wifi-mac80211-pass-probe-peer-cookie-by-value.patch
+0099-thermal-separate-GS-ACPM-plugin-from-Exynos-TMU.patch
+0100-sched-use-typed-HRTICK-feature-test.patch
+0101-sched-restore-ACK-GPL-exports-for-vh-sched.patch
