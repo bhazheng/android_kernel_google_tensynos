@@ -13,9 +13,6 @@
 	fragment@modemif {
 		target-path = "/";
 		__overlay__ {
-			#address-cells = <2>;
-			#size-cells = <1>;
-
 			/* Modem interface information */
 			cpif {
 				pinctrl-names = "default";

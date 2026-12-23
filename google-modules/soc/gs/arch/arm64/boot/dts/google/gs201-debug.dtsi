@@ -728,8 +728,6 @@
 
 	exynos-ehld {
 		compatible = "google,exynos-ehld";
-		#address-cells = <1>;
-		#size-cells = <1>;
 		cs_base = <0x2b000000>;
 		sgi_base = <0x10450000>, <0x10470000>, <0x10490000>, <0x104b0000>,
 			   <0x104d0000>, <0x104f0000>, <0x10510000>, <0x10530000>;
