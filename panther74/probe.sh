@@ -44,7 +44,7 @@ case "$1" in
     ;;
   build|soc|modules|image)
     version=$(make -s kernelversion)
-    if [[ $version == 7.3.2 ]]; then
+    if [[ $version == 7.3.* ]]; then
       export KCONFIG_EXT_PREFIX=google-modules/soc/gs/
       export KCONFIG_SOC_GS_PREFIX=$KCONFIG_EXT_PREFIX
       export KCONFIG_EXT_MODULES_PREFIX=./
@@ -57,7 +57,7 @@ case "$1" in
     elif [[ $1 == image ]]; then
       exec make O=out -j"$(nproc)" Image modules
     fi
-    if [[ $version == 7.3.2 ]]; then
+    if [[ $version == 7.3.* ]]; then
       # Normalize changed Kconfig types before parsing the 6.12 seed, and
       # enable ACK 7.3 GKI gates + sidharthify-clang.yml defconfig addons
       # adapted for ACK 7.3.2 (ColorOS 17 bring-up, networking, KSU/SUSFS).
@@ -99,7 +99,7 @@ case "$1" in
     else
       make O=out gs201_defconfig
     fi
-    if [[ $version == 7.3.2 ]]; then
+    if [[ $version == 7.3.* ]]; then
       # ACK still supports C Binder; enable full GS201 vendor scheduler + Pixel EM parity.
       scripts/config --file out/.config --set-str LOCALVERSION '-panther73-dev' \
         -d RUST -d ANDROID_BINDER_IPC_RUST -e ANDROID_BINDER_IPC \
@@ -128,7 +128,7 @@ case "$1" in
     for option in SOC_GOOGLE SOC_GS201 OF MODULES; do
       grep -Fx "CONFIG_$option=y" out/.config || { echo "Missing $option"; exit 1; }
     done
-    if [[ $version == 7.3.2 ]]; then
+    if [[ $version == 7.3.* ]]; then
       for option in ANDROID_BINDER_IPC ANDROID_VENDOR_HOOKS SCSI_UFSHCD SCSI_UFS_CRYPTO \
         LTO_CLANG_THIN MODVERSIONS BASIC_MODVERSIONS GPIO_SHARED_PROXY CRC_CCITT \
         NETFILTER_XTABLES_LEGACY IP_NF_IPTABLES_LEGACY IP_NF_FILTER IP_NF_NAT \
@@ -172,7 +172,7 @@ case "$1" in
     else
       make O=out -j"$(nproc)" google/gs201-panther-mp-gs201-b0.dtb
     fi
-    if [[ $version == 7.3.2 ]]; then
+    if [[ $version == 7.3.* ]]; then
       extra_targets=()
       if [[ -d drivers/kernelsu ]]; then
         extra_targets+=(drivers/kernelsu/)

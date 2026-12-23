@@ -2702,8 +2702,9 @@ index c461c30..33bb5d4 100644
  /**
   * fill_mg_cmtime - Fill in the mtime and ctime and flag ctime as QUERIED
   * @stat: where to store the resulting values
-@@ -207,6 +223,19 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,
- 				  STATX_ATTR_DAX);
+@@ -210,7 +226,20 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,
+ 				  STATX_ATTR_DAX |
+ 				  STATX_ATTR_VERITY);
  
  	idmap = mnt_idmap(path->mnt);
 +#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
