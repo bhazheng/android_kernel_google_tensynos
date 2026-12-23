@@ -44,7 +44,7 @@ case "$1" in
       cp arch/arm64/configs/gs201_defconfig out/.config
       scripts/config --file out/.config -d ANDROID_BINDER_IPC_RUST \
         -d LTO_NONE -d GENDWARFKSYMS -e LTO_CLANG_THIN -e BASIC_MODVERSIONS \
-        -e GPIO_SHARED_PROXY -d ARM64_GCS \
+        -e GPIO_SHARED_PROXY -e CRC_CCITT -e ANDROID_WRAPFD -d ARM64_GCS -d PANIC_ON_OOPS \
         --set-val LOG_BUF_SHIFT 18 \
         --set-val BOOTPARAM_SOFTLOCKUP_PANIC 0 --set-val BOOTPARAM_HUNG_TASK_PANIC 0 \
         --set-val PANIC_TIMEOUT 10 --set-val DEFAULT_HUNG_TASK_TIMEOUT 120 \

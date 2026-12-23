@@ -56,3 +56,7 @@
 0056-pinctrl-slg5100x-resolve-GPIO-and-pinctrl-siblings-locally.patch
 0057-power-supply-google-keep-borrowed-OF-nodes-alive.patch
 0058-cpufreq-inet-expose-tracepoint-declarations-to-genksyms.patch
+0059-kbuild-pass-jobserver-pipes-to-the-initcall-generator.patch
+0060-arm64-dts-gs201-remove-unused-child-address-cells.patch
+0061-arm64-dts-gs201-simplify-single-USB-C-graph-endpoints.patch
+0062-pinctrl-samsung-implement-get_direction-and-clean-me.patch

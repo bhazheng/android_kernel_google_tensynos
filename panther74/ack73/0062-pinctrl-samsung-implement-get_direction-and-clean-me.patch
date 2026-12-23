@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: bhazheng <70946115+bhazheng@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 08:00:00 +0700
+Subject: [PATCH 62/62] pinctrl: samsung: implement get_direction and clean memlat OPPs on defer
+
+diff --git a/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c b/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
+index 0958ccb..b1dd4c4 100644
+--- a/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
++++ b/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
+@@ -334,6 +334,7 @@ static int gs_memlat_devfreq_probe(struct platform_device *pdev)
+ 
+ err_devfreq:
+ 	platform_set_drvdata(pdev, NULL);
++	dev_pm_opp_remove_all_dynamic(data->dev);
+ err_init_table:
+ 	kfree(data->devfreq_profile.freq_table);
+ err_freqtable:
+diff --git a/google-modules/soc/gs/drivers/pinctrl/gs/pinctrl-samsung.c b/google-modules/soc/gs/drivers/pinctrl/gs/pinctrl-samsung.c
+index 50e417f..9e1732b 100644
+--- a/google-modules/soc/gs/drivers/pinctrl/gs/pinctrl-samsung.c
++++ b/google-modules/soc/gs/drivers/pinctrl/gs/pinctrl-samsung.c
+@@ -720,6 +720,35 @@ static int samsung_gpio_set_direction(struct gpio_chip *gc,
+ 	return 0;
+ }
+ 
++/* gpiolib gpio_get_direction callback function. */
++static int samsung_gpio_get_direction(struct gpio_chip *gc, unsigned int offset)
++{
++	const struct samsung_pin_bank_type *type;
++	struct samsung_pin_bank *bank;
++	void __iomem *reg;
++	u32 data, mask, shift;
++
++	bank = gpiochip_get_data(gc);
++	type = bank->type;
++
++	reg = bank->pctl_base + bank->pctl_offset
++			+ type->reg_offset[PINCFG_TYPE_FUNC];
++
++	mask = (1 << type->fld_width[PINCFG_TYPE_FUNC]) - 1;
++	shift = offset * type->fld_width[PINCFG_TYPE_FUNC];
++	if (shift >= 32) {
++		/* Some banks have two config registers */
++		shift -= 32;
++		reg += 4;
++	}
++
++	data = (readl(reg) >> shift) & mask;
++	if (data == PIN_CON_FUNC_OUTPUT)
++		return GPIO_LINE_DIRECTION_OUT;
++
++	return GPIO_LINE_DIRECTION_IN;
++}
++
+ /* gpiolib gpio_direction_input callback function. */
+ static int samsung_gpio_direction_input(struct gpio_chip *gc, unsigned offset)
+ {
+@@ -1045,6 +1074,7 @@ static const struct gpio_chip samsung_gpiolib_chip = {
+ 	.free = gpiochip_generic_free,
+ 	.set = samsung_gpio_set,
+ 	.get = samsung_gpio_get,
++	.get_direction = samsung_gpio_get_direction,
+ 	.direction_input = samsung_gpio_direction_input,
+ 	.direction_output = samsung_gpio_direction_output,
+ 	.to_irq = samsung_gpio_to_irq,

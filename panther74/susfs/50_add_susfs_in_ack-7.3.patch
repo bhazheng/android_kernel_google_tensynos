@@ -340,7 +340,7 @@ index 537ece0e5..e475a4239 100644
  }
  
 diff --git a/fs/statfs.c b/fs/statfs.c
-index 83c5d3feb..aa6655c83 100644
+index 377bcef..37e4882 100644
 --- a/fs/statfs.c
 +++ b/fs/statfs.c
 @@ -9,8 +9,20 @@
@@ -348,7 +348,7 @@ index 83c5d3feb..aa6655c83 100644
  #include <linux/uaccess.h>
  #include <linux/compat.h>
 +#ifdef CONFIG_KSU_SUSFS
-+#include <linux/susfs_def.h>
++#include <linux/susfs.h>
 +#endif // #ifdef CONFIG_KSU_SUSFS
 +
  #include "internal.h"
@@ -794,24 +794,23 @@ index fe41c8fb0..5bb0a5d44 100644
  {
  	char *scon = NULL, *tcon = NULL;
 diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
-index ead4ed5c3..2e61a4928 100644
+index 3e3ba78..ebef97a 100644
 --- a/security/selinux/ss/services.c
 +++ b/security/selinux/ss/services.c
-@@ -71,6 +71,13 @@
+@@ -71,6 +71,12 @@
  
  #include <trace/hooks/selinux.h>
  
 +#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs.h>
 +extern bool susfs_is_current_ksu_domain(void);
-+extern bool susfs_is_sus_type_rcu(u32 sid);
-+extern void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed);
 +extern struct selinux_state selinux_state;
 +#endif // #ifdef CONFIG_KSU_SUSFS
 +
  struct selinux_policy_convert_data {
  	struct convert_context_args args;
  	struct sidtab_convert_params sidtab_params;
-@@ -2234,11 +2241,23 @@ void selinux_policy_commit(struct selinux_load_state *load_state)
+@@ -2259,11 +2265,23 @@ void selinux_policy_commit(struct selinux_load_state *load_state)
  			pr_info("SELinux: Enabling MLS support...\n");
  	}
  
@@ -835,7 +834,7 @@ index ead4ed5c3..2e61a4928 100644
  	seqno = newpolicy->latest_granting;
  
  	/* Install the new policy. */
-@@ -3122,8 +3141,18 @@ int security_set_bools(u32 len, int *values)
+@@ -3028,8 +3046,18 @@ int security_set_bools(u32 len, const int *values)
  	/* Re-evaluate the conditional rules in the copy */
  	evaluate_cond_nodes(&newpolicy->policydb);
  
@@ -854,7 +853,7 @@ index ead4ed5c3..2e61a4928 100644
  	seqno = newpolicy->latest_granting;
  
  	/* Install the new policy */
-@@ -4055,3 +4084,245 @@ int security_read_state_kernel(void **data, size_t *len)
+@@ -3963,3 +3991,245 @@ int security_read_state_kernel(void **data, size_t *len)
  	}
  	return err;
  }
@@ -1269,7 +1268,7 @@ index 3deb1f2..04f4ee0 100644
  
  int kernel_execve(const char *kernel_filename,
 diff --git a/fs/namei.c b/fs/namei.c
-index e45e306..b20ac18 100644
+index e45e306..fa39363 100644
 --- a/fs/namei.c
 +++ b/fs/namei.c
 @@ -40,12 +40,23 @@
@@ -1296,14 +1295,12 @@ index e45e306..b20ac18 100644
  /* [Feb-1997 T. Schoebel-Theuer]
   * Fundamental changes in the pathname lookup mechanisms (namei)
   * were necessary because of omirr.  The reason is that omirr needs
-@@ -1775,6 +1786,14 @@ static struct dentry *lookup_dcache(const struct qstr *name,
+@@ -1775,6 +1786,12 @@ static struct dentry *lookup_dcache(const struct qstr *name,
  			return ERR_PTR(error);
  		}
  	}
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
 +	if (dentry && !IS_ERR(dentry) && dentry->d_inode && susfs_is_inode_sus_path(dentry->d_inode)) {
-+		if (d_in_lookup(dentry))
-+			d_lookup_done(dentry);
 +		dput(dentry);
 +		return NULL;
 +	}
@@ -1311,7 +1308,7 @@ index e45e306..b20ac18 100644
  	return dentry;
  }
  
-@@ -1793,6 +1812,9 @@ static struct dentry *lookup_one_qstr_excl(const struct qstr *name,
+@@ -1793,6 +1810,9 @@ static struct dentry *lookup_one_qstr_excl(const struct qstr *name,
  	struct dentry *dentry;
  	struct dentry *old;
  	struct inode *dir;
@@ -1321,7 +1318,7 @@ index e45e306..b20ac18 100644
  
  	dentry = lookup_dcache(name, base, flags);
  	if (dentry)
-@@ -1804,6 +1826,9 @@ static struct dentry *lookup_one_qstr_excl(const struct qstr *name,
+@@ -1804,6 +1824,9 @@ static struct dentry *lookup_one_qstr_excl(const struct qstr *name,
  		return ERR_PTR(-ENOENT);
  
  	dentry = d_alloc(base, name);
@@ -1331,7 +1328,7 @@ index e45e306..b20ac18 100644
  	if (unlikely(!dentry))
  		return ERR_PTR(-ENOMEM);
  
-@@ -1812,6 +1837,19 @@ static struct dentry *lookup_one_qstr_excl(const struct qstr *name,
+@@ -1812,6 +1835,19 @@ static struct dentry *lookup_one_qstr_excl(const struct qstr *name,
  		dput(dentry);
  		dentry = old;
  	}
@@ -1351,7 +1348,7 @@ index e45e306..b20ac18 100644
  found:
  	if (IS_ERR(dentry))
  		return dentry;
-@@ -1844,6 +1882,9 @@ static struct dentry *lookup_fast(struct nameidata *nd)
+@@ -1844,6 +1880,9 @@ static struct dentry *lookup_fast(struct nameidata *nd)
  {
  	struct dentry *dentry, *parent = nd->path.dentry;
  	int status = 1;
@@ -1361,7 +1358,7 @@ index e45e306..b20ac18 100644
  
  	/*
  	 * Rename seqlock is not required here because in the off chance
-@@ -1852,6 +1893,17 @@ static struct dentry *lookup_fast(struct nameidata *nd)
+@@ -1852,6 +1891,15 @@ static struct dentry *lookup_fast(struct nameidata *nd)
  	 */
  	if (nd->flags & LOOKUP_RCU) {
  		dentry = __d_lookup_rcu(parent, &nd->last, &nd->next_seq);
@@ -1369,8 +1366,6 @@ index e45e306..b20ac18 100644
 +		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry)) {
 +			struct inode *sus_inode = d_inode_rcu(dentry);
 +			if (sus_inode && susfs_is_inode_sus_path(sus_inode)) {
-+				if (d_in_lookup(dentry))
-+					d_lookup_done(dentry);
 +				// no dput() here, __d_lookup_rcu() does not take the dentry->d_lockref.count
 +				dentry = NULL;
 +			}
@@ -1379,7 +1374,7 @@ index e45e306..b20ac18 100644
  		if (unlikely(!dentry)) {
  			if (!try_to_unlazy(nd))
  				return ERR_PTR(-ECHILD);
-@@ -1876,6 +1927,16 @@ static struct dentry *lookup_fast(struct nameidata *nd)
+@@ -1876,6 +1924,14 @@ static struct dentry *lookup_fast(struct nameidata *nd)
  					      dentry, nd->flags);
  	} else {
  		dentry = __d_lookup(parent, &nd->last);
@@ -1387,8 +1382,6 @@ index e45e306..b20ac18 100644
 +		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry) && dentry->d_inode &&
 +			susfs_is_inode_sus_path(dentry->d_inode))
 +		{
-+			if (d_in_lookup(dentry))
-+				d_lookup_done(dentry);
 +			dput(dentry);
 +			dentry = NULL;
 +		}
@@ -1396,7 +1389,7 @@ index e45e306..b20ac18 100644
  		if (unlikely(!dentry))
  			return NULL;
  		status = d_revalidate(nd->inode, &nd->last, dentry, nd->flags);
-@@ -1896,12 +1957,19 @@ static struct dentry *__lookup_slow(const struct qstr *name,
+@@ -1896,12 +1952,19 @@ static struct dentry *__lookup_slow(const struct qstr *name,
  {
  	struct dentry *dentry, *old;
  	struct inode *inode = dir->d_inode;
@@ -1416,7 +1409,7 @@ index e45e306..b20ac18 100644
  	if (IS_ERR(dentry))
  		return dentry;
  	if (unlikely(!d_in_lookup(dentry))) {
-@@ -1910,6 +1978,12 @@ again:
+@@ -1910,6 +1973,12 @@ again:
  			if (!error) {
  				d_invalidate(dentry);
  				dput(dentry);
@@ -1429,7 +1422,7 @@ index e45e306..b20ac18 100644
  				goto again;
  			}
  			dput(dentry);
-@@ -1923,6 +1997,19 @@ again:
+@@ -1923,6 +1992,19 @@ again:
  			dentry = old;
  		}
  	}
@@ -1449,7 +1442,7 @@ index e45e306..b20ac18 100644
  	return dentry;
  }
  
-@@ -2279,6 +2366,11 @@ static __always_inline const char *walk_component(struct nameidata *nd, int flag
+@@ -2279,6 +2361,11 @@ static __always_inline const char *walk_component(struct nameidata *nd, int flag
  	if (IS_ERR(dentry))
  		return ERR_CAST(dentry);
  	if (unlikely(!dentry)) {
@@ -1461,14 +1454,15 @@ index e45e306..b20ac18 100644
  		dentry = lookup_slow(&nd->last, nd->path.dentry, nd->flags);
  		if (IS_ERR(dentry))
  			return ERR_CAST(dentry);
-@@ -2599,6 +2691,15 @@ static int link_path_walk(const char *name, struct nameidata *nd)
+@@ -2599,6 +2686,16 @@ static int link_path_walk(const char *name, struct nameidata *nd)
  		struct mnt_idmap *idmap;
  		const char *link;
  		unsigned long lastword;
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
 +		struct dentry *dentry = nd->path.dentry;
++		struct inode *sus_inode = dentry ? d_inode_rcu(dentry) : NULL;
 +
-+		if (dentry->d_inode && susfs_is_inode_sus_path(dentry->d_inode)) {
++		if (sus_inode && susfs_is_inode_sus_path(sus_inode)) {
 +			// - No need to dput() here
 +			// - return -ENOENT here since it is walking the sub path of sus path
 +			return -ENOENT;
@@ -1477,7 +1471,7 @@ index e45e306..b20ac18 100644
  
  		idmap = mnt_idmap(nd->path.mnt);
  		err = may_lookup(idmap, nd);
-@@ -2785,6 +2886,9 @@ static inline const char *lookup_last(struct nameidata *nd)
+@@ -2785,6 +2882,9 @@ static inline const char *lookup_last(struct nameidata *nd)
  {
  	if (nd->last_type == LAST_NORM && nd->last.name[nd->last.len])
  		nd->flags |= LOOKUP_FOLLOW | LOOKUP_DIRECTORY;
@@ -1487,7 +1481,7 @@ index e45e306..b20ac18 100644
  
  	return walk_component(nd, WALK_TRAILING);
  }
-@@ -4440,12 +4544,19 @@ static struct dentry *lookup_open(struct nameidata *nd, struct file *file,
+@@ -4440,12 +4540,19 @@ static struct dentry *lookup_open(struct nameidata *nd, struct file *file,
  	int error, create_error;
  	umode_t mode;
  	bool got_write;
@@ -1507,7 +1501,7 @@ index e45e306..b20ac18 100644
  
  	if (open_flag & (O_CREAT | O_TRUNC | O_WRONLY | O_RDWR)) {
  		got_write = !mnt_want_write(nd->path.mnt);
-@@ -4466,9 +4577,29 @@ retry:
+@@ -4466,9 +4573,27 @@ retry:
  
  	file->f_mode &= ~FMODE_CREATED;
  	dentry = d_lookup(dir, &nd->last);
@@ -1515,8 +1509,6 @@ index e45e306..b20ac18 100644
 +	if (is_nd_state_open_last && dentry && !IS_ERR(dentry) && dentry->d_inode &&
 +		susfs_is_inode_sus_path(dentry->d_inode))
 +	{
-+		if (d_in_lookup(dentry))
-+			d_lookup_done(dentry);
 +		dput(dentry);
 +		dentry = NULL;
 +		found_sus_path = true;
@@ -1537,7 +1529,7 @@ index e45e306..b20ac18 100644
  			if (IS_ERR(dentry))
  				goto out;
  		}
-@@ -4736,6 +4867,9 @@ static const char *open_last_lookups(struct nameidata *nd,
+@@ -4736,6 +4861,9 @@ static const char *open_last_lookups(struct nameidata *nd,
  	int open_flag = op->open_flag;
  	struct dentry *dentry;
  	const char *res;
@@ -1547,7 +1539,7 @@ index e45e306..b20ac18 100644
  
  	nd->flags |= op->intent;
  
-@@ -4945,9 +5079,32 @@ static int do_tmpfile(struct nameidata *nd, unsigned flags,
+@@ -4945,9 +5073,33 @@ static int do_tmpfile(struct nameidata *nd, unsigned flags,
  		const struct open_flags *op,
  		struct file *file)
  {
@@ -1561,6 +1553,7 @@ index e45e306..b20ac18 100644
  
 +#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 +	if ((likely(!error) && !is_nd_state_root_preset) &&
++		path.dentry &&
 +		SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(path.dentry->d_inode))
 +	{
 +		fake_filename = susfs_open_redirect_spoof_do_sys_openat(path.dentry->d_inode);
@@ -1580,7 +1573,7 @@ index e45e306..b20ac18 100644
  	if (unlikely(error))
  		return error;
  	error = mnt_want_write(path.mnt);
-@@ -4961,24 +5118,61 @@ out2:
+@@ -4961,24 +5113,62 @@ out2:
  	mnt_drop_write(path.mnt);
  out:
  	path_put(&path);
@@ -1603,6 +1596,7 @@ index e45e306..b20ac18 100644
  	if (!error) {
 +#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 +		if (!is_nd_state_root_preset &&
++			path.dentry &&
 +			SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(path.dentry->d_inode))
 +		{
 +			fake_filename = susfs_open_redirect_spoof_do_sys_openat(path.dentry->d_inode);
@@ -1642,12 +1636,14 @@ index e45e306..b20ac18 100644
  	struct file *file;
  	int error;
  
-@@ -4995,10 +5189,33 @@ static struct file *path_openat(struct nameidata *nd,
+@@ -4995,10 +5185,35 @@ static struct file *path_openat(struct nameidata *nd,
  		while (!(error = link_path_walk(s, nd)) &&
  		       (s = open_last_lookups(nd, file, op)) != NULL)
  			;
 +#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 +		if (!error && !is_nd_state_root_preset &&
++			!(file->f_mode & FMODE_OPENED) &&
++			nd->path.dentry &&
 +			SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(nd->path.dentry->d_inode))
 +		{
 +			fake_filename = susfs_open_redirect_spoof_do_sys_openat(nd->path.dentry->d_inode);
@@ -1676,7 +1672,7 @@ index e45e306..b20ac18 100644
  	if (likely(!error)) {
  		if (likely(file->f_mode & FMODE_OPENED))
  			return file;
-@@ -6391,6 +6608,10 @@ int readlink_copy(char __user *buffer, int buflen, const char *link, int linklen
+@@ -6391,6 +6606,10 @@ int readlink_copy(char __user *buffer, int buflen, const char *link, int linklen
   *
   * Does not call security hook.
   */
@@ -1687,7 +1683,7 @@ index e45e306..b20ac18 100644
  int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
  {
  	struct inode *inode = d_inode(dentry);
-@@ -6398,12 +6619,31 @@ int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
+@@ -6398,12 +6617,31 @@ int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
  	const char *link;
  	int res;
  
@@ -1696,7 +1692,7 @@ index e45e306..b20ac18 100644
 +#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 +		if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
 +			res = susfs_open_redirect_spoof_vfs_readlink(inode, buffer, buflen);
-+			if (!res)
++			if (res > 0)
 +				return res;
 +		}
 +#endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
@@ -1709,7 +1705,7 @@ index e45e306..b20ac18 100644
 +		{
 +			if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
 +				res = susfs_open_redirect_spoof_vfs_readlink(inode, buffer, buflen);
-+				if (!res)
++				if (res > 0)
 +					return res;
 +			}
  			return inode->i_op->readlink(dentry, buffer, buflen);
@@ -1720,14 +1716,14 @@ index e45e306..b20ac18 100644
  
  		if (!d_is_symlink(dentry))
  			return -EINVAL;
-@@ -6419,6 +6659,15 @@ int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
+@@ -6419,6 +6657,15 @@ int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
  		if (IS_ERR(link))
  			return PTR_ERR(link);
  	}
 +#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 +	if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
 +		res = susfs_open_redirect_spoof_vfs_readlink(inode, buffer, buflen);
-+		if (!res) {
++		if (res > 0) {
 +			do_delayed_call(&done);
 +			return res;
 +		}
@@ -1737,7 +1733,7 @@ index e45e306..b20ac18 100644
  	do_delayed_call(&done);
  	return res;
 diff --git a/fs/namespace.c b/fs/namespace.c
-index c30f063..82bc6ea 100644
+index c30f063..6dada10 100644
 --- a/fs/namespace.c
 +++ b/fs/namespace.c
 @@ -34,10 +34,20 @@
@@ -1745,7 +1741,7 @@ index c30f063..82bc6ea 100644
  #include <linux/pidfs.h>
  #include <linux/nstree.h>
 +#ifdef CONFIG_KSU_SUSFS
-+#include <linux/susfs_def.h>
++#include <linux/susfs.h>
 +#endif // #ifdef CONFIG_KSU_SUSFS
  
  #include "pnode.h"
@@ -1766,7 +1762,7 @@ index c30f063..82bc6ea 100644
  #define MNT_UNIQUE_ID_OFFSET (1ULL << 31)
  static u64 mnt_id_ctr = MNT_UNIQUE_ID_OFFSET;
 +#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
-+static atomic64_t sus_mnt_id_ctr = ATOMIC64_INIT(0);
++static atomic64_t sus_mnt_id_ctr = ATOMIC64_INIT(BIT_ULL(62));
 +#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
  
  static struct hlist_head *mount_hashtable __ro_after_init;
@@ -1808,7 +1804,7 @@ index c30f063..82bc6ea 100644
  
  	if (res < 0)
  		return res;
-@@ -311,6 +346,151 @@ int mnt_get_count(struct mount *mnt)
+@@ -311,6 +346,146 @@ int mnt_get_count(struct mount *mnt)
  #endif
  }
  
@@ -1826,13 +1822,8 @@ index c30f063..82bc6ea 100644
 +			goto out_free_cache;
 +
 +		mnt->mnt_id = old_mnt_id;
-+		/*
-+		 * Do not increment the original mnt_id_ctr; read it under
-+		 * mnt_id_xa's lock since mnt_id_ctr is a plain u64 in 7.3.
-+		 */
-+		xa_lock(&mnt_id_xa);
-+		mnt->mnt_id_unique = mnt_id_ctr + atomic64_inc_return(&sus_mnt_id_ctr);
-+		xa_unlock(&mnt_id_xa);
++		/* Use a strictly disjoint 64-bit range so mnt_ns_tree never collides with mnt_id_ctr. */
++		mnt->mnt_id_unique = atomic64_inc_return(&sus_mnt_id_ctr);
 +
 +		if (name)
 +			mnt->mnt_devname = kstrdup_const(name,
@@ -1901,7 +1892,7 @@ index c30f063..82bc6ea 100644
 +				 XA_LIMIT(DEFAULT_KSU_MNT_ID, INT_MAX),
 +				 GFP_ATOMIC);
 +		if (!err)
-+			mnt->mnt_id_unique = mnt_id_ctr + atomic64_inc_return(&sus_mnt_id_ctr);
++			mnt->mnt_id_unique = atomic64_inc_return(&sus_mnt_id_ctr);
 +		xa_unlock(&mnt_id_xa);
 +		if (err)
 +			goto out_free_cache;
@@ -1960,7 +1951,7 @@ index c30f063..82bc6ea 100644
  static struct mount *alloc_vfsmnt(const char *name)
  {
  	struct mount *mnt = kmem_cache_zalloc(mnt_cache, GFP_KERNEL);
-@@ -835,9 +1015,26 @@ struct mount *__lookup_mnt(struct vfsmount *mnt, struct dentry *dentry)
+@@ -835,9 +1010,26 @@ struct mount *__lookup_mnt(struct vfsmount *mnt, struct dentry *dentry)
  	struct mnt_cover *cover;
  	struct mount *p;
  
@@ -1987,7 +1978,7 @@ index c30f063..82bc6ea 100644
  	/* an unmounted mount keeps the covers its unmounted children left */
  	/* a lockless caller rechecks mount_lock after a miss, a stale flag is harmless */
  	if (unlikely(data_race(mnt->mnt_flags) & MNT_UMOUNT)) {
-@@ -1264,7 +1461,21 @@ struct vfsmount *vfs_create_mount(struct fs_context *fc)
+@@ -1264,7 +1456,21 @@ struct vfsmount *vfs_create_mount(struct fs_context *fc)
  	if (!fc->root)
  		return ERR_PTR(-EINVAL);
  
@@ -2009,7 +2000,7 @@ index c30f063..82bc6ea 100644
  	if (!mnt)
  		return ERR_PTR(-ENOMEM);
  
-@@ -1331,13 +1542,51 @@ static struct mount *clone_mnt(struct mount *old, struct dentry *root,
+@@ -1331,13 +1537,51 @@ static struct mount *clone_mnt(struct mount *old, struct dentry *root,
  {
  	struct mount *mnt;
  	int err;
@@ -2061,7 +2052,7 @@ index c30f063..82bc6ea 100644
  	mnt->mnt_t_flags = old->mnt_t_flags & T_UNBINDABLE;
  
  	if (flag & (CL_SLAVE | CL_PRIVATE))
-@@ -1577,6 +1826,12 @@ static struct mount *mnt_find_id_at(struct mnt_namespace *ns, u64 mnt_id)
+@@ -1577,6 +1821,12 @@ static struct mount *mnt_find_id_at(struct mnt_namespace *ns, u64 mnt_id)
  			node = node->rb_right;
  		}
  	}
@@ -2074,7 +2065,7 @@ index c30f063..82bc6ea 100644
  	return ret;
  }
  
-@@ -1601,6 +1856,12 @@ static struct mount *mnt_find_id_at_reverse(struct mnt_namespace *ns, u64 mnt_id
+@@ -1601,6 +1851,12 @@ static struct mount *mnt_find_id_at_reverse(struct mnt_namespace *ns, u64 mnt_id
  			node = node->rb_left;
  		}
  	}
@@ -2087,7 +2078,7 @@ index c30f063..82bc6ea 100644
  	return ret;
  }
  
-@@ -4427,6 +4688,9 @@ struct mnt_namespace *copy_mnt_ns(u64 flags, struct mnt_namespace *ns,
+@@ -4427,6 +4683,9 @@ struct mnt_namespace *copy_mnt_ns(u64 flags, struct mnt_namespace *ns,
  		copy_flags = CL_COPY_UNBINDABLE | CL_EXPIRE;
  	if (user_ns != ns->user_ns)
  		copy_flags |= CL_SLAVE;
@@ -2097,7 +2088,7 @@ index c30f063..82bc6ea 100644
  
  	if (flags & CLONE_EMPTY_MNTNS)
  		new = clone_mnt(old, old->mnt.mnt_root, copy_flags);
-@@ -6261,6 +6525,12 @@ static ssize_t do_listmount(struct klistmount *kls, bool reverse)
+@@ -6261,6 +6520,12 @@ static ssize_t do_listmount(struct klistmount *kls, bool reverse)
  			continue;
  		if (!is_path_reachable(r, r->mnt.mnt_root, &orig))
  			continue;
@@ -2110,7 +2101,7 @@ index c30f063..82bc6ea 100644
  		*mnt_ids = r->mnt_id_unique;
  		mnt_ids++;
  		nr_mnt_ids--;
-@@ -6777,3 +7047,60 @@ static int __init init_fs_namespace_sysctls(void)
+@@ -6777,3 +7042,68 @@ static int __init init_fs_namespace_sysctls(void)
  fs_initcall(init_fs_namespace_sysctls);
  
  #endif /* CONFIG_SYSCTL */
@@ -2121,6 +2112,8 @@ index c30f063..82bc6ea 100644
 +	struct mount *mnt = orig_mnt;
 +	int mnt_id;
 +
++	if (!mnt)
++		return 0;
 +	if (mnt->mnt_id < DEFAULT_KSU_MNT_ID)
 +		return mnt->mnt_id;
 +
@@ -2136,6 +2129,8 @@ index c30f063..82bc6ea 100644
 +	struct mount *mnt = orig_mnt;
 +	u64 mnt_id_unique;
 +
++	if (!mnt)
++		return 0;
 +	if (mnt->mnt_id < DEFAULT_KSU_MNT_ID)
 +		return mnt->mnt_id_unique;
 +
@@ -2148,7 +2143,11 @@ index c30f063..82bc6ea 100644
 +
 +/* - To retrieve the non sus vfsmount from vfsmount, takes a reference on &mnt->mnt and mnt->mnt.mnt_root */
 +struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt) {
-+	struct mount *mnt = real_mount(vfsmnt);
++	struct mount *mnt;
++
++	if (!vfsmnt)
++		return NULL;
++	mnt = real_mount(vfsmnt);
 +
 +	if (mnt->mnt_id < DEFAULT_KSU_MNT_ID) {
 +		mntget(&mnt->mnt);
@@ -2339,7 +2338,7 @@ index 348b940..03c3cf7 100644
  	res = filename_lookup(dfd, name, lookup_flags, &path, NULL);
  	if (res)
 diff --git a/fs/readdir.c b/fs/readdir.c
-index f228884..e7601e7 100644
+index f228884..6271bb1 100644
 --- a/fs/readdir.c
 +++ b/fs/readdir.c
 @@ -21,6 +21,13 @@
@@ -2376,11 +2375,15 @@ index f228884..e7601e7 100644
  
  	if (buf->result)
  		return false;
-@@ -203,6 +216,18 @@ static bool fillonedir(struct dir_context *ctx, const char *name, int namlen,
+@@ -203,6 +216,22 @@ static bool fillonedir(struct dir_context *ctx, const char *name, int namlen,
  		buf->result = -EOVERFLOW;
  		return false;
  	}
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	if (likely(!susfs_is_current_app_uid()) || !buf->sb ||
++	    (namlen == 1 && name[0] == '.') ||
++	    (namlen == 2 && name[0] == '.' && name[1] == '.'))
++		goto orig_flow;
 +	inode = ilookup(buf->sb, ino);
 +	if (!inode) {
 +		goto orig_flow;
@@ -2395,7 +2398,7 @@ index f228884..e7601e7 100644
  	buf->result++;
  	dirent = buf->dirent;
  	scoped_user_write_access_size(dirent, dirent_size(dirent, namlen + 1), efault) {
-@@ -231,6 +256,10 @@ SYSCALL_DEFINE3(old_readdir, unsigned int, fd,
+@@ -231,6 +260,10 @@ SYSCALL_DEFINE3(old_readdir, unsigned int, fd,
  	if (fd_empty(f))
  		return -EBADF;
  
@@ -2406,7 +2409,7 @@ index f228884..e7601e7 100644
  	error = iterate_dir(fd_file(f), &buf.ctx);
  	if (buf.result)
  		error = buf.result;
-@@ -254,6 +283,9 @@ struct linux_dirent {
+@@ -254,6 +287,9 @@ struct linux_dirent {
  struct getdents_callback {
  	struct dir_context ctx;
  	struct linux_dirent __user * current_dir;
@@ -2416,7 +2419,7 @@ index f228884..e7601e7 100644
  	int prev_reclen;
  	int error;
  };
-@@ -268,6 +300,9 @@ static bool filldir(struct dir_context *ctx, const char *name, int namlen,
+@@ -268,6 +304,9 @@ static bool filldir(struct dir_context *ctx, const char *name, int namlen,
  	int reclen = ALIGN(dirent_size(dirent, namlen + 2), sizeof(long));
  	int prev_reclen;
  	unsigned int flags = d_type;
@@ -2426,12 +2429,16 @@ index f228884..e7601e7 100644
  
  	BUILD_BUG_ON(FILLDIR_FLAG_NOINTR & S_DT_MASK);
  	d_type &= S_DT_MASK;
-@@ -286,6 +321,19 @@ static bool filldir(struct dir_context *ctx, const char *name, int namlen,
+@@ -286,6 +325,23 @@ static bool filldir(struct dir_context *ctx, const char *name, int namlen,
  	prev_reclen = buf->prev_reclen;
  	if (!(flags & FILLDIR_FLAG_NOINTR) && prev_reclen && signal_pending(current))
  		return false;
 +
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	if (likely(!susfs_is_current_app_uid()) || !buf->sb ||
++	    (namlen == 1 && name[0] == '.') ||
++	    (namlen == 2 && name[0] == '.' && name[1] == '.'))
++		goto orig_flow;
 +	inode = ilookup(buf->sb, ino);
 +	if (!inode) {
 +		goto orig_flow;
@@ -2446,7 +2453,7 @@ index f228884..e7601e7 100644
  	dirent = buf->current_dir;
  	prev = (void __user *) dirent - prev_reclen;
  	scoped_user_write_access_size(prev, reclen + prev_reclen, efault) {
-@@ -321,6 +369,10 @@ SYSCALL_DEFINE3(getdents, unsigned int, fd,
+@@ -321,6 +377,10 @@ SYSCALL_DEFINE3(getdents, unsigned int, fd,
  	if (fd_empty(f))
  		return -EBADF;
  
@@ -2457,7 +2464,7 @@ index f228884..e7601e7 100644
  	error = iterate_dir(fd_file(f), &buf.ctx);
  	if (error >= 0)
  		error = buf.error;
-@@ -339,6 +391,9 @@ SYSCALL_DEFINE3(getdents, unsigned int, fd,
+@@ -339,6 +399,9 @@ SYSCALL_DEFINE3(getdents, unsigned int, fd,
  struct getdents_callback64 {
  	struct dir_context ctx;
  	struct linux_dirent64 __user * current_dir;
@@ -2467,7 +2474,7 @@ index f228884..e7601e7 100644
  	int prev_reclen;
  	int error;
  };
-@@ -352,6 +407,9 @@ static bool filldir64(struct dir_context *ctx, const char *name, int namlen,
+@@ -352,6 +415,9 @@ static bool filldir64(struct dir_context *ctx, const char *name, int namlen,
  	int reclen = ALIGN(dirent_size(dirent, namlen + 1), sizeof(u64));
  	int prev_reclen;
  	unsigned int flags = d_type;
@@ -2477,12 +2484,16 @@ index f228884..e7601e7 100644
  
  	BUILD_BUG_ON(FILLDIR_FLAG_NOINTR & S_DT_MASK);
  	d_type &= S_DT_MASK;
-@@ -365,6 +423,19 @@ static bool filldir64(struct dir_context *ctx, const char *name, int namlen,
+@@ -365,6 +431,23 @@ static bool filldir64(struct dir_context *ctx, const char *name, int namlen,
  	prev_reclen = buf->prev_reclen;
  	if (!(flags & FILLDIR_FLAG_NOINTR) && prev_reclen && signal_pending(current))
  		return false;
 +
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	if (likely(!susfs_is_current_app_uid()) || !buf->sb ||
++	    (namlen == 1 && name[0] == '.') ||
++	    (namlen == 2 && name[0] == '.' && name[1] == '.'))
++		goto orig_flow;
 +	inode = ilookup(buf->sb, ino);
 +	if (!inode) {
 +		goto orig_flow;
@@ -2497,7 +2508,7 @@ index f228884..e7601e7 100644
  	dirent = buf->current_dir;
  	prev = (void __user *)dirent - prev_reclen;
  	scoped_user_write_access_size(prev, reclen + prev_reclen, efault) {
-@@ -401,6 +472,10 @@ SYSCALL_DEFINE3(getdents64, unsigned int, fd,
+@@ -401,6 +484,10 @@ SYSCALL_DEFINE3(getdents64, unsigned int, fd,
  	if (fd_empty(f))
  		return -EBADF;
  
@@ -2508,7 +2519,7 @@ index f228884..e7601e7 100644
  	error = iterate_dir(fd_file(f), &buf.ctx);
  	if (error >= 0)
  		error = buf.error;
-@@ -428,6 +503,9 @@ struct compat_old_linux_dirent {
+@@ -428,6 +515,9 @@ struct compat_old_linux_dirent {
  struct compat_readdir_callback {
  	struct dir_context ctx;
  	struct compat_old_linux_dirent __user *dirent;
@@ -2518,7 +2529,7 @@ index f228884..e7601e7 100644
  	int result;
  };
  
-@@ -439,6 +517,9 @@ static bool compat_fillonedir(struct dir_context *ctx, const char *name,
+@@ -439,6 +529,9 @@ static bool compat_fillonedir(struct dir_context *ctx, const char *name,
  		container_of(ctx, struct compat_readdir_callback, ctx);
  	struct compat_old_linux_dirent __user *dirent;
  	compat_ulong_t d_ino;
@@ -2528,11 +2539,15 @@ index f228884..e7601e7 100644
  
  	if (buf->result)
  		return false;
-@@ -450,6 +531,18 @@ static bool compat_fillonedir(struct dir_context *ctx, const char *name,
+@@ -450,6 +543,22 @@ static bool compat_fillonedir(struct dir_context *ctx, const char *name,
  		buf->result = -EOVERFLOW;
  		return false;
  	}
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	if (likely(!susfs_is_current_app_uid()) || !buf->sb ||
++	    (namlen == 1 && name[0] == '.') ||
++	    (namlen == 2 && name[0] == '.' && name[1] == '.'))
++		goto orig_flow;
 +	inode = ilookup(buf->sb, ino);
 +	if (!inode) {
 +		goto orig_flow;
@@ -2547,7 +2562,7 @@ index f228884..e7601e7 100644
  	buf->result++;
  	dirent = buf->dirent;
  	scoped_user_write_access_size(dirent, dirent_size(dirent, namlen + 1), efault) {
-@@ -478,6 +571,10 @@ COMPAT_SYSCALL_DEFINE3(old_readdir, unsigned int, fd,
+@@ -478,6 +587,10 @@ COMPAT_SYSCALL_DEFINE3(old_readdir, unsigned int, fd,
  	if (fd_empty(f))
  		return -EBADF;
  
@@ -2558,7 +2573,7 @@ index f228884..e7601e7 100644
  	error = iterate_dir(fd_file(f), &buf.ctx);
  	if (buf.result)
  		error = buf.result;
-@@ -495,6 +592,9 @@ struct compat_linux_dirent {
+@@ -495,6 +608,9 @@ struct compat_linux_dirent {
  struct compat_getdents_callback {
  	struct dir_context ctx;
  	struct compat_linux_dirent __user *current_dir;
@@ -2568,7 +2583,7 @@ index f228884..e7601e7 100644
  	int prev_reclen;
  	int error;
  };
-@@ -509,6 +609,9 @@ static bool compat_filldir(struct dir_context *ctx, const char *name, int namlen
+@@ -509,6 +625,9 @@ static bool compat_filldir(struct dir_context *ctx, const char *name, int namlen
  	int reclen = ALIGN(dirent_size(dirent, namlen + 2), sizeof(compat_long_t));
  	int prev_reclen;
  	unsigned int flags = d_type;
@@ -2578,11 +2593,15 @@ index f228884..e7601e7 100644
  
  	BUILD_BUG_ON(FILLDIR_FLAG_NOINTR & S_DT_MASK);
  	d_type &= S_DT_MASK;
-@@ -527,6 +630,18 @@ static bool compat_filldir(struct dir_context *ctx, const char *name, int namlen
+@@ -527,6 +646,22 @@ static bool compat_filldir(struct dir_context *ctx, const char *name, int namlen
  	prev_reclen = buf->prev_reclen;
  	if (!(flags & FILLDIR_FLAG_NOINTR) && prev_reclen && signal_pending(current))
  		return false;
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	if (likely(!susfs_is_current_app_uid()) || !buf->sb ||
++	    (namlen == 1 && name[0] == '.') ||
++	    (namlen == 2 && name[0] == '.' && name[1] == '.'))
++		goto orig_flow;
 +	inode = ilookup(buf->sb, ino);
 +	if (!inode) {
 +		goto orig_flow;
@@ -2597,7 +2616,7 @@ index f228884..e7601e7 100644
  	dirent = buf->current_dir;
  	prev = (void __user *) dirent - prev_reclen;
  	scoped_user_write_access_size(prev, reclen + prev_reclen, efault) {
-@@ -561,6 +676,10 @@ COMPAT_SYSCALL_DEFINE3(getdents, unsigned int, fd,
+@@ -561,6 +696,10 @@ COMPAT_SYSCALL_DEFINE3(getdents, unsigned int, fd,
  	if (fd_empty(f))
  		return -EBADF;
  
