@@ -101,7 +101,7 @@ case "$1" in
     fi
     if [[ $version == 7.3.* ]]; then
       # ACK still supports C Binder; enable full GS201 vendor scheduler + Pixel EM parity.
-      scripts/config --file out/.config --set-str LOCALVERSION '-android18-7-panther-KernelSU-Next' \
+      scripts/config --file out/.config --set-str LOCALVERSION '-android18-7-panther' \
         -d LOCALVERSION_AUTO \
         -d RUST -d ANDROID_BINDER_IPC_RUST -e ANDROID_BINDER_IPC \
         -m VH_SCHED -m PIXEL_EM -d VH_PREEMPTIRQ_TRACEPOINTS \
