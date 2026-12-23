@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd linux
-export ARCH=arm64 LLVM=1
+export ARCH=arm64 LLVM=1 LOCALVERSION=""
 case "$1" in
   dt)
     gs=google-modules/soc/gs
@@ -95,7 +95,8 @@ case "$1" in
         -d PAGE_OWNER -d MEM_ALLOC_PROFILING -d KFENCE \
         -d PID_IN_CONTEXTIDR -d PM_DEBUG -d PM_ADVANCED_DEBUG -d PM_SLEEP_DEBUG -d DPM_WATCHDOG \
         -d EPROBE_EVENTS -d UPROBE_EVENTS -d HIST_TRIGGERS -d TRACE_REMOTE -d NVHE_EL2_TRACING \
-        -d IOMMU_DEFAULT_DMA_STRICT -e IOMMU_DEFAULT_DMA_LAZY \
+        -e IOMMU_DEFAULT_DMA_STRICT -d IOMMU_DEFAULT_DMA_LAZY \
+        -e CMDLINE_EXTEND -d CMDLINE_FROM_BOOTLOADER \
         --set-val NR_CPUS 8 \
         -e SECURITY_SELINUX_BOOTPARAM -e FS_VERITY_BUILTIN_SIGNATURES
       make O=out olddefconfig
@@ -155,7 +156,7 @@ case "$1" in
     if [[ $version == 7.3.* || $version == 7.4.* ]]; then
       if [[ $version == 7.4.* ]]; then
         grep -Fx "CONFIG_GS_ACPM_THERMAL=m" out/.config || exit 1
-        binder_lto_opts=(RUST ANDROID_WRAPFD ANDROID_BINDER_IPC_RUST LTO_NONE MODVERSIONS GENDWARFKSYMS)
+        binder_lto_opts=(RUST RUSTC_CLANG_LLVM_COMPATIBLE CMDLINE_EXTEND ANDROID_WRAPFD ANDROID_BINDER_IPC_RUST LTO_NONE MODVERSIONS GENDWARFKSYMS)
       else
         binder_lto_opts=(ANDROID_BINDER_IPC ANDROID_BINDERFS LTO_CLANG_THIN MODVERSIONS BASIC_MODVERSIONS GPIO_SHARED_PROXY)
       fi

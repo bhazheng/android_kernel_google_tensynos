@@ -98,3 +98,4 @@
 0099-thermal-separate-GS-ACPM-plugin-from-Exynos-TMU.patch
 0100-sched-use-typed-HRTICK-feature-test.patch
 0101-sched-restore-ACK-GPL-exports-for-vh-sched.patch
+0102-arm64-restore-CONFIG_CMDLINE_EXTEND-for-GS201-bootargs.patch
