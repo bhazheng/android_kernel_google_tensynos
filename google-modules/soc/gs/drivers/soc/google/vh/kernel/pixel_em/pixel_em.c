@@ -34,7 +34,6 @@ extern void vh_arch_set_freq_scale_pixel_mod(void *data,
 					     unsigned long max,
 					     unsigned long *scale);
 
-extern bool update_thermal_freq_cap(unsigned int cpu);
 #if IS_ENABLED(CONFIG_PIXEL_EM_FREQUENCY_SCALING)
 extern void reset_scaling_freq(int cpu);
 #endif
