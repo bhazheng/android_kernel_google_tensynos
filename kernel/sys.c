@@ -1349,6 +1349,19 @@ static int override_release(char __user *release, size_t len)
 		copy = clamp_t(size_t, len, 1, sizeof(buf));
 		copy = scnprintf(buf, copy, "2.6.%u%s", v, rest);
 		ret = copy_to_user(release, buf, copy + 1);
+	} else if (!strcmp(current->comm, "netbpfload") ||
+		   !strcmp(current->comm, "bpfloader")) {
+		/*
+		 * Android 17 tethering netbpfload enforces an LTS-only
+		 * major.minor allowlist (<= 6.18.9+) and aborts on 7.3.x,
+		 * causing netd1shot to fail and reboot. Report an LTS release
+		 * only to netbpfload while keeping real 7.3.x elsewhere.
+		 */
+		char buf[65] = { 0 };
+		size_t copy = clamp_t(size_t, len, 1, sizeof(buf));
+
+		copy = scnprintf(buf, copy, "6.12.93-android18-7-panther73");
+		ret = copy_to_user(release, buf, copy + 1);
 	}
 	return ret;
 }
