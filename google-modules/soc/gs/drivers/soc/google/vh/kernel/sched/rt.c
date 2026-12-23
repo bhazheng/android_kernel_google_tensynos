@@ -12,16 +12,12 @@
 #include <kernel/sched/pelt.h>
 
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 #include "sched_events.h"
 
-extern unsigned long cpu_util(int cpu);
 extern unsigned long task_util(struct task_struct *p);
-extern int cpu_is_idle(int cpu);
-extern int sched_cpu_idle(int cpu);
 extern int ___update_load_sum(u64 now, struct sched_avg *sa, unsigned long load,
 			      unsigned long runnable, int running);
-extern void ___update_load_avg(struct sched_avg *sa, unsigned long load);
-extern int get_cluster_enabled(int cluster);
 
 extern struct cpumask cpu_skip_mask_rt;
 

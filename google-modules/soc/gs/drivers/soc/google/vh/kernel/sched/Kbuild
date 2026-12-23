@@ -1,5 +1,5 @@
 ## SPDX-License-Identifier: GPL-2.0-only
-ccflags-y += -I$(srctree)/drivers/android -Wno-missing-prototypes
+ccflags-y += -I$(srctree)/drivers/android
 
 ccflags-y += -I$(srctree) -I$(srctree)/$(src)
 

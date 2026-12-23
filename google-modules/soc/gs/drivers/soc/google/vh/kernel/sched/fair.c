@@ -17,6 +17,7 @@
 #include <uapi/linux/sched/types.h>
 
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 #include "sched_events.h"
 
 #if IS_ENABLED(CONFIG_PIXEL_EM)
@@ -34,7 +35,6 @@ extern void update_misfit_status(struct task_struct *p, struct rq *rq);
 #if IS_ENABLED(CONFIG_USE_VENDOR_GROUP_UTIL)
 extern int ___update_load_sum(u64 now, struct sched_avg *sa,
 			  unsigned long load, unsigned long runnable, int running);
-extern void ___update_load_avg(struct sched_avg *sa, unsigned long load);
 
 static struct vendor_util_group_property ug[UG_MAX];
 struct vendor_cfs_util vendor_cfs_util[UG_MAX][CONFIG_VH_SCHED_MAX_CPU_NR];
@@ -85,7 +85,6 @@ unsigned int vh_sched_latency_ns;
 unsigned long schedutil_cpu_util_pixel_mod(int cpu, unsigned long util_cfs,
 				 unsigned long max, enum cpu_util_type type,
 				 struct task_struct *p);
-unsigned int map_scaling_freq(int cpu, unsigned int freq);
 
 extern void rvh_uclamp_eff_get_pixel_mod(void *data, struct task_struct *p, enum uclamp_id clamp_id,
 					 struct uclamp_se *uclamp_max, struct uclamp_se *uclamp_eff,
@@ -276,7 +275,6 @@ unsigned int uclamp_rq_max_value(struct rq *rq, enum uclamp_id clamp_id,
 	/* No tasks -- default clamp values */
 	return uclamp_idle_value(rq, clamp_id, clamp_value);
 }
-
 
 /*
  * When a task is enqueued on a rq, the clamp bucket currently defined by the
@@ -801,7 +799,7 @@ static inline unsigned long cpu_vendor_group_util_est(int cpu, bool with, struct
 
 #if IS_ENABLED(CONFIG_UCLAMP_TASK) && IS_ENABLED(CONFIG_FAIR_GROUP_SCHED)
 #if IS_ENABLED(CONFIG_USE_VENDOR_GROUP_UTIL)
-unsigned long __always_inline cpu_util_cfs_group_mod(int cpu)
+unsigned long cpu_util_cfs_group_mod(int cpu)
 {
 	if (likely(sched_feat(UTIL_EST))) {
 		return max(cpu_vendor_group_util(cpu, false, NULL),
@@ -1090,7 +1088,6 @@ static unsigned long cpu_util_next(int cpu, struct task_struct *p, int dst_cpu)
 		util = cpu_vendor_group_util(cpu, true, p);
 	else
 		util = cpu_vendor_group_util(cpu, false, NULL);
-
 
 	if (likely(sched_feat(UTIL_EST))) {
 		unsigned long estimated;
@@ -1636,7 +1633,6 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 			}
 
 			util_fits = util_fits_cpu(wake_util, util_min, util_max, i);
-
 
 			cfs_load = cpu_load(cpu_rq(i));
 			if (cfs_load < min_load) {

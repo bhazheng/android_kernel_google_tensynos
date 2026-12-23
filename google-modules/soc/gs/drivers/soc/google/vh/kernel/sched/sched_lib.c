@@ -12,6 +12,7 @@
 #include <kernel/sched/sched.h>
 
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 
 static char sched_lib_name[LIB_PATH_LENGTH];
 unsigned long sched_lib_mask_out_val;

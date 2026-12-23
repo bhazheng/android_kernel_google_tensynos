@@ -24,6 +24,7 @@
 #include "../../../../../devfreq/google/governor_memlat.h"
 #include "sched_events.h"
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 
 #if IS_ENABLED(CONFIG_PIXEL_EM)
 #include "../../include/pixel_em.h"
@@ -128,9 +129,7 @@ extern unsigned int pmu_poll_time_ms;
 
 static void pmu_poll_defer_work(u64 time);
 
-#if IS_ENABLED(CONFIG_UCLAMP_TASK) && IS_ENABLED(CONFIG_FAIR_GROUP_SCHED)
-extern unsigned long cpu_util_cfs_group_mod(int cpu);
-#else
+#if !IS_ENABLED(CONFIG_UCLAMP_TASK) || !IS_ENABLED(CONFIG_FAIR_GROUP_SCHED)
 #define cpu_util_cfs_group_mod cpu_util_cfs
 #endif
 
@@ -1470,7 +1469,6 @@ static inline struct sugov_tunables *to_sugov_tunables(struct gov_attr_set *attr
 
 static DEFINE_MUTEX(min_rate_lock);
 
-
 static void update_min_rate_limit_ns(struct sugov_policy *sg_policy)
 {
 	mutex_lock(&min_rate_lock);
@@ -1640,7 +1638,6 @@ static ssize_t lcpi_threshold_store(struct gov_attr_set *attr_set, const char *b
 }
 static struct governor_attr lcpi_threshold = __ATTR_RW(lcpi_threshold);
 
-
 static ssize_t spc_threshold_show(struct gov_attr_set *attr_set, char *buf)
 {
 	struct sugov_tunables *tunables = to_sugov_tunables(attr_set);
@@ -1661,7 +1658,6 @@ static ssize_t spc_threshold_store(struct gov_attr_set *attr_set, const char *bu
 	return count;
 }
 static struct governor_attr spc_threshold = __ATTR_RW(spc_threshold);
-
 
 static ssize_t limit_frequency_show(struct gov_attr_set *attr_set, char *buf)
 {
@@ -1770,7 +1766,6 @@ static void sugov_policy_free(struct sugov_policy *sg_policy)
 {
 	kfree(sg_policy);
 }
-
 
 static void pmu_poll_irq_work(struct irq_work *irq_work)
 {
@@ -1940,7 +1935,6 @@ static int sugov_init(struct cpufreq_policy *policy)
 	sg_policy->tunables = tunables;
 
 	sugov_update_response_time_mult(sg_policy, true);
-
 
 	freq_qos_add_request(&policy->constraints, &sg_policy->pmu_max_freq_req,
 			     FREQ_QOS_MAX, policy->cpuinfo.max_freq);

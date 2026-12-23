@@ -11,6 +11,7 @@
 #include <kernel/sched/sched.h>
 
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 #include "sched_events.h"
 #include <performance/gs_perf_mon/gs_perf_mon.h>
 
@@ -20,8 +21,6 @@ struct vendor_group_list vendor_group_list[VG_MAX];
 extern void update_uclamp_stats(int cpu, u64 time);
 #endif
 
-extern int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
-		cpumask_t *valid_mask);
 /*
  * Ignore uclamp_min for CFS tasks if
  *
