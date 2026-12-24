@@ -1688,7 +1688,6 @@ struct filename *susfs_open_redirect_spoof_do_sys_openat(struct inode *inode) {
 			return new_filename;
 		}
 	}
-out_srcu_read_unlock:
 	srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
 	return new_filename;
 }
