@@ -203,10 +203,11 @@ jobs:
           grep -Eq '^CONFIG_CLANG_VERSION=20[0-9]{4}$' logs/resolved.config
           grep -Eq '^CONFIG_LLD_VERSION=20[0-9]{4}$' logs/resolved.config
           grep -Fx 'CONFIG_PAHOLE_VERSION=129' logs/resolved.config
-          grep -Fx 'CONFIG_RUST=y' logs/resolved.config
-          grep -Fx 'CONFIG_RUSTC_CLANG_LLVM_COMPATIBLE=y' logs/resolved.config
           grep -Fx 'CONFIG_CMDLINE_EXTEND=y' logs/resolved.config
-          grep -Fx 'CONFIG_ANDROID_BINDER_IPC_RUST=y' logs/resolved.config
+          grep -Fx 'CONFIG_LTO_CLANG_THIN=y' logs/resolved.config
+          grep -Fx 'CONFIG_ANDROID_BINDER_IPC=y' logs/resolved.config
+          grep -Fx 'CONFIG_ANDROID_BINDERFS=y' logs/resolved.config
+          grep -Fx 'CONFIG_BASIC_MODVERSIONS=y' logs/resolved.config
       - name: Compile all Google modules
         id: modules
         shell: bash
