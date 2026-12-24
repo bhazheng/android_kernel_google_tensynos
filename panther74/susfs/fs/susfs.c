@@ -337,20 +337,31 @@ static void susfs_run_sus_path_loop(void) {
 				continue;
 			}
 			if (inode->i_sb->s_magic == FUSE_SUPER_MAGIC) {
+				bool was_flagged;
+
 				fi = get_fuse_inode(inode);
 				if (!fi || !fi->inode.i_mapping) {
 					SUSFS_LOGE("fi || fi->inode.i_mapping is NULL\n");
 					path_put(&path);
 					continue;
 				}
+				was_flagged = test_bit(AS_FLAGS_SUS_PATH,
+							&fi->inode.i_mapping->flags) &&
+					      test_bit(AS_FLAGS_SUS_PATH,
+							&inode->i_mapping->flags);
 				set_bit(AS_FLAGS_SUS_PATH, &fi->inode.i_mapping->flags);
 				set_bit(AS_FLAGS_SUS_PATH, &inode->i_mapping->flags);
-				SUSFS_LOGI("re-flag AS_FLAGS_SUS_PATH on path '%s', fi->inode.i_ino: '%llu', fi->inode.i_mapping->flags: 0x%lx\n",
-						cursor->target_pathname, fi->inode.i_ino, fi->inode.i_mapping->flags);
+				if (!was_flagged)
+					SUSFS_LOGI("re-flag AS_FLAGS_SUS_PATH on path '%s', fi->inode.i_ino: '%llu', fi->inode.i_mapping->flags: 0x%lx\n",
+							cursor->target_pathname, fi->inode.i_ino, fi->inode.i_mapping->flags);
 			} else {
+				bool was_flagged = test_bit(AS_FLAGS_SUS_PATH,
+							    &inode->i_mapping->flags);
+
 				set_bit(AS_FLAGS_SUS_PATH, &inode->i_mapping->flags);
-				SUSFS_LOGI("re-flag AS_FLAGS_SUS_PATH on path '%s', inode->i_ino: '%llu', inode->i_mapping->flags: 0x%lx\n",
-						cursor->target_pathname, inode->i_ino, inode->i_mapping->flags);
+				if (!was_flagged)
+					SUSFS_LOGI("re-flag AS_FLAGS_SUS_PATH on path '%s', inode->i_ino: '%llu', inode->i_mapping->flags: 0x%lx\n",
+							cursor->target_pathname, inode->i_ino, inode->i_mapping->flags);
 			}
 			path_put(&path);
 		}
@@ -1330,14 +1341,14 @@ void susfs_set_uname(void __user **user_info) {
 
 	write_seqlock(&susfs_uname_seqlock);
 	if (!strcmp(info.release, "default")) {
-		strscpy(my_uname.release, utsname()->release, __NEW_UTS_LEN);
+		strscpy(my_uname.release, utsname()->release, sizeof(my_uname.release));
 	} else {
-		strscpy(my_uname.release, info.release, __NEW_UTS_LEN);
+		strscpy(my_uname.release, info.release, sizeof(my_uname.release));
 	}
 	if (!strcmp(info.version, "default")) {
-		strscpy(my_uname.version, utsname()->version, __NEW_UTS_LEN);
+		strscpy(my_uname.version, utsname()->version, sizeof(my_uname.version));
 	} else {
-		strscpy(my_uname.version, info.version, __NEW_UTS_LEN);
+		strscpy(my_uname.version, info.version, sizeof(my_uname.version));
 	}
 	write_sequnlock(&susfs_uname_seqlock);
 
@@ -1360,8 +1371,8 @@ void susfs_spoof_uname(struct new_utsname* tmp) {
 
 	do {
 		seq = read_seqbegin(&susfs_uname_seqlock);
-		strscpy(tmp->release, my_uname.release, __NEW_UTS_LEN);
-		strscpy(tmp->version, my_uname.version, __NEW_UTS_LEN);
+		strscpy(tmp->release, my_uname.release, sizeof(tmp->release));
+		strscpy(tmp->version, my_uname.version, sizeof(tmp->version));
 	} while (read_seqretry(&susfs_uname_seqlock, seq));
 }
 #endif // #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
@@ -1650,25 +1661,25 @@ struct filename *susfs_open_redirect_spoof_do_sys_openat(struct inode *inode) {
 				case UID_NON_APP_PROC:
 					if (current_uid().val % 100000 < 10000)
 						break;
-					goto out_srcu_read_unlock;
+					continue;
 				case UID_ROOT_PROC_EXCEPT_SU_PROC:
 					if (current_uid().val == 0 && !susfs_is_current_ksu_domain())
 						break;
-					goto out_srcu_read_unlock;
+					continue;
 				case UID_NON_SU_PROC:
 					if (!susfs_is_current_ksu_domain())
 						break;
-					goto out_srcu_read_unlock;
+					continue;
 				case UID_UMOUNTED_APP_PROC:
 					if (susfs_is_current_proc_umounted_app())
 						break;
-					goto out_srcu_read_unlock;
+					continue;
 				case UID_UMOUNTED_PROC:
 					if (susfs_is_current_proc_umounted())
 						break;
-					goto out_srcu_read_unlock;
+					continue;
 				default:
-					goto out_srcu_read_unlock;
+					continue;
 			}
 			SUSFS_LOGI("redirect path '%s' to '%s', uid_scheme: %d\n",
 					entry->info.target_pathname, entry->info.redirected_pathname, entry->info.uid_scheme);
@@ -2297,6 +2308,7 @@ void susfs_get_enabled_features(void __user **user_info) {
 		goto out_copy_to_user;
 	}
 
+	memset(info->enabled_features, 0, sizeof(info->enabled_features));
 	buf_ptr = info->enabled_features;
 
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
@@ -2500,8 +2512,14 @@ static int susfs_handle_sdcard_inode_event(struct fsnotify_mark *mark, u32 mask,
 	return 0;
 }
 
+static void susfs_free_mark(struct fsnotify_mark *mark)
+{
+	kfree(mark);
+}
+
 static const struct fsnotify_ops fsnotify_ops = {
 	.handle_inode_event = susfs_handle_sdcard_inode_event,
+	.free_mark = susfs_free_mark,
 };
 
 static int add_mark_on_inode(struct inode *inode, u32 mask,
