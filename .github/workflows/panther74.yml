@@ -151,38 +151,21 @@ jobs:
         with:
           path: toolchain/pahole-v1.29
           key: pahole-${{ hashFiles('panther74/pahole.sh') }}
-      - name: Install matched LLVM 20 + libclang-20 (exact match for rustc 1.88.0 LLVM 20 & kCFI)
-        shell: bash
-        run: |
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-20 main" | sudo tee /etc/apt/sources.list.d/llvm-20.list
-          sudo apt-get update
-          sudo apt-get install -y clang-20 lld-20 llvm-20 libclang-20-dev
-          echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
-          /usr/lib/llvm-20/bin/clang --version | tee -a logs/toolchain.txt
-          /usr/lib/llvm-20/bin/ld.lld --version | tee -a logs/toolchain.txt
       - uses: actions/cache/restore@v6
-        id: rust-toolchain
+        id: llvm
         with:
-          path: toolchain/rust
-          key: rust-1.88.0-bindgen-0.71.1-v2
-      - name: Select Rust 1.88.0 + bindgen 0.71.1
+          path: toolchain/neutron-clang-06092026
+          key: neutron-clang-${{ hashFiles('panther74/neutron-clang.sh') }}
+      - name: Select Neutron Clang 06092026
         shell: bash
         run: |
-          if [[ ! -x "$CARGO_HOME/bin/rustc" || ! -x "$CARGO_HOME/bin/bindgen" ]]; then
-            mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
-              sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.88.0 -c rust-src -c rustfmt
-            "$CARGO_HOME/bin/cargo" install --locked bindgen-cli@0.71.1
-          fi
-          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
-          "$CARGO_HOME/bin/rustc" --version | tee -a logs/toolchain.txt
-          "$CARGO_HOME/bin/bindgen" --version | tee -a logs/toolchain.txt
+          bash panther74/neutron-clang.sh toolchain | tee -a logs/toolchain.txt
+          echo "$PWD/toolchain/neutron-clang-06092026/bin" >> "$GITHUB_PATH"
       - uses: actions/cache/save@v6
-        if: steps.rust-toolchain.outputs.cache-hit != 'true'
+        if: steps.llvm.outputs.cache-hit != 'true'
         with:
-          path: toolchain/rust
-          key: rust-1.88.0-bindgen-0.71.1-v2
+          path: toolchain/neutron-clang-06092026
+          key: neutron-clang-${{ hashFiles('panther74/neutron-clang.sh') }}
       - name: Check production Panther overlay
         id: dt
         continue-on-error: true
@@ -192,17 +175,18 @@ jobs:
         id: compiler-cache
         with:
           path: .ccache
-          key: llvm20-${{ env.ACK }}-${{ github.sha }}
-          restore-keys: llvm20-${{ env.ACK }}-
+          key: neutron-06092026-${{ env.ACK }}-${{ github.sha }}
+          restore-keys: neutron-06092026-${{ env.ACK }}-
       - name: Compile GS201 drivers and ACK changes
         id: compile
         shell: bash
         run: |
           echo /usr/lib/ccache >> "$GITHUB_PATH"
           PATH="/usr/lib/ccache:$PATH" bash panther74/probe.sh soc 2>&1 | tee logs/build.log
-          grep -Eq '^CONFIG_CLANG_VERSION=20[0-9]{4}$' logs/resolved.config
-          grep -Eq '^CONFIG_LLD_VERSION=20[0-9]{4}$' logs/resolved.config
+          grep -Fx 'CONFIG_CLANG_VERSION=240000' logs/resolved.config
+          grep -Fx 'CONFIG_LLD_VERSION=240000' logs/resolved.config
           grep -Fx 'CONFIG_PAHOLE_VERSION=129' logs/resolved.config
+          grep -Eq '^CONFIG_CC_VERSION_TEXT=.*Neutron clang' logs/resolved.config
           grep -Fx 'CONFIG_CMDLINE_EXTEND=y' logs/resolved.config
           grep -Fx 'CONFIG_LTO_CLANG_THIN=y' logs/resolved.config
           grep -Fx 'CONFIG_ANDROID_BINDER_IPC=y' logs/resolved.config
