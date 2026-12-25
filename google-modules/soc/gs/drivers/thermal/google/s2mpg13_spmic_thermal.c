@@ -261,6 +261,8 @@ static int s2mpg13_spmic_thermal_get_temp(struct thermal_zone_device *tz, int *t
 
 	ret = s2mpg13_bulk_read(s2mpg13_spmic_thermal->meter_i2c, reg,
 				S2MPG13_METER_NTC_BUF, data_buf);
+	if (ret)
+		goto err_exit;
 	raw = data_buf[0] + ((data_buf[1] & 0xf) << 8);
 	*temp = s2mpg13_map_volt_temp(raw);
 
@@ -488,7 +490,7 @@ static void s2mpg13_spmic_thermal_wait_sensor(struct kthread_work *work)
 	struct device *dev = s2mpg13_spmic_thermal->dev;
 	u8 mask = 0x1;
 	u8 adc_chan_en = s2mpg13_spmic_thermal->adc_chan_en;
-	int raw, ret, i, j = 64000 / SENSOR_WAIT_SLEEP_MS;
+	int raw, ret, i;
 
 	mutex_lock(&s2mpg13_spmic_thermal->adc_chan_lock);
 	ret = s2mpg13_spmic_set_ntc_channels(s2mpg13_spmic_thermal, adc_chan_en);
@@ -497,6 +499,8 @@ static void s2mpg13_spmic_thermal_wait_sensor(struct kthread_work *work)
 	mutex_unlock(&s2mpg13_spmic_thermal->adc_chan_lock);
 
 	for (i = 0; i < GTHERM_CHAN_NUM; i++, mask <<= 1) {
+		int j = 64000 / SENSOR_WAIT_SLEEP_MS;
+
 		if (!(s2mpg13_spmic_thermal->adc_chan_en & mask))
 			continue;
 		/* Wait for longest refresh period */
@@ -805,7 +809,7 @@ static int s2mpg13_spmic_thermal_probe(struct platform_device *pdev)
 
 	chip->wq = kthread_run_worker(0, "spmic-init");
 	if (IS_ERR_OR_NULL(chip->wq)) {
-		ret = PTR_ERR(chip->wq);
+		ret = chip->wq ? PTR_ERR(chip->wq) : -ENOMEM;
 		goto free_irq_tz;
 	}
 

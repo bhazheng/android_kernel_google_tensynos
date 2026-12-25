@@ -350,7 +350,7 @@ static int lookup_static_power(struct exynos_cpu_cooling_device *cpufreq_cdev,
 		}
 	}
 
-	if (volt_index == 0)
+	if (volt_index <= 0)
 		volt_index = 1;
 
 	if (volt_index > cpufreq_cdev->var_volt_size)
@@ -363,7 +363,7 @@ static int lookup_static_power(struct exynos_cpu_cooling_device *cpufreq_cdev,
 		}
 	}
 
-	if (temp_index == 0)
+	if (temp_index <= 0)
 		temp_index = 1;
 
 	if (temp_index > cpufreq_cdev->var_temp_size)

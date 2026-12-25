@@ -96,7 +96,7 @@ static unsigned long core_to_dev_freq(struct memlat_node *node,
 	struct core_dev_map *map = hw->freq_map;
 	unsigned long freq = 0;
 
-	if (!map)
+	if (!map || !map->core_mhz)
 		goto out;
 
 	while (map->core_mhz && map->core_mhz < coref)

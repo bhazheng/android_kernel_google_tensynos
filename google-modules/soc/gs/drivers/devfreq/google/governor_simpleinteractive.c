@@ -143,7 +143,7 @@ static unsigned long calculate_freq(struct devfreq_simple_interactive_data *data
 		}
 	}
 out:
-	if (track->max_load == targetload || track->total)
+	if (!targetload || track->max_load == targetload || track->total)
 		freq = data->governor_freq;
 	else
 		freq = track->max_load * current_frequency / targetload;
@@ -341,6 +341,10 @@ static int devfreq_change_freq_task(void *data)
 
 	while (!kthread_should_stop()) {
 		set_current_state(TASK_INTERRUPTIBLE);
+		if (kthread_should_stop()) {
+			__set_current_state(TASK_RUNNING);
+			break;
+		}
 
 		schedule();
 
@@ -446,11 +450,7 @@ err3:
 
 
 err2:
-	kfree((void *)&data->nb_max.nb);
-
 err1:
-	kfree((void *)&data->nb.nb);
-
 	return ret;
 }
 

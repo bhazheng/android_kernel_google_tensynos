@@ -360,9 +360,11 @@ static void gs101_spmic_thermal_wait_sensor(struct kthread_work *work)
 		container_of(work, struct gs101_spmic_thermal_chip, wait_sensor_work.work);
 	struct device *dev = gs101_spmic_thermal->dev;
 	u8 mask = 0x1;
-	int raw, ret, i, j = 64000 / SENSOR_WAIT_SLEEP_MS;
+	int raw, ret, i;
 
 	for (i = 0; i < GTHERM_CHAN_NUM; i++, mask <<= 1) {
+		int j = 64000 / SENSOR_WAIT_SLEEP_MS;
+
 		if (!(gs101_spmic_thermal->adc_chan_en & mask))
 			continue;
 		/* Wait for longest refresh period */
@@ -722,7 +724,7 @@ static int gs101_spmic_thermal_probe(struct platform_device *pdev)
 
 	chip->wq = kthread_run_worker(0, "spmic-init");
 	if (IS_ERR_OR_NULL(chip->wq)) {
-		ret = PTR_ERR(chip->wq);
+		ret = chip->wq ? PTR_ERR(chip->wq) : -ENOMEM;
 		goto free_irq_tz;
 	}
 
