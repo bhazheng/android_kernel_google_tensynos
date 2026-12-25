@@ -58,6 +58,7 @@
 static DEFINE_IDA(gpio_ida);
 static dev_t gpio_devt __ro_after_init;
 #define GPIO_DEV_MAX 256 /* 256 GPIO chip devices supported */
+#define GPIO_SHARED_PROXY_ID_MIN (GPIO_DEV_MAX / 2)
 
 static int gpio_bus_match(struct device *dev, const struct device_driver *drv)
 {
@@ -1229,7 +1230,9 @@ int gpiochip_add_data_with_key(struct gpio_chip *gc, void *data,
 	gc->gpiodev = gdev;
 	gpiochip_set_data(gc, data);
 
-	ret = ida_alloc_max(&gpio_ida, GPIO_DEV_MAX - 1, GFP_KERNEL);
+	ret = ida_alloc_range(&gpio_ida,
+			      gpio_shared_dev_is_proxy(gc->parent) ? GPIO_SHARED_PROXY_ID_MIN : 0,
+			      GPIO_DEV_MAX - 1, GFP_KERNEL);
 	if (ret < 0)
 		goto err_free_gdev;
 	gdev->id = ret;
@@ -4917,7 +4920,8 @@ struct gpio_desc *gpiod_find_and_request(struct device *consumer,
 			 * we only knew the consumer's fwnode.
 			 */
 			ret = gpio_shared_add_proxy_lookup(consumer, fwnode,
-							   con_id, lookupflags);
+							   con_id, idx,
+							   lookupflags);
 			if (ret)
 				return ERR_PTR(ret);
 

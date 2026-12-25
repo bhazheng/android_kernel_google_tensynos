@@ -35,6 +35,7 @@ struct gpio_shared_ref {
 	/* GPIO flags this consumer uses for the request. */
 	enum gpiod_flags flags;
 	char *con_id;
+	unsigned int index;
 	int dev_id;
 	/* Protects the auxiliary device struct and the lookup table. */
 	struct mutex lock;
@@ -269,6 +270,8 @@ static int gpio_shared_of_traverse(struct device_node *curr)
 				return -ENOMEM;
 			}
 
+			ref->index = i;
+
 			if (!list_empty(&entry->refs))
 				pr_debug("GPIO %u at %s is shared by multiple firmware nodes\n",
 					 entry->offset, fwnode_get_name(entry->fwnode));
@@ -309,6 +312,11 @@ static int gpio_shared_of_scan(void)
 static void gpio_shared_adev_release(struct device *dev)
 {
 
+}
+
+bool gpio_shared_dev_is_proxy(struct device *dev)
+{
+	return dev && dev->release == gpio_shared_adev_release;
 }
 
 static int gpio_shared_make_adev(struct gpio_device *gdev,
@@ -447,7 +455,8 @@ static bool gpio_shared_dev_is_reset_gpio(struct device *consumer,
 #endif /* CONFIG_RESET_GPIO */
 
 int gpio_shared_add_proxy_lookup(struct device *consumer, struct fwnode_handle *fwnode,
-				 const char *con_id, unsigned long lflags)
+				 const char *con_id, unsigned int idx,
+				 unsigned long lflags)
 {
 	struct gpio_shared_entry *entry;
 	struct gpio_shared_ref *ref;
@@ -473,6 +482,9 @@ int gpio_shared_add_proxy_lookup(struct device *consumer, struct fwnode_handle *
 			    (con_id && ref->con_id && strcmp(con_id, ref->con_id) != 0))
 				continue;
 
+			if (ref->index != idx)
+				continue;
+
 			/* We've already done that on a previous request. */
 			if (ref->lookup)
 				return 0;
@@ -496,8 +508,9 @@ int gpio_shared_add_proxy_lookup(struct device *consumer, struct fwnode_handle *
 			if (!lookup->dev_id)
 				return -ENOMEM;
 
-			lookup->table[0] = GPIO_LOOKUP(no_free_ptr(key), 0,
-						       ref->con_id, lflags);
+			lookup->table[0] = GPIO_LOOKUP_IDX(no_free_ptr(key), 0,
+							   ref->con_id, idx,
+							   lflags);
 
 			ref->lookup = no_free_ptr(lookup);
 			gpiod_add_lookup_table(ref->lookup);
@@ -525,17 +538,9 @@ int gpiochip_setup_shared(struct gpio_chip *gc)
 	struct gpio_desc *desc;
 	int ret;
 
-	list_for_each_entry(entry, &gpio_shared_list, list) {
-		list_for_each_entry(ref, &entry->refs, list) {
-			if (gdev->dev.parent == &ref->adev.dev) {
-				/*
-				 * This is a shared GPIO proxy. Mark its
-				 * descriptor as such and return here.
-				 */
-				set_bit(GPIOD_FLAG_SHARED_PROXY, &gdev->descs[0].flags);
-				return 0;
-			}
-		}
+	if (gpio_shared_dev_is_proxy(gdev->dev.parent)) {
+		set_bit(GPIOD_FLAG_SHARED_PROXY, &gdev->descs[0].flags);
+		return 0;
 	}
 
 	/*
