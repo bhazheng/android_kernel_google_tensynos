@@ -82,7 +82,10 @@ edgetpu_mailbox_create_locked(struct edgetpu_mailbox_manager *mgr, uint index)
 	return mailbox;
 }
 
-/* Caller must hold @mgr->mailboxes_lock. */
+/*
+ * Detaches @mailbox from @mgr->mailboxes.
+ * Caller must hold @mgr->mailboxes_lock.
+ */
 static int edgetpu_mailbox_remove_locked(struct edgetpu_mailbox_manager *mgr,
 					 struct edgetpu_mailbox *mailbox)
 {
@@ -93,10 +96,6 @@ static int edgetpu_mailbox_remove_locked(struct edgetpu_mailbox_manager *mgr,
 	}
 
 	mgr->mailboxes[mailbox->mailbox_id] = NULL;
-	/* KCI mailbox is a special case */
-	if (mailbox->mailbox_id == KERNEL_MAILBOX_INDEX)
-		edgetpu_kci_release(mgr->etdev, mailbox->internal.kci);
-	kfree(mailbox);
 	return 0;
 }
 
@@ -367,8 +366,14 @@ int edgetpu_mailbox_remove(struct edgetpu_mailbox_manager *mgr, struct edgetpu_m
 	write_lock_irqsave(&mgr->mailboxes_lock, flags);
 	ret = edgetpu_mailbox_remove_locked(mgr, mailbox);
 	write_unlock_irqrestore(&mgr->mailboxes_lock, flags);
+	if (ret)
+		return ret;
 
-	return ret;
+	/* KCI mailbox is a special case */
+	if (mailbox->mailbox_id == KERNEL_MAILBOX_INDEX)
+		edgetpu_kci_release(mgr->etdev, mailbox->internal.kci);
+	kfree(mailbox);
+	return 0;
 }
 
 /*
@@ -479,11 +484,11 @@ void edgetpu_mailbox_remove_vii(struct edgetpu_vii *vii)
 	struct edgetpu_dev *etdev;
 
 	etdev = vii->etdev;
+	if (vii->mailbox && !vii->mailbox->internal.group->dev_inaccessible)
+		edgetpu_mailbox_disable(vii->mailbox);
 	edgetpu_mailbox_free_queue(etdev, vii->mailbox, &vii->cmd_queue_mem);
 	edgetpu_mailbox_free_queue(etdev, vii->mailbox, &vii->resp_queue_mem);
 	if (vii->mailbox) {
-		if (!vii->mailbox->internal.group->dev_inaccessible)
-			edgetpu_mailbox_disable(vii->mailbox);
 		edgetpu_device_group_put(vii->mailbox->internal.group);
 		edgetpu_mailbox_remove(etdev->mailbox_manager, vii->mailbox);
 		vii->mailbox = NULL;
@@ -985,10 +990,13 @@ static int edgetpu_mailbox_external_alloc(struct edgetpu_device_group *group,
 	group->ext_mailbox = ext_mailbox;
 	return 0;
 release:
+	write_unlock_irqrestore(&mgr->mailboxes_lock, flags);
 	while (j--)
-		edgetpu_mailbox_remove_locked(mgr, ext_mailbox->descriptors[j].mailbox);
+		edgetpu_mailbox_remove(mgr, ext_mailbox->descriptors[j].mailbox);
+	goto free;
 unlock:
 	write_unlock_irqrestore(&mgr->mailboxes_lock, flags);
+free:
 	kfree(ext_mailbox->descriptors);
 	kfree(ext_mailbox);
 	return ret;

@@ -327,7 +327,8 @@ static struct edgetpu_kci_response_element *edgetpu_kci_fetch_responses(
 		}
 		head = circular_queue_inc(head, count, size);
 	}
-	edgetpu_mailbox_inc_resp_queue_head(kci->mailbox, total);
+	if (total)
+		edgetpu_mailbox_inc_resp_queue_head(kci->mailbox, total);
 
 	spin_unlock(&kci->resp_queue_lock);
 	/*
@@ -360,14 +361,14 @@ static void edgetpu_kci_consume_responses_work(struct work_struct *work)
 
 	/* fetch responses and bump RESP_QUEUE_HEAD */
 	responses = edgetpu_kci_fetch_responses(kci, &count);
-	if (count == 0)
-		return;
 	if (IS_ERR(responses)) {
 		etdev_err(mailbox->etdev,
 			  "KCI failed on fetching responses: %ld",
 			  PTR_ERR(responses));
 		return;
 	}
+	if (count == 0)
+		return;
 
 	for (i = 0; i < count; i++)
 		edgetpu_kci_handle_response(kci, &responses[i]);

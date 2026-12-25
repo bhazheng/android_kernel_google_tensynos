@@ -48,6 +48,7 @@ void gxp_mailbox_chip_irq_handler(struct gxp_mailbox *mailbox)
 		intr_bits &= ~MBOX_DEVICE_TO_HOST_RESPONSE_IRQ_MASK;
 	}
 
+	intr_bits &= GENMASK(GXP_MAILBOX_INT_BIT_COUNT - 1, 0);
 	while ((next_int = ffs(intr_bits))) {
 		next_int--; /* ffs returns 1-based indices */
 		intr_bits &= ~BIT(next_int);

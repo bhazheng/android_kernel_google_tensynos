@@ -254,6 +254,8 @@ struct dma_fence *gcip_dma_fence_merge_fences(int num_fences, struct dma_fence *
 			timestamp = dma_fence_timestamp(fences[i]);
 			dma_fence_put(array);
 			array = dma_fence_allocate_private_stub(timestamp);
+			if (!array)
+				return ERR_PTR(-ENOMEM);
 			array->error = error;
 			break;
 		}
