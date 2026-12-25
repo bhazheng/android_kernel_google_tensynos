@@ -149,3 +149,4 @@
 0159-media-video-fix-MFC-Linux-7.4-iommu_map_sg-check-__f.patch
 0160-media-lwis-fix-high-prio-NULL-deref-free_irq-under-s.patch
 0161-soc-google-vh-include-topology-hook-header-and-pass-.patch
+0162-gpu-lwis-add-linux-7.4-mali-tracking-vma-pfnmap-and-lwis-shared-gpio.patch
