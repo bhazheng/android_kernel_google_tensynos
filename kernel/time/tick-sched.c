@@ -1362,12 +1362,6 @@ static void tick_nohz_dyntick_stop(struct tick_sched *ts, ktime_t now)
 	kcpustat_dyntick_stop(now, ts->last_tick - TICK_NSEC);
 }
 
-static void tick_nohz_dyntick_stop(struct tick_sched *ts, ktime_t now)
-{
-	tick_nohz_forward_last_tick(ts, now);
-	kcpustat_dyntick_stop(now, ts->last_tick - TICK_NSEC);
-}
-
 void tick_nohz_idle_restart_tick(void)
 {
 	struct tick_sched *ts = this_cpu_ptr(&tick_cpu_sched);
