@@ -231,6 +231,15 @@ static inline void vma_close(struct vm_area_struct *vma)
 	}
 }
 
+#ifdef CONFIG_ASHMEM
+bool file_is_ashmem(struct file *file);
+#else
+static inline bool file_is_ashmem(struct file *file)
+{
+	return false;
+}
+#endif
+
 /*
  * This is a file-backed mapping, and is about to be memory mapped - invoke its
  * mmap hook and safely handle error conditions. On error, VMA hooks will be
@@ -245,7 +254,7 @@ static inline int mmap_file(struct file *file, struct vm_area_struct *vma)
 {
 	const unsigned long orig_start = vma->vm_start;
 	const unsigned long orig_end = vma->vm_end;
-	const vma_flags_t orig_flags = vma->flags;
+	vma_flags_t orig_flags = vma->flags;
 	int err;
 
 	err = vfs_mmap(file, vma);
@@ -263,6 +272,9 @@ static inline int mmap_file(struct file *file, struct vm_area_struct *vma)
 		vma->vm_ops = &vma_dummy_vm_ops;
 	if (unlikely(err))
 		return err;
+
+	if (file_is_ashmem(file) && !vma_test(vma, VMA_MAYWRITE_BIT))
+		vma_flags_clear(&orig_flags, VMA_MAYWRITE_BIT);
 
 	err = mmap_hook_validate(orig_start, orig_end, &orig_flags, vma);
 	if (unlikely(err)) {

@@ -5480,6 +5480,11 @@ static long shmem_ashmem_ioctl(struct file *file, unsigned int cmd, unsigned lon
 		return -ENOTTY;
 	return ashmem_memfd_ioctl(file, cmd, arg);
 }
+
+bool file_is_ashmem(struct file *file)
+{
+	return is_ashmem_file(file);
+}
 #endif
 
 static const struct file_operations shmem_file_operations = {
