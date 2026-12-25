@@ -704,6 +704,11 @@ BCMFASTPATH(dhd_start_xmit)(struct sk_buff *skb, struct net_device *net)
 
 	/* If tput test is in progress */
 	if (dhd->pub.tput_data.tput_test_running) {
+		DHD_GENERAL_LOCK(&dhd->pub, flags);
+		DHD_BUS_BUSY_CLEAR_IN_TX(&dhd->pub);
+		dhd_os_busbusy_wake(&dhd->pub);
+		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
+		DHD_OS_WAKE_UNLOCK(&dhd->pub);
 		return NETDEV_TX_BUSY;
 	}
 
@@ -725,7 +730,14 @@ BCMFASTPATH(dhd_start_xmit)(struct sk_buff *skb, struct net_device *net)
 			DHD_ERROR_RLMT(("%s: sbk_unclone fails ! err = %d\n",
 				__FUNCTION__, res));
 #ifdef CUSTOMER_HW2_DEBUG
-			return -ENOMEM;
+			bcm_object_trace_opr(skb, BCM_OBJDBG_REMOVE, __FUNCTION__, __LINE__);
+			dev_kfree_skb_any(skb);
+			DHD_GENERAL_LOCK(&dhd->pub, flags);
+			DHD_BUS_BUSY_CLEAR_IN_TX(&dhd->pub);
+			dhd_os_busbusy_wake(&dhd->pub);
+			DHD_GENERAL_UNLOCK(&dhd->pub, flags);
+			DHD_OS_WAKE_UNLOCK(&dhd->pub);
+			return NETDEV_TX_OK;
 #endif /* CUSTOMER_HW2_DEBUG */
 		}
 	}

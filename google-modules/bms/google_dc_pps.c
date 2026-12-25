@@ -1012,6 +1012,8 @@ int pps_get_max_power(struct pd_pps_data *pps_data, unsigned int *ta_max_pwr, bo
 		} else if (!pd && pdo_type(pdo) == PDO_TYPE_APDO) {
 			max_voltage = pdo_pps_apdo_max_voltage(pdo); /* mV */
 			max_current = pdo_pps_apdo_max_current(pdo); /* mA */
+		} else {
+			continue;
 		}
 
 		max_power = max_voltage * max_current / 1000;

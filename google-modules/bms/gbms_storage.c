@@ -112,6 +112,8 @@ static struct gbms_cache_entry *gbms_cache_lookup(gbms_tag_t tag, size_t *addr)
 
 	hash_for_each_possible(gbms_cache, ce, hnode, hash) {
 		if (ce->tag == tag) {
+			if (addr)
+				*addr = ce->addr;
 			spin_unlock_irqrestore(&providers_lock, flags);
 			return ce;
 		}
@@ -187,7 +189,7 @@ static int gbms_storage_find_slot(const char *name)
 	for (index = 0; index < gbms_providers_count; index++) {
 		slot = &gbms_providers[index];
 
-		if (strncmp(slot->name, name, strlen(slot->name)) == 0) {
+		if (strcmp(slot->name, name) == 0) {
 			if (!slot->dsc)
 				break;
 
