@@ -22,6 +22,7 @@
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/sort.h>
+#include <linux/umh.h>
 
 #include <asm/kvm_hyp.h>
 #include <asm/kvm_mmu.h>
