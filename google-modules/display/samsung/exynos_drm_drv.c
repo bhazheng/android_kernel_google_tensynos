@@ -525,7 +525,8 @@ static void print_drm_plane_state_info(struct drm_printer *p,
 		state->pixel_blend_mode);
 	drm_printf(p, "plane: crtc-pos=" DRM_RECT_FMT "\n", DRM_RECT_ARG(&state->dst));
 	drm_printf(p, "plane: src-pos=" DRM_RECT_FP_FMT "\n", DRM_RECT_FP_ARG(&state->src));
-	drm_printf(p, "plane: fb allocated by = %s\n", state->fb->comm);
+	drm_printf(p, "plane: fb allocated by = %s\n",
+		state->fb ? state->fb->comm : "none");
 }
 
 static int exynos_atomic_helper_wait_for_fences(struct drm_device *dev,
@@ -1251,8 +1252,6 @@ static void exynos_drm_unbind(struct device *dev)
 	drm_kms_helper_poll_fini(drm);
 
 	component_unbind_all(dev, drm);
-
-	drm_dev_put(drm);
 
 	dev_set_drvdata(dev, NULL);
 }

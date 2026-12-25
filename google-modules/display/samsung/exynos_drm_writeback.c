@@ -311,10 +311,7 @@ static void exynos_drm_writeback_reset(struct drm_connector *connector)
 
 static void exynos_drm_writeback_destroy(struct drm_connector *connector)
 {
-	struct writeback_device *wb = conn_to_wb_dev(connector);
-
 	drm_connector_cleanup(connector);
-	kfree(wb);
 }
 
 static int exynos_drm_writeback_set_property(struct drm_connector *connector,

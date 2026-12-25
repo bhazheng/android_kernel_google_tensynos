@@ -118,7 +118,7 @@ static size_t get_plane_size(const struct drm_mode_fb_cmd2 *mode_cmd, u32 idx,
 	} else {
 		height = (idx == 0) ? mode_cmd->height :
 			DIV_ROUND_UP(mode_cmd->height, info->vsub);
-		size = height * mode_cmd->pitches[idx];
+		size = (size_t)height * mode_cmd->pitches[idx];
 	}
 
 	return size;
@@ -131,7 +131,7 @@ exynos_user_fb_create(struct drm_device *dev, struct drm_file *file_priv,
 {
 	struct drm_gem_object *obj[MAX_FB_BUFFER] = { 0 };
 	struct drm_framebuffer *fb;
-	size_t size;
+	size_t size = 0;
 	int i;
 	int ret;
 
@@ -165,13 +165,18 @@ exynos_user_fb_create(struct drm_device *dev, struct drm_file *file_priv,
 		}
 
 		size = get_plane_size(mode_cmd, i, info);
-		if (!size || mode_cmd->offsets[i] + size > obj[i]->size) {
-			DRM_ERROR("offsets[%d](%d) size(%zd) obj[%d]->size(%zd)\n",
-					i, mode_cmd->offsets[i], size, i,
-					obj[i]->size);
-			i++;
-			ret = -EINVAL;
-			goto err;
+		{
+			size_t end;
+
+			if (!size || check_add_overflow((size_t)mode_cmd->offsets[i], size, &end) ||
+			    end > obj[i]->size) {
+				DRM_ERROR("offsets[%d](%d) size(%zd) obj[%d]->size(%zd)\n",
+						i, mode_cmd->offsets[i], size, i,
+						obj[i]->size);
+				i++;
+				ret = -EINVAL;
+				goto err;
+			}
 		}
 	}
 
@@ -376,19 +381,18 @@ static void exynos_atomic_bts_pre_update(struct drm_device *dev,
 			const int zpos = new_plane_state->normalized_zpos;
 
 			decon = crtc_to_decon(new_plane_state->crtc);
-			win_config = &decon->bts.win_config[zpos];
+			if (zpos >= 0 && zpos < MAX_WIN_PER_DECON) {
+				win_config = &decon->bts.win_config[zpos];
+				plane_state_to_win_config(win_config, new_plane_state, dpp);
+			}
 
-			plane_state_to_win_config(win_config, new_plane_state, dpp);
-
-			decon->dpp[i]->dbg_dma_addr =
+			dpp->dbg_dma_addr =
 				exynos_drm_fb_dma_addr(new_plane_state->fb, 0);
 		}
 
 		if ((old_plane_state->crtc != new_plane_state->crtc) &&
 		    old_plane_state->crtc) {
-			decon = crtc_to_decon(old_plane_state->crtc);
-
-			decon->dpp[i]->dbg_dma_addr = 0;
+			dpp->dbg_dma_addr = 0;
 		}
 	}
 
