@@ -709,7 +709,7 @@ static int ieee80211_start_roc_work(struct ieee80211_local *local,
 
 int ieee80211_remain_on_channel(struct wiphy *wiphy, struct wireless_dev *wdev,
 				struct ieee80211_channel *chan,
-				unsigned int duration, u64 *cookie,
+				unsigned int duration, u64 cookie,
 				const u8 *rx_addr)
 {
 	struct ieee80211_sub_if_data *sdata = IEEE80211_WDEV_TO_SUB_IF(wdev);
@@ -718,7 +718,7 @@ int ieee80211_remain_on_channel(struct wiphy *wiphy, struct wireless_dev *wdev,
 	lockdep_assert_wiphy(local->hw.wiphy);
 
 	return ieee80211_start_roc_work(local, sdata, chan,
-					duration, cookie, NULL,
+					duration, &cookie, NULL,
 					IEEE80211_ROC_TYPE_NORMAL);
 }
 
@@ -814,10 +814,6 @@ int ieee80211_cancel_remain_on_channel(struct wiphy *wiphy,
 	return ieee80211_cancel_roc(local, cookie, false);
 }
 
-<<<<<<< HEAD
-int ieee80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
-		      struct cfg80211_mgmt_tx_params *params, u64 *cookie)
-=======
 static bool
 ieee80211_mgmt_tx_need_offchan(struct ieee80211_sub_if_data *sdata,
 			       struct cfg80211_mgmt_tx_params *params,
@@ -873,7 +869,6 @@ static struct sk_buff *
 ieee80211_mgmt_tx_skb(struct ieee80211_sub_if_data *sdata,
 		      struct cfg80211_mgmt_tx_params *params,
 		      u64 cookie, gfp_t gfp)
->>>>>>> v7.4
 {
 	struct ieee80211_local *local = sdata->local;
 	struct sk_buff *skb;
@@ -927,16 +922,6 @@ ieee80211_mgmt_tx_skb(struct ieee80211_sub_if_data *sdata,
 
 	skb->dev = sdata->dev;
 
-<<<<<<< HEAD
-	if (!params->dont_wait_for_ack) {
-		/* make a copy to preserve the frame contents
-		 * in case of encryption.
-		 */
-		ret = ieee80211_attach_ack_skb(local, skb, cookie, GFP_KERNEL);
-		if (ret) {
-			kfree_skb(skb);
-			goto out_unlock;
-=======
 	/* make a copy to preserve the frame contents in case of encryption */
 	if (!params->dont_wait_for_ack &&
 	    ieee80211_attach_ack_skb(local, skb, &cookie, gfp)) {
@@ -986,7 +971,6 @@ int ieee80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 		if (!params->no_sta) {
 			sta = sta_info_get_bss(sdata, mgmt->da);
 			mlo_sta = sta && sta->sta.mlo;
->>>>>>> v7.4
 		}
 
 		if (!ieee80211_is_action(mgmt->frame_control) ||
@@ -1082,7 +1066,7 @@ int ieee80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 
 	/* This will handle all kinds of coalescing and immediate TX */
 	ret = ieee80211_start_roc_work(local, sdata, params->chan,
-				       params->wait, cookie, skb,
+				       params->wait, &cookie, skb,
 				       IEEE80211_ROC_TYPE_MGMT_TX);
 	if (ret)
 		ieee80211_free_txskb(&local->hw, skb);

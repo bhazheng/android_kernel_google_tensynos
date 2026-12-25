@@ -892,16 +892,10 @@ static bool cfg80211_allowed_random_address(struct wireless_dev *wdev,
 	return false;
 }
 
-<<<<<<< HEAD
-int cfg80211_mlme_mgmt_tx(struct cfg80211_registered_device *rdev,
-			  struct wireless_dev *wdev,
-			  struct cfg80211_mgmt_tx_params *params, u64 *cookie)
-=======
 static int cfg80211_mgmt_tx_check(struct cfg80211_registered_device *rdev,
 				  struct wireless_dev *wdev,
 				  enum nl80211_iftype iftype,
 				  struct cfg80211_mgmt_tx_params *params)
->>>>>>> v7.4
 {
 	const struct ieee80211_mgmt *mgmt;
 	u16 stype;
