@@ -64,9 +64,10 @@ case "$1" in
       mkdir -p out
       cp arch/arm64/configs/gs201_defconfig out/.config
       if [[ $version == 7.4.* ]]; then
-        scripts/config --file out/.config -d RUST -d ANDROID_BINDER_IPC_RUST -d ANDROID_WRAPFD \
-          -e ANDROID_BINDER_IPC -e ANDROID_BINDERFS \
-          -d LTO_NONE -d GENDWARFKSYMS -e LTO_CLANG_THIN -e BASIC_MODVERSIONS
+        make O=out rustavailable
+        scripts/config --file out/.config \
+          -e RUST -e ANDROID_BINDER_IPC_RUST -d ANDROID_BINDER_IPC -e ANDROID_WRAPFD \
+          -e LTO_NONE -d LTO_CLANG_THIN -e GENDWARFKSYMS -d BASIC_MODVERSIONS
       else
         scripts/config --file out/.config -d ANDROID_BINDER_IPC_RUST \
           -d LTO_NONE -d GENDWARFKSYMS -e LTO_CLANG_THIN -e BASIC_MODVERSIONS \
@@ -118,9 +119,8 @@ case "$1" in
       if [[ $version == 7.4.* ]]; then
         scripts/config --file out/.config --set-str LOCALVERSION '-android18-7-panther' \
           -d LOCALVERSION_AUTO \
-          -d RUST -d ANDROID_BINDER_IPC_RUST -d ANDROID_WRAPFD \
-          -e ANDROID_BINDER_IPC -e ANDROID_BINDERFS \
-          -d LTO_NONE -d GENDWARFKSYMS -e LTO_CLANG_THIN -e BASIC_MODVERSIONS \
+          -e RUST -e ANDROID_BINDER_IPC_RUST -d ANDROID_BINDER_IPC -e ANDROID_WRAPFD \
+          -e LTO_NONE -d LTO_CLANG_THIN -e GENDWARFKSYMS -d BASIC_MODVERSIONS \
           -d KVM \
           -m GS_ACPM_THERMAL -d EXYNOS_ACPM_THERMAL -m VH_SCHED -m PIXEL_EM -d VH_PREEMPTIRQ_TRACEPOINTS \
           -e RVH_SCHED_LIB -e USE_VENDOR_GROUP_UTIL -e USE_GROUP_THROTTLE \
@@ -158,7 +158,7 @@ case "$1" in
     if [[ $version == 7.3.* || $version == 7.4.* ]]; then
       if [[ $version == 7.4.* ]]; then
         grep -Fx "CONFIG_GS_ACPM_THERMAL=m" out/.config || exit 1
-        binder_lto_opts=(CMDLINE_EXTEND ANDROID_BINDER_IPC ANDROID_BINDERFS LTO_CLANG_THIN MODVERSIONS BASIC_MODVERSIONS)
+        binder_lto_opts=(RUST RUSTC_CLANG_LLVM_COMPATIBLE CMDLINE_EXTEND ANDROID_WRAPFD ANDROID_BINDER_IPC_RUST LTO_NONE MODVERSIONS GENDWARFKSYMS)
       else
         binder_lto_opts=(ANDROID_BINDER_IPC ANDROID_BINDERFS LTO_CLANG_THIN MODVERSIONS BASIC_MODVERSIONS GPIO_SHARED_PROXY)
       fi
