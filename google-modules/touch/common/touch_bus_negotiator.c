@@ -405,6 +405,9 @@ EXPORT_SYMBOL_GPL(register_tbn);
 
 void register_tbn_lptw_callback(void* callback, void* cbdata)
 {
+	if (!tbn_context)
+		return;
+
 	tbn_context->lptw_event_cb = callback;
 	tbn_context->lptw_event_cbdata = cbdata;
 }
@@ -415,10 +418,12 @@ void tbn_aoc_reset_work(struct work_struct *work) {
 	struct tbn_context *tbn = container_of(work, struct tbn_context, aoc_reset_work);
 
 	pr_warn("%s: AOC has been reset", __func__);
+	mutex_lock(&tbn->dev_mask_mutex);
 	if (tbn->requested_dev_mask == 0)
 		tbn_handshaking(tbn, TBN_OPERATION_AP_RELEASE_BUS);
 	else
 		tbn_handshaking(tbn, TBN_OPERATION_AP_REQUEST_BUS);
+	mutex_unlock(&tbn->dev_mask_mutex);
 }
 #endif
 

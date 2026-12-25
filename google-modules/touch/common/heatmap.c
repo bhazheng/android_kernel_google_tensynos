@@ -397,7 +397,7 @@ err_video_device_release:
 err_unreg_v4l2:
 	v4l2_device_unregister(&v4l2->device);
 err_free_frame_storage:
-	kfree(v4l2->frame);
+	devm_kfree(v4l2->parent_dev, v4l2->frame);
 err_probe:
 	return error;
 }

@@ -216,8 +216,8 @@ int fts_write(u8 *writebuf, u32 writelen)
     } else {
         txbuf = ts_data->bus_tx_buf;
         rxbuf = ts_data->bus_rx_buf;
-        memset(txbuf, 0x0, SPI_BUF_LENGTH);
-        memset(rxbuf, 0x0, SPI_BUF_LENGTH);
+        memset(txbuf, 0x0, txlen_need);
+        memset(rxbuf, 0x0, SPI_HEADER_LENGTH);
     }
 
     txbuf[txlen++] = writebuf[0];
@@ -244,7 +244,7 @@ int fts_write(u8 *writebuf, u32 writelen)
             if (ret == -EACCES)
                 break;
             ret = -EIO;
-            udelay(CS_HIGH_DELAY);
+            usleep_range(CS_HIGH_DELAY, CS_HIGH_DELAY + 50);
         }
     }
     if (ret < 0) {
@@ -320,8 +320,8 @@ int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen)
     } else {
         txbuf = ts_data->bus_tx_buf;
         rxbuf = ts_data->bus_rx_buf;
-        memset(txbuf, 0x0, SPI_BUF_LENGTH);
-        memset(rxbuf, 0x0, SPI_BUF_LENGTH);
+        memset(txbuf, 0x0, txlen_need);
+        memset(rxbuf, 0x0, SPI_HEADER_LENGTH);
     }
 
     txbuf[txlen++] = cmd[0];
@@ -347,17 +347,17 @@ int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen)
     for (i = 0; i < SPI_RETRY_NUMBER; i++) {
         ret = fts_spi_transfer(txbuf, rxbuf, aligned_txlen);
         if ((0 == ret) && ((rxbuf[3] & 0xA0) == 0)) {
-            memcpy(data, &rxbuf[dp], datalen);
             /* crc check */
             if (ctrl & DATA_CRC_EN) {
                 ret = rdata_check(&rxbuf[dp], aligned_txlen - dp);
                 if (ret < 0) {
                     FTS_DEBUG("data read(addr:%x) crc abnormal,retry:%d",
                               cmd[0], i);
-                    udelay(CS_HIGH_DELAY);
+                    usleep_range(CS_HIGH_DELAY, CS_HIGH_DELAY + 50);
                     continue;
                 }
             }
+            memcpy(data, &rxbuf[dp], datalen);
             break;
         } else {
             FTS_DEBUG("data read(addr:%x) status:%x,retry:%d,ret:%d",
@@ -365,7 +365,7 @@ int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen)
             if (ret == -EACCES)
                 break;
             ret = -EIO;
-            udelay(CS_HIGH_DELAY);
+            usleep_range(CS_HIGH_DELAY, CS_HIGH_DELAY + 50);
         }
     }
 

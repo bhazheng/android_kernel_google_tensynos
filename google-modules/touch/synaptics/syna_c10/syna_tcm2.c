@@ -1186,7 +1186,9 @@ static int syna_dev_create_input_device(struct syna_tcm *tcm)
 	retval = input_register_device(input_dev);
 	if (retval < 0) {
 		LOGE("Fail to register input device\n");
+#ifndef DEV_MANAGED_API
 		input_free_device(input_dev);
+#endif
 		input_dev = NULL;
 		return retval;
 	}
@@ -1213,7 +1215,6 @@ static void syna_dev_release_input_device(struct syna_tcm *tcm)
 		return;
 
 	input_unregister_device(tcm->input_dev);
-	input_free_device(tcm->input_dev);
 
 	tcm->input_dev = NULL;
 }
