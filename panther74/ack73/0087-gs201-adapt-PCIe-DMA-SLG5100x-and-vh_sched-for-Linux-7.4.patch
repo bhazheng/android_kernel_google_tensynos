@@ -299,16 +299,3 @@ index acd5867..52f2b21 100644
  #ifndef SCHED_WARN_ON
  #define SCHED_WARN_ON(x)	WARN_ON_ONCE(x)
  #endif
-diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
-index 3b905ca..d46d4e1 100644
---- a/kernel/sched/sched.h
-+++ b/kernel/sched/sched.h
-@@ -1432,6 +1432,8 @@ struct rq {
- #endif
- 
- 	atomic_t		nr_iowait;
-+
-+	ANDROID_OEM_DATA_ARRAY(1, 16);
- } __no_randomize_layout;
- 
- #ifdef CONFIG_FAIR_GROUP_SCHED
