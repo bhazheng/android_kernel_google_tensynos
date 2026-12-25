@@ -50,7 +50,7 @@ case "$1" in
       export KCONFIG_EXT_MODULES_PREFIX=./
       export dtstree=${KCONFIG_EXT_PREFIX}arch/arm64/boot/dts
       export DTC_INCLUDE="$PWD/${KCONFIG_EXT_PREFIX}include/dtc"
-      export KCFLAGS="${KCFLAGS:-} -D__ANDROID_COMMON_KERNEL__"
+      export KCFLAGS="${KCFLAGS:-} -D__ANDROID_COMMON_KERNEL__ -fstrict-flex-arrays=0"
     fi
     if [[ $1 == modules ]]; then
       exec make O=out -k -j"$(nproc)" google-modules/
