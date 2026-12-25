@@ -637,7 +637,7 @@ int __pkvm_prot_finalize(void)
 {
 	struct kvm_nvhe_init_params *params = this_cpu_ptr(&kvm_init_params);
 
-	if (read_sysreg(HCR_EL2) & HCR_VM)
+	if (read_sysreg(HCR_EL2) & HCR_EL2_VM)
 		return -EINVAL;
 
 	pkvm_init_params_finalize(params);
