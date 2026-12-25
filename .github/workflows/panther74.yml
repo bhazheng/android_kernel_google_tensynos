@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      ACK: ea3dfd32bb0c32ff08cf6c5771eb5790532999a6
+      ACK: 07ecd09ed6f8f1f3068312b07e1ad69fa63e0d7c
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 2G
       RUSTUP_HOME: ${{ github.workspace }}/toolchain/rust/rustup
@@ -154,8 +154,8 @@ jobs:
         id: rust-toolchain
         with:
           path: toolchain/rust
-          key: rust-stable-bindgen-0.71.1-v1
-      - name: Install latest stable Rust + bindgen 0.71.1
+          key: rust-stable-bindgen-latest-v1
+      - name: Install latest stable Rust + latest bindgen-cli
         shell: bash
         run: |
           mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
@@ -168,7 +168,7 @@ jobs:
             "$CARGO_HOME/bin/rustup" component add rust-src rustfmt
           fi
           if [[ ! -x "$CARGO_HOME/bin/bindgen" ]]; then
-            "$CARGO_HOME/bin/cargo" install --locked bindgen-cli@0.71.1
+            "$CARGO_HOME/bin/cargo" install --locked bindgen-cli
           fi
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
           "$CARGO_HOME/bin/rustc" -vV | tee -a logs/toolchain.txt
@@ -181,7 +181,7 @@ jobs:
         if: steps.rust-toolchain.outputs.cache-hit != 'true'
         with:
           path: toolchain/rust
-          key: rust-stable-bindgen-0.71.1-v1
+          key: rust-stable-bindgen-latest-v1
       - name: Install matched LLVM + libclang for latest stable Rust
         shell: bash
         run: |
