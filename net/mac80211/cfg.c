@@ -1632,12 +1632,7 @@ ieee80211_assign_beacon(struct ieee80211_sub_if_data *sdata,
 	struct cfg80211_rnr_elems *rnr = mbssid ? params->rnr_ies : NULL;
 	struct beacon_data *new = NULL, *old;
 	int new_head_len, new_tail_len;
-<<<<<<< HEAD
-	int size, err;
-	u8 *pos;
-=======
 	int err;
->>>>>>> v7.4
 	u64 _changed = BSS_CHANGED_BEACON;
 	struct ieee80211_bss_conf *link_conf = link->conf;
 
@@ -1666,72 +1661,6 @@ ieee80211_assign_beacon(struct ieee80211_sub_if_data *sdata,
 	else
 		new_tail_len = old->tail_len;
 
-<<<<<<< HEAD
-	size = sizeof(*new) + new_head_len + new_tail_len;
-
-	/* new or old multiple BSSID elements? */
-	if (params->mbssid_ies) {
-		mbssid = params->mbssid_ies;
-		rnr = params->rnr_ies;
-	} else if (old && old->mbssid_ies) {
-		mbssid = old->mbssid_ies;
-		rnr = old->rnr_ies;
-	}
-
-	if (mbssid) {
-		size += struct_size(new->mbssid_ies, elem, mbssid->cnt);
-		if (rnr)
-			size += struct_size(new->rnr_ies, elem, rnr->cnt);
-		size += ieee80211_get_mbssid_beacon_len(mbssid, rnr,
-							mbssid->cnt);
-	}
-
-	new = kzalloc(size, GFP_KERNEL);
-	if (!new)
-		return -ENOMEM;
-
-	/* start filling the new info now */
-
-	/*
-	 * pointers go into the block we allocated, the order in memory is
-	 *  - struct beacon_data
-	 *  - struct mbssid_ies (including variable array)
-	 *  - struct rnr_ies (including variable array)
-	 *  - beacon head
-	 *  - beacon tail
-	 *  - mbssid/rnr elements
-	 * so that the structs (which contain pointers) are all aligned
-	 */
-	pos = (u8 *)(new + 1);
-	if (mbssid) {
-		new->mbssid_ies = (void *)pos;
-		pos += struct_size(new->mbssid_ies, elem, mbssid->cnt);
-		if (rnr) {
-			new->rnr_ies = (void *)pos;
-			pos += struct_size(new->rnr_ies, elem, rnr->cnt);
-		}
-	}
-
-	new->head = pos;
-	new->head_len = new_head_len;
-	pos += new_head_len;
-	new->tail = pos;
-	new->tail_len = new_tail_len;
-	pos += new_tail_len;
-
-	/* copy in optional mbssid_ies */
-	if (mbssid) {
-		pos += ieee80211_copy_mbssid_beacon(pos, new->mbssid_ies,
-						    mbssid);
-		if (rnr)
-			ieee80211_copy_rnr_beacon(pos, new->rnr_ies, rnr);
-		/* update bssid_indicator */
-		if (new->mbssid_ies->cnt && new->mbssid_ies->elem[0].len > 2)
-			link_conf->bssid_indicator =
-					*(new->mbssid_ies->elem[0].data + 2);
-		else
-			link_conf->bssid_indicator = 0;
-=======
 	/* new or old multiple BSSID elements? */
 	if (!mbssid && old && old->mbssid_ies) {
 		mbssid = old->mbssid_ies;
@@ -1742,7 +1671,6 @@ ieee80211_assign_beacon(struct ieee80211_sub_if_data *sdata,
 	if (!new) {
 		err = -ENOMEM;
 		goto error;
->>>>>>> v7.4
 	}
 
 	if (new->mbssid_ies)

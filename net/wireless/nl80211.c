@@ -15160,7 +15160,7 @@ static int nl80211_remain_on_channel(struct sk_buff *skb,
 
 	cookie = cfg80211_assign_cookie(rdev);
 	err = rdev_remain_on_channel(rdev, wdev, chandef.chan,
-				     duration, &cookie, rx_addr);
+				     duration, cookie, rx_addr);
 
 	if (err)
 		goto free_msg;
@@ -15416,9 +15416,6 @@ static int nl80211_tx_mgmt(struct sk_buff *skb, struct genl_info *info)
 
 	params.chan = chandef.chan;
 	cookie = cfg80211_assign_cookie(rdev);
-<<<<<<< HEAD
-	err = cfg80211_mlme_mgmt_tx(rdev, wdev, &params, &cookie);
-=======
 
 	/* pre_doit didn't lock the wiphy mutex, try without */
 	err = cfg80211_mlme_mgmt_tx_unlocked(rdev, wdev, &params, cookie);
@@ -15432,7 +15429,6 @@ static int nl80211_tx_mgmt(struct sk_buff *skb, struct genl_info *info)
 			wiphy_unlock(&rdev->wiphy);
 		}
 	}
->>>>>>> v7.4
 	if (err)
 		goto free_msg;
 
@@ -16921,7 +16917,7 @@ static int nl80211_probe_peer(struct sk_buff *skb, struct genl_info *info)
 	}
 
 	cookie = cfg80211_assign_cookie(rdev);
-	err = rdev_probe_peer(rdev, dev, addr, &cookie);
+	err = rdev_probe_peer(rdev, dev, addr, cookie);
 	if (err)
 		goto free_msg;
 
@@ -18298,12 +18294,7 @@ nl80211_parse_non_evac_channel(struct cfg80211_registered_device *rdev,
 			       struct cfg80211_chan_def *chandef)
 {
 	struct nlattr **channel_parsed __free(kfree) =
-<<<<<<< HEAD
-		kcalloc(NL80211_ATTR_MAX + 1, sizeof(*channel_parsed),
-			GFP_KERNEL);
-=======
 		kzalloc_objs(*channel_parsed, NL80211_ATTR_MAX + 1);
->>>>>>> v7.4
 	int ret;
 
 	if (!channel_parsed)
@@ -18338,12 +18329,7 @@ static int nl80211_nan_set_non_evac_channels(struct sk_buff *skb,
 		n_channels++;
 
 	struct cfg80211_nan_non_evac_channels *channels __free(kfree) =
-<<<<<<< HEAD
-		kzalloc(struct_size(channels, chandefs, n_channels),
-			GFP_KERNEL);
-=======
 		kzalloc_flex(*channels, chandefs, n_channels);
->>>>>>> v7.4
 	if (!channels)
 		return -ENOMEM;
 
@@ -21355,8 +21341,6 @@ static const struct genl_small_ops nl80211_small_ops[] = {
 		.flags = GENL_ADMIN_PERM,
 		.internal_flags = IFLAGS(NL80211_FLAG_NEED_WDEV_UP),
 	},
-<<<<<<< HEAD
-=======
 	{
 		.cmd = NL80211_CMD_UPDATE_BEACON,
 		.doit = nl80211_update_beacon,
@@ -21364,7 +21348,6 @@ static const struct genl_small_ops nl80211_small_ops[] = {
 		.internal_flags = IFLAGS(NL80211_FLAG_NEED_NETDEV_UP |
 					 NL80211_FLAG_NO_WIPHY_MTX),
 	},
->>>>>>> v7.4
 };
 
 static struct genl_family nl80211_fam __ro_after_init = {
