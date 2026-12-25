@@ -155,9 +155,10 @@ void lwis_transaction_free(struct lwis_device *lwis_dev, struct lwis_transaction
 			if (IS_ERR(buf)) {
 				dev_err(lwis_dev->dev,
 					"Failed finish PDMA buffer IO because buffer has error.");
+				continue;
 			}
 			/* Unmap the DMA buffer from kernel space */
-			dma_buf_vunmap(
+			dma_buf_vunmap_unlocked(
 				buf,
 				transaction->info.io_entries[i].write_to_buffer.buffer->io_sys_map);
 			kfree(transaction->info.io_entries[i].write_to_buffer.buffer->io_sys_map);
@@ -641,23 +642,20 @@ void lwis_process_transactions_in_queue(struct lwis_client *client,
 			cancel_transaction(client, &transaction, transaction->resp->error_code,
 					   &pending_events, &pending_fences, false);
 		} else {
+			if (!check_transaction_limit)
+				list_del(&transaction->process_queue_node);
 			spin_unlock_irqrestore(&client->transaction_lock, flags);
 			process_transaction(client, &transaction, &pending_events, &pending_fences,
 					    /*skip_err=*/false, check_transaction_limit,
 					    /*run_in_irq_context=*/false);
 
 			/*
-			 * Delete the high priority transaction from the queue
-			 * once transaction is complete.
+			 * High priority transaction was deleted from the queue
+			 * before processing.
 			 */
-			if (!check_transaction_limit) {
-				spin_lock_irqsave(&client->transaction_lock, flags);
-				list_del(&transaction->process_queue_node);
-				spin_unlock_irqrestore(&client->transaction_lock, flags);
-				if (lwis_transaction_debug) {
-					dev_info(client->lwis_dev->dev,
-						 "Finished processing high priority transaction.");
-				}
+			if (!check_transaction_limit && lwis_transaction_debug) {
+				dev_info(client->lwis_dev->dev,
+					 "Finished processing high priority transaction.");
 			}
 
 			lwis_pending_events_emit(client->lwis_dev, &pending_events);
@@ -1171,6 +1169,8 @@ int lwis_transaction_event_trigger(struct lwis_client *client, int64_t event_id,
 			if (transaction == NULL) {
 				/* It means the transaction is already executed or is canceled. */
 				list_del(&weak_transaction->event_list_node);
+				if (weak_transaction->precondition_fence)
+					dma_fence_put(weak_transaction->precondition_fence);
 				kfree(weak_transaction);
 				continue;
 			}

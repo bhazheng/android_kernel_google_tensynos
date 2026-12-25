@@ -276,7 +276,7 @@ int lwis_buffer_disenroll(struct lwis_client *lwis_client, struct lwis_enrolled_
 {
 	char trace_name[LWIS_MAX_NAME_STRING_LEN];
 	unsigned long flags;
-	struct lwis_device *lwis_dev = lwis_client->lwis_dev;
+	struct lwis_device *lwis_dev;
 
 	if (!lwis_client) {
 		pr_err("Disenroll: LWIS client is NULL\n");
@@ -286,6 +286,7 @@ int lwis_buffer_disenroll(struct lwis_client *lwis_client, struct lwis_enrolled_
 		pr_err("Disenroll: buffer is NULL\n");
 		return -EINVAL;
 	}
+	lwis_dev = lwis_client->lwis_dev;
 
 	scnprintf(trace_name, LWIS_MAX_NAME_STRING_LEN, "lwis:buf_disenroll_%s",
 		  lwis_client->lwis_dev->name);

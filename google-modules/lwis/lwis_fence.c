@@ -65,6 +65,11 @@ static ssize_t lwis_fence_read_status_legacy(struct file *fp, char __user *user_
 	if (!lwis_fence)
 		return -EFAULT;
 
+	if (*offset < 0)
+		return -EINVAL;
+	if (*offset >= sizeof(status))
+		return 0;
+
 	max_len = sizeof(status) - *offset;
 	if (len > max_len)
 		len = max_len;
@@ -265,7 +270,7 @@ struct lwis_fence_fds lwis_fence_create(struct lwis_device *lwis_dev)
 	/* Open LWIS fd for the new fence */
 	ret = anon_inode_getfd("lwis_fence_file", &fence_file_ops, new_fence, O_RDWR | O_CLOEXEC);
 	if (ret < 0)
-		goto error_put_fd;
+		goto error_put_sync_file;
 
 	signal_fd = ret;
 
@@ -281,10 +286,12 @@ struct lwis_fence_fds lwis_fence_create(struct lwis_device *lwis_dev)
 		.signal_fd = signal_fd,
 	};
 
+error_put_sync_file:
+	fput(sync_file->file);
 error_put_fd:
 	put_unused_fd(fd);
 error:
-	kfree(new_fence);
+	dma_fence_put(&new_fence->dma_fence);
 	dev_err(lwis_dev->dev, "Failed to create a new file instance for lwis_fence\n");
 	return (struct lwis_fence_fds){
 		.error = ret,
