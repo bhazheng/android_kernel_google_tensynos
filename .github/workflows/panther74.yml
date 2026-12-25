@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      ACK: dc8b7cdef50fa8632dd7e8f9c7d652fab0088109
+      ACK: 61326f316ff1381f051d10aa7b87a4a90ddee82d
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 2G
       RUSTUP_HOME: ${{ github.workspace }}/toolchain/rust/rustup
