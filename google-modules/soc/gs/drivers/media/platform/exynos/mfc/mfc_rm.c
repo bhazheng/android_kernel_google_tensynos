@@ -937,7 +937,7 @@ void mfc_rm_load_balancing(struct mfc_ctx *ctx, int load_add)
 	spin_unlock_irqrestore(&dev->ctx_list_lock, flags);
 
 	if (dev->move_ctx_cnt)
-		queue_work(dev->migration_wq, &dev->migration_work);
+		mfc_queue_work(&dev->migration_wq, &dev->migration_work);
 
 	return;
 }

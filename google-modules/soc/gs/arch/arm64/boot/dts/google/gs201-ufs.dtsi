@@ -108,7 +108,7 @@
 		};
 	};
 
-	ufs_fixed_vcc: fixedregulator@0 {
+	ufs_fixed_vcc: fixedregulator {
 		       compatible = "regulator-fixed";
 		       regulator-name = "ufs-vcc";
 		       gpio = <&gpp0 1 0>;

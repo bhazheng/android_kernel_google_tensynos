@@ -12,16 +12,12 @@
 #include <kernel/sched/pelt.h>
 
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 #include "sched_events.h"
 
-extern unsigned long cpu_util(int cpu);
 extern unsigned long task_util(struct task_struct *p);
-extern int cpu_is_idle(int cpu);
-extern int sched_cpu_idle(int cpu);
 extern int ___update_load_sum(u64 now, struct sched_avg *sa, unsigned long load,
 			      unsigned long runnable, int running);
-extern void ___update_load_avg(struct sched_avg *sa, unsigned long load);
-extern int get_cluster_enabled(int cluster);
 
 extern struct cpumask cpu_skip_mask_rt;
 
@@ -87,18 +83,21 @@ void check_migrate_rt_task(struct rq *rq, struct task_struct *p)
 	bool fits, fits_orig;
 	struct task_struct *push_task = NULL;
 
+	raw_spin_rq_lock(rq);
 	/*
 	 * Since stopper masquerades as RT task with prio 0, we must find
 	 * a better way to detect the RT class.
 	 *
 	 * p->sched_class can be used, but requires exporting stuff from GKI
 	 * that is defined in linker scripts..
+	 *
+	 * Under proxy execution, get_push_task() operates on rq->donor while
+	 * push_cpu_stop() checks migration_disabled on that task rather than
+	 * exec_ctx. Only push a normal non-proxy running RT task here.
 	 */
-	if (!p->prio || !rt_task(p))
-		return;
-
-	raw_spin_rq_lock(rq);
-	if (task_on_rq_migrating(p))
+	if (!task_current(rq, p) || !task_current_donor(rq, p) ||
+	    task_is_blocked(p) || p->prio <= 0 || p->prio >= MAX_RT_PRIO ||
+	    !rt_task(p) || task_on_rq_migrating(p))
 		goto unlock;
 
 	rt_task_fits_capacity(p, cpu_of(rq), &fits, &fits_orig);
@@ -114,8 +113,10 @@ void check_migrate_rt_task(struct rq *rq, struct task_struct *p)
 	if (!fits_orig) {
 		push_task = get_push_task(rq);
 		if (push_task) {
+			preempt_disable();
 			raw_spin_rq_unlock(rq);
 			stop_one_cpu_nowait(cpu_of(rq), push_cpu_stop, push_task, &rq->push_work);
+			preempt_enable();
 			return;
 		}
 	}
@@ -133,7 +134,6 @@ static int find_least_loaded_cpu(struct task_struct *p, struct cpumask *lowest_m
 	bool task_fits[CONFIG_VH_SCHED_MAX_CPU_NR] = { 0 };
 	bool task_fits_original[CONFIG_VH_SCHED_MAX_CPU_NR] = { 0 };
 	bool overutilize[CONFIG_VH_SCHED_MAX_CPU_NR] = { 0 };
-	bool candidates[CONFIG_VH_SCHED_MAX_CPU_NR] = { 0 };
 	int cpu, best_cpu = -1;
 	unsigned long min_cpu_util;
 	unsigned long min_cpu_capacity;
@@ -146,12 +146,13 @@ static int find_least_loaded_cpu(struct task_struct *p, struct cpumask *lowest_m
 	bool fit_orig_and_non_overutilized_found = false, fit_orig_and_overutilized_found = false;
 	unsigned long rq_util_min, rq_util_max;
 
+	if (backup_mask)
+		cpumask_clear(backup_mask);
+
 	if (cpumask_weight(lowest_mask) == 1)
 		return cpumask_first(lowest_mask);
 
 	rcu_read_lock();
-
-	cpumask_clear(backup_mask);
 	min_exit_lat = UINT_MAX;
 	min_cpu_util = ULONG_MAX;
 	min_cpu_capacity = ULONG_MAX;
@@ -231,7 +232,9 @@ static int find_least_loaded_cpu(struct task_struct *p, struct cpumask *lowest_m
 		else if (fit_orig_and_overutilized_found && (!task_fits_original[cpu]))
 			continue;
 
-		candidates[cpu] = 1;
+		/* The caller owns this mask. Remove the winner after selection. */
+		if (backup_mask && cpu_importance[cpu] <= DEFAULT_IMPRATANCE_THRESHOLD)
+			__cpumask_set_cpu(cpu, backup_mask);
 
 		/* Always prefer cpu with the least importance. */
 		if (cpu_importance[cpu] > least_importance)
@@ -271,17 +274,13 @@ static int find_least_loaded_cpu(struct task_struct *p, struct cpumask *lowest_m
 		best_cpu = cpu;
 	}
 
-	/* Set cpus with importance less than or equal to 1024 as backup */
-	for_each_cpu(cpu, lowest_mask) {
-		if (candidates[cpu] && cpu_importance[cpu] <= DEFAULT_IMPRATANCE_THRESHOLD &&
-		    cpu != best_cpu)
-			cpumask_set_cpu(cpu, backup_mask);
-	}
+	if (backup_mask && best_cpu >= 0)
+		__cpumask_clear_cpu(best_cpu, backup_mask);
 
 	rcu_read_unlock();
 
 out:
-	if (trace_sched_find_least_loaded_cpu_enabled())
+	if (backup_mask && trace_sched_find_least_loaded_cpu_enabled())
 		trace_sched_find_least_loaded_cpu(p, get_vendor_group(p),
 						  uclamp_eff_value_pixel_mod(p, UCLAMP_MIN),
 						  uclamp_eff_value_pixel_mod(p, UCLAMP_MAX),
@@ -312,11 +311,13 @@ static int __find_lowest_rq(struct task_struct *p, struct cpumask *lowest_mask,
 		return -1;
 
 	if (p->nr_cpus_allowed == 1) {
+		cpumask_clear(backup_mask);
 		return cpumask_first(p->cpus_ptr);
 	}
 
-	ret = cpupri_find_fitness(&task_rq(p)->rd->cpupri, p, p, lowest_mask, NULL);
+	ret = cpupri_find_fitness(&task_rq(p)->rd->cpupri, p, lowest_mask, NULL);
 	if (!ret) {
+		cpumask_clear(backup_mask);
 		return -1;
 	}
 
@@ -375,17 +376,39 @@ static int find_lowest_rq(struct task_struct *p, struct cpumask *backup_mask)
 void rvh_find_lowest_rq_pixel_mod(void *data, struct task_struct *p,
 				  struct task_struct *exec_ctx, struct cpumask *lowest_mask,
 				  int ret, int *cpu)
-
 {
 	struct cpumask backup_mask;
-	*cpu = __find_lowest_rq(p, lowest_mask, &backup_mask);
+	int best_cpu;
+
+	*cpu = -1;
+
+	/*
+	 * Honor core cpupri results and fall back conservatively when no
+	 * target mask was found or when proxy execution decouples the
+	 * scheduling context from its execution context.
+	 */
+	if (unlikely(!ret || !p || !lowest_mask || cpumask_empty(lowest_mask)))
+		return;
+
+	if (exec_ctx != p || task_is_blocked(p) || p->nr_cpus_allowed == 1)
+		return;
+
+	best_cpu = find_least_loaded_cpu(p, lowest_mask, &backup_mask);
+	if (best_cpu < 0 || best_cpu >= nr_cpu_ids)
+		return;
+
+	if (!cpumask_test_cpu(best_cpu, lowest_mask) ||
+	    !cpumask_test_cpu(best_cpu, p->cpus_ptr) ||
+	    cpu_busy_with_softirqs(best_cpu))
+		return;
+
+	*cpu = best_cpu;
 }
 
 void rvh_select_task_rq_rt_pixel_mod(void *data, struct task_struct *p, int prev_cpu, int sd_flag,
 				     int wake_flags, int *new_cpu)
 {
-	struct task_struct *curr, *tgt_task;
-	struct rq *rq;
+	struct task_struct *tgt_task;
 	struct rq *this_cpu_rq;
 	int target = -1;
 	bool sync = !!(wake_flags & WF_SYNC);
@@ -401,10 +424,12 @@ void rvh_select_task_rq_rt_pixel_mod(void *data, struct task_struct *p, int prev
 	if (sd_flag != SD_BALANCE_WAKE && sd_flag != SD_BALANCE_FORK)
 		goto out;
 
-	rq = cpu_rq(prev_cpu);
+	if (task_is_blocked(p)) {
+		*new_cpu = -1;
+		return;
+	}
 
 	rcu_read_lock();
-	curr = READ_ONCE(rq->curr);
 	this_cpu = smp_processor_id();
 	this_cpu_rq = cpu_rq(this_cpu);
 
@@ -430,14 +455,16 @@ void rvh_select_task_rq_rt_pixel_mod(void *data, struct task_struct *p, int prev
 
 	if (target != -1) {
 		tgt_task = READ_ONCE(cpu_rq(target)->curr);
-		if (task_may_not_preempt_pixel_mod(tgt_task, target) ||
-			p->prio >= cpu_rq(target)->rt.highest_prio.curr) {
+		if (!cpumask_test_cpu(target, p->cpus_ptr) ||
+		    task_may_not_preempt_pixel_mod(tgt_task, target) ||
+		    p->prio >= cpu_rq(target)->rt.highest_prio.curr) {
 			target = -1;
 
 			for_each_cpu(i, &backup_mask) {
 				tgt_task = READ_ONCE(cpu_rq(i)->curr);
-				if (task_may_not_preempt_pixel_mod(tgt_task, i) ||
-					p->prio >= cpu_rq(i)->rt.highest_prio.curr) {
+				if (!cpumask_test_cpu(i, p->cpus_ptr) ||
+				    task_may_not_preempt_pixel_mod(tgt_task, i) ||
+				    p->prio >= cpu_rq(i)->rt.highest_prio.curr) {
 					continue;
 				} else {
 					target = i;
@@ -523,7 +550,8 @@ void rvh_set_task_cpu_pixel_mod(void *data, struct task_struct *p, unsigned int 
 	struct vendor_rq_struct *vrq;
 	unsigned long flags;
 
-	if (p->prio >= MAX_RT_PRIO)
+	/* Deadline tasks and detached RT entities have no load to remove here. */
+	if (p->prio < 0 || p->prio >= MAX_RT_PRIO || !p->se.avg.last_update_time)
 		return;
 
 	vrq = get_vendor_rq_struct(cpu_rq(task_cpu(p)));
@@ -533,20 +561,4 @@ void rvh_set_task_cpu_pixel_mod(void *data, struct task_struct *p, unsigned int 
 	raw_spin_unlock_irqrestore(&vrq->lock, flags);
 
 	p->se.avg.last_update_time = 0;
-}
-
-void vh_dump_throttled_rt_tasks_mod(void *data, int cpu, u64 clock, ktime_t rt_period,
-				    u64 rt_runtime, s64 rt_period_timer_expires)
-{
-#if IS_ENABLED(CONFIG_SCHED_INFO)
-	printk_deferred("RT %s (%d) run %llu ns over rt throttled threshold %llu ns on cpu %d",
-			current->comm,
-			current->pid,
-			clock - current->sched_info.last_arrival,
-			rt_runtime,
-			cpu);
-#else
-	printk_deferred("RT %s (%d) run over rt throttled threshold %llu ns on cpu %d",
-			current->comm, current->pid, rt_runtime, cpu);
-#endif
 }

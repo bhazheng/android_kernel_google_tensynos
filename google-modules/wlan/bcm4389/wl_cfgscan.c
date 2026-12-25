@@ -2987,7 +2987,7 @@ wl_notify_escan_complete(struct bcm_cfg80211 *cfg,
 		dev = ndev;
 	}
 
-	del_timer_sync(&cfg->scan_timeout);
+	timer_delete_sync(&cfg->scan_timeout);
 	/* clear scan enq time on complete */
 	CLR_TS(cfg, scan_enq);
 	CLR_TS(cfg, scan_start);
@@ -3119,7 +3119,7 @@ int wl_cfg80211_scan_suppress(struct net_device *dev, int suppress)
 		return 0;
 	}
 
-	del_timer_sync(&cfg->scan_supp_timer);
+	timer_delete_sync(&cfg->scan_supp_timer);
 
 	if ((ret = wldev_ioctl_set(dev, WLC_SET_SCANSUPPRESS,
 		&suppress, sizeof(int))) < 0) {
@@ -3422,7 +3422,7 @@ wl_notify_scan_status(struct bcm_cfg80211 *cfg, bcm_struct_cfgdev *cfgdev,
 	err = wl_inform_bss(cfg);
 
 scan_done_out:
-	del_timer_sync(&cfg->scan_timeout);
+	timer_delete_sync(&cfg->scan_timeout);
 	WL_CFG_DRV_LOCK(&cfg->cfgdrv_lock, flags);
 	if (cfg->scan_request) {
 		_wl_notify_scan_done(cfg, false);
@@ -4738,7 +4738,7 @@ wl_priortize_scan_over_listen(struct bcm_cfg80211 *cfg,
 	wl_set_drv_status(cfg, FAKE_REMAINING_ON_CHANNEL, ndev);
 
 	WL_DBG(("cancel current listen timer \n"));
-	del_timer_sync(&cfg->p2p->listen_timer);
+	timer_delete_sync(&cfg->p2p->listen_timer);
 
 	wl_clr_p2p_status(cfg, LISTEN_EXPIRED);
 
@@ -4753,17 +4753,17 @@ wl_priortize_scan_over_listen(struct bcm_cfg80211 *cfg,
 #if defined(WL_CFG80211_P2P_DEV_IF)
 s32
 wl_cfgscan_remain_on_channel(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
-	struct ieee80211_channel *channel, unsigned int duration, u64 *cookie)
+	struct ieee80211_channel *channel, unsigned int duration, u64 cookie,
+	const u8 *rx_addr)
 #else
 s32
 wl_cfgscan_remain_on_channel(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
 	struct ieee80211_channel *channel,
 	enum nl80211_channel_type channel_type,
-	unsigned int duration, u64 *cookie)
+	unsigned int duration, u64 cookie)
 #endif /* WL_CFG80211_P2P_DEV_IF */
 {
 	s32 target_channel;
-	u32 id;
 	s32 err = BCME_OK;
 	struct net_device *ndev = NULL;
 	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
@@ -4780,6 +4780,10 @@ wl_cfgscan_remain_on_channel(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
 		WL_ERR(("wdev null\n"));
 		return -EINVAL;
 	}
+
+	/* Firmware listens on the interface address during remain-on-channel. */
+	if (rx_addr && !ether_addr_equal(rx_addr, wdev_address(wdev)))
+		return -EOPNOTSUPP;
 
 	if (wl_get_drv_status(cfg, AP_CREATING, ndev)) {
 		err = BCME_BADARG;
@@ -4886,18 +4890,14 @@ exit:
 		WL_DBG(("Success\n"));
 		(void)memcpy_s(&cfg->remain_on_chan, sizeof(struct ieee80211_channel),
 			channel, sizeof(struct ieee80211_channel));
-		id = ++cfg->last_roc_id;
-		if (id == 0) {
-			id = ++cfg->last_roc_id;
-		}
-		*cookie = id;
+		cfg->last_roc_id = cookie;
 
 		/* Notify userspace that listen has started */
-		CFG80211_READY_ON_CHANNEL(cfgdev, *cookie, channel, channel_type, duration, flags);
+		CFG80211_READY_ON_CHANNEL(cfgdev, cookie, channel, channel_type, duration, flags);
 		WL_INFORM_MEM(("listen started on channel:%d duration (ms):%d cookie:%llu\n",
-				target_channel, duration, *cookie));
+				target_channel, duration, cookie));
 	} else {
-		WL_ERR(("Fail to Set (err=%d cookie:%llu)\n", err, *cookie));
+		WL_ERR(("Fail to Set (err=%d cookie:%llu)\n", err, cookie));
 		wl_flush_fw_log_buffer(ndev, FW_LOGSET_MASK_ALL);
 	}
 	return err;

@@ -566,6 +566,11 @@ static int xhci_exynos_probe(struct platform_device *pdev)
 
 	xhci = hcd_to_xhci(hcd);
 	xhci_exynos = devm_kzalloc(&pdev->dev, sizeof(struct xhci_hcd_exynos), GFP_KERNEL);
+	if (!xhci_exynos) {
+		ret = -ENOMEM;
+		goto put_hcd;
+	}
+
 	xhci_exynos->dev = &pdev->dev;
 
 	xhci_exynos->hcd = (struct usb_hcd *)platform_get_drvdata(pdev);
@@ -671,7 +676,7 @@ static int xhci_exynos_probe(struct platform_device *pdev)
 	if (ret)
 		goto disable_usb_phy;
 
-	if (HCC_MAX_PSA(xhci->hcc_params) >= 4)
+	if (GET_MAX_PSA_SIZE(xhci->hcc_params) >= 4)
 		xhci->shared_hcd->can_do_streams = 1;
 
 	ret = usb_add_hcd(xhci->shared_hcd, irq, IRQF_SHARED);
@@ -817,7 +822,7 @@ static int __maybe_unused xhci_exynos_resume(struct device *dev)
 	if (ret)
 		return ret;
 
-	return xhci_resume(xhci, PMSG_RESUME);
+	return xhci_resume(xhci, false, false);
 }
 
 static const struct dev_pm_ops xhci_exynos_pm_ops = {

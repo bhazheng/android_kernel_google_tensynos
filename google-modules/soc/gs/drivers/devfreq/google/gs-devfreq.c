@@ -48,7 +48,7 @@
 #endif
 #include <soc/google/debug-snapshot.h>
 
-#include "governor.h"
+#include <linux/devfreq-governor.h>
 
 #include "gs-ppc.h"
 #include "thermal_core.h"
@@ -198,7 +198,11 @@ static int exynos_devfreq_update_status(struct exynos_devfreq_data *devdata)
 	if (!devdata->previous_freq)
 		goto out;
 
-	prev_lev = exynos_devfreq_get_freq_level(devfreq, devdata->previous_freq);
+	/* The OPP list and the frequency table use the same order. */
+	prev_lev = devdata->old_idx;
+	if ((unsigned int)prev_lev >= devfreq->profile->max_state ||
+	    devfreq->profile->freq_table[prev_lev] != devdata->previous_freq)
+		prev_lev = exynos_devfreq_get_freq_level(devfreq, devdata->previous_freq);
 	if (prev_lev < 0) {
 		ret = prev_lev;
 		goto out;
@@ -364,7 +368,7 @@ static unsigned long _exynos_devfreq_get_freq(unsigned int devfreq_type)
 		return 0;
 	}
 
-	if (data->clk)
+	if (data->clk || data->use_acpm)
 		freq = data->old_freq;
 	else
 		freq = cal_dfs_get_rate(data->dfs_id);
@@ -885,14 +889,15 @@ static ssize_t time_in_state_show(struct device *dev,
 
 	mutex_lock(&data->lock);
 	err = exynos_devfreq_update_status(data);
-	if (err)
-		return 0;
+	if (err) {
+		mutex_unlock(&data->lock);
+		return err;
+	}
 
 	for (i = 0; i < max_state; i++) {
-		len += sprintf(buf + len, "%8lu",
-				devfreq->profile->freq_table[i]);
-		len += sprintf(buf + len, "%10u\n",
-			jiffies_to_msecs(data->time_in_state[i]));
+		len += sysfs_emit_at(buf, len, "%8lu%10u\n",
+				     devfreq->profile->freq_table[i],
+				     jiffies_to_msecs(data->time_in_state[i]));
 	}
 	mutex_unlock(&data->lock);
 	return len;
@@ -1462,8 +1467,7 @@ static int exynos_devfreq_parse_dt(struct device_node *np,
 		data->update_fvp = false;
 	}
 
-	if (of_property_read_u32(np, "dfs_id", &data->dfs_id) &&
-	    of_property_match_string(np, "clock-names", buf))
+	if (of_property_read_u32(np, "dfs_id", &data->dfs_id))
 		return -ENODEV;
 
 	if (!of_property_read_string(np, "use_get_dev", &use_get_dev)) {
@@ -1903,15 +1907,14 @@ static int exynos_devfreq_target(struct device *dev, unsigned long *target_freq,
 			  DSS_FLAG_OUT);
 #endif
 
-	data->old_freq = data->new_freq;
-	data->old_idx = data->new_idx;
-	data->old_volt = data->new_volt;
-
 	if (data->devfreq->profile->freq_table)
 		if (exynos_devfreq_update_status(data))
 			dev_err(dev,
 				"Couldn't update frequency transition information.\n");
 
+	data->old_freq = data->new_freq;
+	data->old_idx = data->new_idx;
+	data->old_volt = data->new_volt;
 	data->previous_freq = data->new_freq;
 out:
 	mutex_unlock(&data->lock);
@@ -2429,8 +2432,8 @@ static int exynos_devfreq_probe(struct platform_device *pdev)
 		return -ENODEV;
 
 	// Register cooling device
-	data->cooling_dev = devm_thermal_of_cooling_device_register(data->dev,
-			dev_of_node(data->dev), (char *)devfreq_domain_name,
+	data->cooling_dev = devm_thermal_of_cooling_device_register(data->dev, 0,
+			 (char *)devfreq_domain_name,
 			data, &exynos_devfreq_cooling_ops);
 
 	if (IS_ERR(data->cooling_dev)) {

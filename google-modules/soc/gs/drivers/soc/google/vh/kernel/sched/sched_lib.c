@@ -12,6 +12,7 @@
 #include <kernel/sched/sched.h>
 
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 
 static char sched_lib_name[LIB_PATH_LENGTH];
 unsigned long sched_lib_mask_out_val;
@@ -84,8 +85,10 @@ static bool is_sched_lib_based_app(pid_t pid)
 
 	// Copy lib name for thread safe access
 	mutex_lock(&__sched_lib_name_mutex);
-	if (strnlen(sched_lib_name, LIB_PATH_LENGTH) == 0)
+	if (strnlen(sched_lib_name, LIB_PATH_LENGTH) == 0) {
+		mutex_unlock(&__sched_lib_name_mutex);
 		goto put_task_struct;
+	}
 	strscpy(tmp_lib_name, sched_lib_name, LIB_PATH_LENGTH);
 	mutex_unlock(&__sched_lib_name_mutex);
 
@@ -156,14 +159,14 @@ void rvh_sched_setaffinity_mod(void *data, struct task_struct *task,
  */
 static inline void boost_priority_task(struct task_struct *p)
 {
-	struct rq *rq = task_rq(p);
+	struct rq *rq;
 	struct rq_flags rf;
 
-	rq_lock_irqsave(rq, &rf);
-	uclamp_rq_dec_id(task_rq(p), p, UCLAMP_MIN);
+	rq = task_rq_lock(p, &rf);
+	uclamp_rq_dec_id(rq, p, UCLAMP_MIN);
 	uclamp_se_set(&p->uclamp_req[UCLAMP_MIN], vendor_sched_priority_task_boost_value, true);
-	uclamp_rq_inc_id(task_rq(p), p, UCLAMP_MIN);
-	rq_unlock_irqrestore(rq, &rf);
+	uclamp_rq_inc_id(rq, p, UCLAMP_MIN);
+	task_rq_unlock(rq, p, &rf);
 }
 
 void vh_set_task_comm_pixel_mod(void *data, struct task_struct *p, bool exec)

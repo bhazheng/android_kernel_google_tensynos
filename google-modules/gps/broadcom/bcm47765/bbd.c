@@ -97,7 +97,6 @@ static void bbd_exit_stat(struct bbd_device *bbd)
 
 	bbd_disable_stat(bbd);
 	if (stat1hz->workq) {
-		flush_workqueue(stat1hz->workq);
 		destroy_workqueue(stat1hz->workq);
 		stat1hz->workq = 0;
 	}
@@ -180,7 +179,7 @@ void bbd_disable_stat(struct bbd_device *bbd)
 		dev_dbg(bbd->dev, "1HZ stat already disabled. skipping.\n");
 		return;
 	}
-	del_timer_sync(&stat1hz->timer);
+	timer_delete_sync(&stat1hz->timer);
 	cancel_work_sync(&stat1hz->work);
 	stat1hz->enabled = false;
 }
@@ -455,7 +454,7 @@ static unsigned int bbd_common_poll(struct file *filp, poll_table *wait)
  * Receives control string from lhd and handles it
  *
  */
-ssize_t bbd_control_write(
+static ssize_t bbd_control_write(
 	struct file *filp, const char __user *buf, size_t size, loff_t *ppos)
 {
 	struct bbd_device *bbd = filp->private_data;
@@ -471,7 +470,7 @@ ssize_t bbd_control_write(
 	return bbd_control(bbd, bbd->priv[minor].write_buf, len);
 }
 
-ssize_t bbd_patch_read(
+static ssize_t bbd_patch_read(
 	struct file *filp, char __user *buf, size_t size, loff_t *ppos)
 {
 	ssize_t rd_size = size;
@@ -505,7 +504,7 @@ ssize_t bbd_patch_read(
 #ifdef BBD_PWR_STATUS
 #define BBD_MAX_PWRSTAT_SIZE 512
 
-ssize_t bbd_pwrstat_read(
+static ssize_t bbd_pwrstat_read(
 	struct file *filp, char __user *buf, size_t size, loff_t *ppos)
 {
 	const int MAX_SIZE = BBD_MAX_PWRSTAT_SIZE;
@@ -735,7 +734,7 @@ struct bbd_device *bbd_init(struct device *dev, bool legacy_patch)
 	 * Allocate device major number for this BBD device
 	 * Starts minor number from 1 to ignore BBD SHMD device
 	 */
-	ret = alloc_chrdev_region(&bbd->dev_num, 1, BBD_DEVICE_INDEX, "bbd");
+	ret = alloc_chrdev_region(&bbd->dev_num, 1, BBD_DEVICE_INDEX - 1, "bbd");
 	if (ret) {
 		pr_err("failed to alloc_chrdev_region(), ret=%d", ret);
 		goto exit;
@@ -745,7 +744,7 @@ struct bbd_device *bbd_init(struct device *dev, bool legacy_patch)
 	bbd->class = class_create("bbd");
 	if (IS_ERR(bbd->class)) {
 		pr_err("failed to create class bbd\n");
-		goto exit;
+		goto free_region;
 	}
 
 	/* Create BBD char devices */
@@ -781,17 +780,16 @@ struct bbd_device *bbd_init(struct device *dev, bool legacy_patch)
 		if (ret) {
 			pr_err("failed to cdev_add() \"%s\", ret=%d",
 					 bbd_dev_name[minor], ret);
-			unregister_chrdev_region(bbd_cdev->devno, 1);
 			goto free_class;
 		}
 
 		/* Let it show in FS */
 		bbd_cdev->dev = device_create(bbd->class, NULL,
 				bbd_cdev->devno, bbd, "%s", bbd_dev_name[minor]);
-		if (IS_ERR_OR_NULL(dev)) {
+		if (IS_ERR(bbd_cdev->dev)) {
+			ret = PTR_ERR(bbd_cdev->dev);
 			pr_err("failed to device_create() \"%s\", ret = %d",
 					bbd_dev_name[minor], ret);
-			unregister_chrdev_region(bbd_cdev->devno, 1);
 			cdev_del(&bbd_cdev->cdev);
 			goto free_class;
 		}
@@ -810,8 +808,11 @@ struct bbd_device *bbd_init(struct device *dev, bool legacy_patch)
 
 #if IS_ENABLED(CONFIG_SENSORS_SSP)
 	/* Now, we can initialize SSP */
-	if (device_register(&dummy_spi.dev))
+	if (device_register(&dummy_spi.dev)) {
+		put_device(&dummy_spi.dev);
+		unregister_pm_notifier(&bbd->notifier);
 		goto free_class;
+	}
 
 	struct spi_device *spi = to_spi_device(dev);
 	void *org_priv, *new_priv;
@@ -838,9 +839,10 @@ free_class:
 
 		device_destroy(bbd->class, devno);
 		cdev_del(cdev);
-		unregister_chrdev_region(devno, 1);
 	}
 	class_destroy(bbd->class);
+free_region:
+	unregister_chrdev_region(bbd->dev_num, BBD_DEVICE_INDEX - 1);
 exit:
 	kvfree(bbd);
 	return NULL;
@@ -848,9 +850,8 @@ exit:
 
 EXPORT_SYMBOL_GPL(bbd_init);
 
-void bbd_exit(struct device *dev)
+void bbd_exit(struct bbd_device *bbd)
 {
-	struct bbd_device *bbd = dev_get_drvdata(dev);
 	int minor;
 
 #if IS_ENABLED(CONFIG_SENSORS_SSP)
@@ -858,13 +859,13 @@ void bbd_exit(struct device *dev)
 	pssp_driver->shutdown(&dummy_spi);
 #endif
 
+	unregister_pm_notifier(&bbd->notifier);
 	/* Remove BBD char devices */
 	for (minor = BBD_MINOR_SENSOR; minor < BBD_DEVICE_INDEX; minor++) {
 		struct bbd_cdev_priv *bbd_cdev = &bbd->priv[minor];
 
 		device_destroy(bbd->class, bbd_cdev->devno);
 		cdev_del(&bbd_cdev->cdev);
-		unregister_chrdev_region(bbd_cdev->devno, 1);
 
 		pr_info("(%d,%d) unregistered /dev/%s\n",
 				MAJOR(bbd->dev_num), minor, bbd_dev_name[minor]);
@@ -875,6 +876,7 @@ void bbd_exit(struct device *dev)
 #endif
 	/* Remove class */
 	class_destroy(bbd->class);
+	unregister_chrdev_region(bbd->dev_num, BBD_DEVICE_INDEX - 1);
 	kvfree(bbd);
 }
 

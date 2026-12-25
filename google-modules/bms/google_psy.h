@@ -35,7 +35,7 @@ static inline int gpsy_set_prop(struct power_supply *psy,
 
 	pval.prop.intval = val.intval;
 	ret = gbms_set_property(psy, (enum gbms_property)psp, &pval);
-	if (ret < 0)
+	if (ret < 0 && ret != -EAGAIN)
 		pr_err("failed to set %s for '%s', ret=%d\n",
 		       prop_name, psy->desc->name, ret);
 
@@ -58,8 +58,9 @@ static inline int gpsy_get_prop(struct power_supply *psy,
 	if (err)
 		*err = ret;
 	if (ret < 0) {
-		pr_err("failed to get %s from '%s', ret=%d\n",
-		       prop_name, psy->desc->name, ret);
+		if (ret != -EAGAIN)
+			pr_err("failed to get %s from '%s', ret=%d\n",
+			       prop_name, psy->desc->name, ret);
 		return ret;
 	}
 
@@ -89,7 +90,7 @@ static inline int gpsy_set_int64_prop(struct power_supply *psy,
 		 psy->desc->name, (long long)val.int64val);
 
 	ret = gbms_set_property(psy, psp, &val);
-	if (ret < 0)
+	if (ret < 0 && ret != -EAGAIN)
 		pr_err("failed to set %s for '%s', ret=%d\n",
 		       prop_name, psy->desc->name, ret);
 
@@ -115,8 +116,9 @@ static inline int64_t gpsy_get_int64_prop(struct power_supply *psy,
 	*err = gbms_get_property(psy, psp, &val);
 
 	if (*err < 0) {
-		pr_err("failed to get %s from '%s', ret=%d\n",
-		       prop_name, psy->desc->name, *err);
+		if (*err != -EAGAIN)
+			pr_err("failed to get %s from '%s', ret=%d\n",
+			       prop_name, psy->desc->name, *err);
 		return *err;
 	}
 
@@ -145,7 +147,7 @@ static inline int power_supply_set_prop(struct power_supply *psy,
 		 val.intval);
 
 	ret = power_supply_set_property(psy, psp, &val);
-	if (ret < 0)
+	if (ret < 0 && ret != -EAGAIN)
 		pr_err("failed to set %s for '%s', ret=%d\n",
 		       prop_name, psy->desc->name, ret);
 
@@ -168,8 +170,9 @@ static inline int power_supply_get_prop(struct power_supply *psy,
 	if (err)
 		*err = ret;
 	if (ret < 0) {
-		pr_err("failed to get %s from '%s', ret=%d\n",
-		       prop_name, psy->desc->name, ret);
+		if (ret != -EAGAIN)
+			pr_err("failed to get %s from '%s', ret=%d\n",
+			       prop_name, psy->desc->name, ret);
 		return ret;
 	}
 

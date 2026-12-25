@@ -394,7 +394,7 @@ BCMFASTPATH(linux_pktfree)(osl_t *osh, void *p, bool send)
 			 */
 			dev_kfree_skb_any(skb);
 		} else {
-			/* can free immediately (even in_irq()) if destructor
+			/* can free immediately (even in_hardirq()) if destructor
 			 * does not exist
 			 */
 			dev_kfree_skb(skb);

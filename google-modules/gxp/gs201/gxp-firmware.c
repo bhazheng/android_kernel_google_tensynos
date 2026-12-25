@@ -821,7 +821,7 @@ void gxp_fw_destroy(struct gxp_dev *gxp)
 	if (IS_GXP_TEST && !mgr)
 		return;
 
-	debugfs_remove(debugfs_lookup(DEBUGFS_FIRMWARE_RUN, gxp->d_entry));
+	debugfs_lookup_and_remove(DEBUGFS_FIRMWARE_RUN, gxp->d_entry);
 	/*
 	 * Now that debugfs is torn down, and no other calls to
 	 * `debugfs_firmware_run_set()` can occur, destroy any client that may

@@ -991,7 +991,9 @@ static int uid_time_in_state_h_show(struct seq_file *file, void *data)
 	if (!pc)
 		return -ENODEV;
 
-	totals = kzalloc(sizeof(u64) * pc->dvfs.table_size, GFP_KERNEL);
+	totals = kcalloc(pc->dvfs.table_size, sizeof(*totals), GFP_KERNEL);
+	if (!totals)
+		return -ENOMEM;
 
 	seq_printf(file, "            | ");
 	for (i=0; i < pc->dvfs.table_size; i++)
@@ -1001,7 +1003,7 @@ static int uid_time_in_state_h_show(struct seq_file *file, void *data)
 	/* Grab the lock before reading the entries upon debugfs read. */
 	spin_lock_irqsave(&pc->dvfs.metrics.lock, flags);
 	hash_for_each(pc->dvfs.metrics.uid_stats_table, bkt, entry, uid_list_node) {
-		seq_printf(file, "%6d (%2d) | ", __kuid_val(entry->uid), entry->active_kctx_count);
+		seq_printf(file, "%6d (%2d) | ", __kuid_val(entry->uid), atomic_read(&entry->active_kctx_count));
 		for (i=0; i < pc->dvfs.table_size; i++) {
 			totals[i] += entry->tis_stats[i].time_total;
 			seq_printf(file, "%9llu  ", entry->tis_stats[i].time_total / NSEC_PER_MSEC);

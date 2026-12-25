@@ -4111,9 +4111,9 @@ dhd_msgbuf_agg_h2d_db_timer_init(dhd_pub_t *dhd)
 	agg_h2d_db_info_t *agg_db_info = &prot->agg_h2d_db_info;
 
 	agg_db_info->dhd = dhd;
-	hrtimer_init(&agg_db_info->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	/* The timer function will run from ISR context, ensure no spin_lock_bh are used */
-	agg_db_info->timer.function = &dhd_msgbuf_agg_h2d_db_timer_fn;
+	hrtimer_setup(&agg_db_info->timer, dhd_msgbuf_agg_h2d_db_timer_fn,
+		CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	agg_db_info->init = TRUE;
 	agg_db_info->timer_db_cnt = 0;
 	agg_db_info->direct_db_cnt = 0;
@@ -10022,8 +10022,7 @@ dhd_msgbuf_dump_iovar_name(dhd_pub_t *dhd)
 		int dump_size = 128;
 		uint8 *ioctl_buf = (uint8 *)prot->ioctbuf.va;
 		memset(iovbuf, 0, sizeof(iovbuf));
-		strncpy(iovbuf, ioctl_buf, sizeof(iovbuf) - 1);
-		iovbuf[sizeof(iovbuf) - 1] = '\0';
+		strscpy_pad(iovbuf, ioctl_buf, sizeof(iovbuf));
 		DHD_ERROR(("Current IOVAR (%s): %s\n",
 			prot->curr_ioctl_cmd == WLC_SET_VAR ?
 			"WLC_SET_VAR" : "WLC_GET_VAR", iovbuf));
@@ -12167,7 +12166,7 @@ dhd_prot_get_read_addr(dhd_pub_t *dhd, msgbuf_ring_t *ring, uint32 *available_le
 	void  *md_read_addr = NULL; /* address of next msg to be read in ring */
 	int i;
 	uint8 *ptr = NULL;
-	uint32 total_md_len = 0;
+	uint32 total_md_len __maybe_unused = 0;
 
 	DHD_TRACE(("%s: d2h_dma_indx_rd_buf %p, d2h_dma_indx_wr_buf %p\n",
 		__FUNCTION__, (uint32 *)(dhd->prot->d2h_dma_indx_rd_buf.va),

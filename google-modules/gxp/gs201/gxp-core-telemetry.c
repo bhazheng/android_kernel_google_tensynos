@@ -522,8 +522,8 @@ void gxp_core_telemetry_exit(struct gxp_dev *gxp)
 		return;
 	}
 
-	debugfs_remove(debugfs_lookup(DEBUGFS_LOG_BUFF, gxp->d_entry));
-	debugfs_remove(debugfs_lookup(DEBUGFS_LOG_EVENTFD, gxp->d_entry));
+	debugfs_lookup_and_remove(DEBUGFS_LOG_BUFF, gxp->d_entry);
+	debugfs_lookup_and_remove(DEBUGFS_LOG_EVENTFD, gxp->d_entry);
 
 	buff_data = mgr->buff_data;
 

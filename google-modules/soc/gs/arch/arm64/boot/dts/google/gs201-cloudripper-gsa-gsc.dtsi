@@ -2,7 +2,7 @@
 
 /* Setup GSA_GSC proxy driver to talk to GSC over GSA */
 &gsa {
-	gsa_gsc@0 {
+	gsa_gsc {
 		compatible = "google,gs101-gsa-gsc-v1";
 
 		interrupt-parent = <&gpa0>;

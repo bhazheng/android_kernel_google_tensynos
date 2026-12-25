@@ -67,11 +67,10 @@ static int mobile_pwr_state_init(struct device *dev)
 	curr_state = exynos_acpm_get_rate(TPU_ACPM_DOMAIN, 0);
 
 	if (curr_state > TPU_OFF) {
-		ret = pm_runtime_get_sync(dev);
+		ret = pm_runtime_resume_and_get(dev);
 		if (ret) {
-			pm_runtime_put_noidle(dev);
 			pm_runtime_disable(dev);
-			dev_err(dev, "pm_runtime_get_sync returned %d\n", ret);
+			dev_err(dev, "pm_runtime_resume_and_get returned %d\n", ret);
 			return ret;
 		}
 	}
@@ -233,6 +232,7 @@ static int mobile_pwr_state_set_locked(struct edgetpu_mobile_platform_dev *etmde
 {
 	int ret;
 	int curr_state;
+	bool got_pm = false;
 	struct edgetpu_dev *etdev = &etmdev->edgetpu_dev;
 	struct edgetpu_mobile_platform_pwr *platform_pwr = &etmdev->platform_pwr;
 	struct device *dev = etdev->dev;
@@ -242,18 +242,19 @@ static int mobile_pwr_state_set_locked(struct edgetpu_mobile_platform_dev *etmde
 	dev_dbg(dev, "Power state %d -> %llu\n", curr_state, val);
 
 	if (curr_state == TPU_OFF && val > TPU_OFF) {
-		ret = pm_runtime_get_sync(dev);
+		ret = pm_runtime_resume_and_get(dev);
 		if (ret) {
-			pm_runtime_put_noidle(dev);
-			dev_err(dev, "pm_runtime_get_sync returned %d\n", ret);
+			dev_err(dev, "pm_runtime_resume_and_get returned %d\n", ret);
 			return ret;
 		}
+		got_pm = true;
 	}
 
 	ret = platform_pwr->acpm_set_rate(TPU_ACPM_DOMAIN, (unsigned long)val);
 	if (ret) {
 		dev_err(dev, "error setting tpu state: %d\n", ret);
-		pm_runtime_put_sync(dev);
+		if (got_pm)
+			pm_runtime_put_sync(dev);
 		return ret;
 	}
 
@@ -465,8 +466,14 @@ static int mobile_power_up(struct edgetpu_pm *etpm)
 	if (ret)
 		return ret;
 
-	if (platform_pwr->lpm_up)
-		platform_pwr->lpm_up(etdev);
+	if (platform_pwr->lpm_up) {
+		ret = platform_pwr->lpm_up(etdev);
+		if (ret) {
+			etdev_err(etdev, "LPM up failed: %d\n", ret);
+			mobile_power_down(etpm);
+			return ret;
+		}
+	}
 
 	edgetpu_chip_init(etdev);
 

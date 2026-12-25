@@ -38,7 +38,7 @@
 #include "modem_ctrl.h"
 #include "s51xx_pcie.h"
 
-void s51xx_pcie_chk_ep_conf(struct pci_dev *pdev)
+static void s51xx_pcie_chk_ep_conf(struct pci_dev *pdev)
 {
 	int i;
 	u32 val1, val2, val3, val4;
@@ -386,6 +386,9 @@ static int s51xx_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *en
 			driver->name, __func__, mc->pcie_ch_num);
 
 	s51xx_pcie = devm_kzalloc(dev, sizeof(*s51xx_pcie), GFP_KERNEL);
+	if (!s51xx_pcie)
+		return -ENOMEM;
+
 	s51xx_pcie->s51xx_pdev = pdev;
 	s51xx_pcie->irq_num_base = pdev->irq;
 	s51xx_pcie->link_status = 1;

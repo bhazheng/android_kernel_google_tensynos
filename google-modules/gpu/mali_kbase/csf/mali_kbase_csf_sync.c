@@ -114,16 +114,22 @@ static void kbasep_csf_sync_print_kcpu_fence_wait_or_signal(char *buffer, int *l
 		return;
 
 	kbase_sync_fence_info_get(fence, &info);
-	timeline_name = fence->ops->get_timeline_name(fence);
 	is_signaled = info.status > 0;
 
 	*length += scnprintf(buffer + *length, CSF_SYNC_DUMP_SIZE - *length,
 			     "cmd:%s obj:0x%pK live_value:0x%.8x | ", cmd_name, fence, is_signaled);
 
-	/* Note: fence->seqno was u32 until 5.1 kernel, then u64 */
-	*length += scnprintf(buffer + *length, CSF_SYNC_DUMP_SIZE - *length,
-			     "timeline_name:%s timeline_context:0x%.16llx fence_seqno:0x%.16llx",
-			     timeline_name, fence->context, (u64)fence->seqno);
+	rcu_read_lock();
+	{
+		const char __rcu *tl = dma_fence_timeline_name(fence);
+
+		timeline_name = rcu_dereference(tl);
+		/* Note: fence->seqno was u32 until 5.1 kernel, then u64 */
+		*length += scnprintf(buffer + *length, CSF_SYNC_DUMP_SIZE - *length,
+				     "timeline_name:%s timeline_context:0x%.16llx fence_seqno:0x%.16llx",
+				     timeline_name, fence->context, (u64)fence->seqno);
+	}
+	rcu_read_unlock();
 
 	kbase_fence_put(fence);
 }

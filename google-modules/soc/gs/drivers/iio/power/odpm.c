@@ -370,7 +370,7 @@ int odpm_configure_start_measurement(struct odpm_info *info)
 	return ret;
 }
 
-static enum alarmtimer_restart odpm_alarm_handler(struct alarm *alarm, ktime_t time)
+static void odpm_alarm_handler(struct alarm *alarm, ktime_t time)
 {
 	struct odpm_info *info =
 		container_of(alarm, struct odpm_info, alarmtimer_refresh);
@@ -379,10 +379,9 @@ static enum alarmtimer_restart odpm_alarm_handler(struct alarm *alarm, ktime_t t
 
 	/* schedule the periodic reading from the chip */
 	queue_work(info->work_queue, &info->work_refresh);
-	alarm_start_relative(&info->alarmtimer_refresh,
-			     ms_to_ktime(info->chip.max_refresh_time_ms));
+	alarm_start_timer(&info->alarmtimer_refresh,
+			     ms_to_ktime(info->chip.max_refresh_time_ms), true);
 
-	return ALARMTIMER_NORESTART;
 }
 
 static void odpm_periodic_refresh_work(struct work_struct *work)
@@ -407,8 +406,8 @@ static void odpm_periodic_refresh_setup(struct odpm_info *info)
 	/* setup the latest moment for reading the regs before saturation */
 	/* register the timer */
 	alarm_init(&info->alarmtimer_refresh, ALARM_BOOTTIME, odpm_alarm_handler);
-	alarm_start_relative(&info->alarmtimer_refresh,
-			     ms_to_ktime(info->chip.max_refresh_time_ms));
+	alarm_start_timer(&info->alarmtimer_refresh,
+			     ms_to_ktime(info->chip.max_refresh_time_ms), true);
 }
 
 static bool odpm_match_int_sampling_rate(struct odpm_info *info,
@@ -970,8 +969,8 @@ static int odpm_reset_timer(struct odpm_info *info)
 		return ret;
 	} else {
 		alarm_init(&info->alarmtimer_refresh, ALARM_BOOTTIME, odpm_alarm_handler);
-		alarm_start_relative(&info->alarmtimer_refresh,
-				     ms_to_ktime(info->chip.max_refresh_time_ms));
+		alarm_start_timer(&info->alarmtimer_refresh,
+				     ms_to_ktime(info->chip.max_refresh_time_ms), true);
 	}
 	return ret;
 }
@@ -1791,7 +1790,6 @@ static void odpm_remove(struct platform_device *pdev)
 	}
 	if (info->work_queue) {
 		cancel_work_sync(&info->work_refresh);
-		flush_workqueue(info->work_queue);
 		destroy_workqueue(info->work_queue);
 	}
 

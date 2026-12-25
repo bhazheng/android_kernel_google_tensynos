@@ -719,17 +719,28 @@ static irqreturn_t exynos5_i2c_irq(int irqno, void *dev_id)
 	 */
 	if (reg_val & HSI2C_INT_CHK_TRANS_STATE) {
 		trans_status = readl(i2c->regs + HSI2C_TRANS_STATUS);
-		dev_err(i2c->dev, "HSI2C Error Interrupt occurred(IS:0x%08x, TR:0x%08x) for %#x\n",
-			(unsigned int)reg_val, (unsigned int)trans_status, (i2c->msg->addr & 0x7f));
 
 		if (reg_val & HSI2C_INT_NODEV) {
-			dev_err(i2c->dev, "HSI2C NO ACK occurred for %#x\n",
+			/*
+			 * NO ACK is a normal I2C condition (for example, the
+			 * first transaction used to wake a hibernating device).
+			 * Clients see -ENXIO and handle it; keep it out of dmesg
+			 * error logs just like the mainline driver does.
+			 */
+			dev_dbg(i2c->dev,
+				"HSI2C NO ACK occurred(IS:0x%08x, TR:0x%08x) for %#x\n",
+				(unsigned int)reg_val, (unsigned int)trans_status,
 				(i2c->msg->addr & 0x7f));
 			if (i2c->nack_restart) {
 				if (reg_val & HSI2C_INT_TRANSFER_DONE)
 					exynos5_i2c_stop(i2c);
 				goto out;
 			}
+		} else {
+			dev_err(i2c->dev,
+				"HSI2C Error Interrupt occurred(IS:0x%08x, TR:0x%08x) for %#x\n",
+				(unsigned int)reg_val, (unsigned int)trans_status,
+				(i2c->msg->addr & 0x7f));
 		}
 
 		i2c->trans_done = -ENXIO;
@@ -913,7 +924,7 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 		disable_irq(i2c->irq);
 
 		if (i2c->trans_done < 0) {
-			dev_err(i2c->dev, "ack was not received at read\n");
+			dev_dbg(i2c->dev, "ack was not received at read\n");
 			ret = i2c->trans_done;
 			exynos5_i2c_reset(i2c);
 		}
@@ -974,7 +985,7 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 
 		timeout = jiffies + timeout;
 		if (i2c->trans_done < 0) {
-			dev_err(i2c->dev, "ack was not received at write\n");
+			dev_dbg(i2c->dev, "ack was not received at write\n");
 			ret = i2c->trans_done;
 			exynos5_i2c_reset(i2c);
 			return ret;

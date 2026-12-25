@@ -7,6 +7,7 @@
  */
 
 #include <linux/mm.h>
+#include "pixel_mm.h"
 
 DECLARE_PER_CPU(unsigned long, pgalloc_costly_order);
 

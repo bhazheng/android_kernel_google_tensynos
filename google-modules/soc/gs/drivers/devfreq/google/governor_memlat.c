@@ -26,7 +26,7 @@
 #include <trace/events/power.h>
 
 // Note: this header comes from $KERNEL_SRC/drivers/devfreq
-#include <governor.h>
+#include <linux/devfreq-governor.h>
 #include "governor_memlat.h"
 
 #define CREATE_TRACE_POINTS
@@ -245,40 +245,35 @@ static void gov_stop(struct devfreq *df)
 	hw->df = NULL;
 }
 
-static int devfreq_memlat_set_idle_cpu_freq(struct devfreq *df)
+static void devfreq_memlat_set_idle_cpu_freq(struct devfreq *df)
 {
-	int *memlat_cpuidle_state_aware = get_memlat_cpuidle_state_aware();
-	struct device  **memlat_dev_array = get_memlat_dev_array();
-	struct exynos_pm_qos_request **memlat_cpu_qos_array =
-					get_memlat_cpu_qos_array();
+	int *modes = get_memlat_cpuidle_state_aware();
 	struct memlat_node *node = df->data;
 	struct memlat_hwmon *hw = node->hw;
 	struct memlat_mon *mon = to_mon(hw);
-	unsigned int active_cpu, cpu;
-	unsigned int min_freq, max_freq;
-
-	active_cpu = cpumask_first(&mon->cpus);
-
-	/* get minimal frequency for MIF */
-	exynos_devfreq_get_boundary(DEVFREQ_MIF, &max_freq, &min_freq);
+	unsigned int active_cpu = cpumask_first(&mon->cpus);
+	unsigned int cpu, min_freq, max_freq;
+	bool have_boundary = false;
 
 	for_each_online_cpu(cpu) {
-		if (active_cpu!= cpu) {
-			if ((memlat_cpuidle_state_aware[cpu] ==
-				DEEP_MEMLAT_CPUIDLE_STATE_AWARE
-				&& hw->get_cpu_idle_state(cpu) > 0)
-				|| (memlat_cpuidle_state_aware[cpu] ==
-				ALL_MEMLAT_CPUIDLE_STATE_AWARE
-				&& hw->get_cpu_idle_state(cpu) != -1)) {
-				exynos_pm_qos_update_request(
-					memlat_cpu_qos_array[cpu], min_freq);
-				trace_clock_set_rate(dev_name(memlat_dev_array[cpu]),
-					min_freq, cpu);
-			}
-		}
-	}
+		int mode, state;
 
-	return 0;
+		if (cpu == active_cpu || cpu >= CONFIG_VH_SCHED_MAX_CPU_NR)
+			continue;
+		mode = READ_ONCE(modes[cpu]);
+		if (mode == NO_MEMLAT_CPUIDLE_STATE_AWARE)
+			continue;
+		state = hw->get_cpu_idle_state(cpu);
+		if (state < 0 || (mode == DEEP_MEMLAT_CPUIDLE_STATE_AWARE && !state))
+			continue;
+
+		if (!have_boundary) {
+			if (exynos_devfreq_get_boundary(DEVFREQ_MIF, &max_freq, &min_freq))
+				return;
+			have_boundary = true;
+		}
+		memlat_vote_idle(cpu, min_freq);
+	}
 }
 
 static int devfreq_memlat_get_freq(struct devfreq *df,
@@ -305,13 +300,13 @@ static int devfreq_memlat_get_freq(struct devfreq *df,
 	hw->get_cnt(hw);
 
 	for (i = 0; i < hw->num_cores; i++) {
+		if (!hw->core_stats[i].freq)
+			continue;
+
 		ratio = hw->core_stats[i].inst_count;
 
 		if (hw->core_stats[i].mem_count)
 			ratio /= hw->core_stats[i].mem_count;
-
-		if (!hw->core_stats[i].freq)
-			continue;
 
 		trace_memlat_dev_meas(dev_name(df->dev.parent),
 					hw->core_stats[i].id,

@@ -178,4 +178,6 @@ static inline void tpmon_add_net_node(struct list_head *node) { return; }
 static inline int tpmon_check_active(void) { return 0; }
 #endif
 
+void tpmon_reset_data(char *name);
+
 #endif /* __CPIF_TP_MONITOR_H__ */

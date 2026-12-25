@@ -96,7 +96,16 @@ static inline unsigned long task_runnable(struct task_struct *p)
 {
 	return READ_ONCE(p->se.avg.runnable_avg);
 }
-#include "../drivers/android/binder_internal.h"
+#ifndef CONFIG_RT_SOFTIRQ_AWARE_SCHED
+static inline bool cpu_busy_with_softirqs(int cpu)
+{
+	return false;
+}
+#endif
+
+#ifndef SCHED_WARN_ON
+#define SCHED_WARN_ON(x)	WARN_ON_ONCE(x)
+#endif
 #include <asm/atomic.h>
 
 #define UCLAMP_STATS_SLOTS  21
@@ -446,10 +455,10 @@ static inline unsigned long capacity_of(int cpu)
 	return cpu_rq(cpu)->cpu_capacity;
 }
 
-extern inline void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
-				    enum uclamp_id clamp_id);
-extern inline void uclamp_rq_dec_id(struct rq *rq, struct task_struct *p,
-				    enum uclamp_id clamp_id);
+void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
+		      enum uclamp_id clamp_id);
+void uclamp_rq_dec_id(struct rq *rq, struct task_struct *p,
+		      enum uclamp_id clamp_id);
 
 static inline void
 uclamp_update_active_locked(struct task_struct *p, enum uclamp_id clamp_id)
@@ -679,11 +688,11 @@ struct vendor_rq_struct {
 	atomic_t num_adpf_tasks;
 };
 
-ANDROID_VENDOR_CHECK_SIZE_ALIGN(u64 android_vendor_data1[96], struct vendor_rq_struct t);
+ANDROID_VENDOR_CHECK_SIZE_ALIGN(u64 android_oem_data1[16], struct vendor_rq_struct t);
 
 static inline struct vendor_rq_struct *get_vendor_rq_struct(struct rq *rq)
 {
-	return (struct vendor_rq_struct *)rq->android_vendor_data1;
+	return (struct vendor_rq_struct *)rq->android_oem_data1;
 }
 
 static inline bool get_adpf(struct task_struct *p, bool inherited)

@@ -908,6 +908,9 @@ static int gbms_gen_state(union gbms_charger_state *chg_state,
 	chg_type = GPSY_GET_PROP(chg_psy, POWER_SUPPLY_PROP_CHARGE_TYPE);
 	chg_status = GPSY_GET_INT_PROP(chg_psy, POWER_SUPPLY_PROP_STATUS,
 						&ioerr);
+	if (vchrg == -EAGAIN || chg_type == -EAGAIN || ioerr == -EAGAIN)
+		return -EAGAIN;
+
 	if (vchrg < 0 || chg_type < 0 || ioerr < 0) {
 		pr_err("MSC_CHG error vchrg=%d chg_type=%d chg_status=%d\n",
 			vchrg, chg_type, chg_status);
@@ -1022,6 +1025,9 @@ int gbms_set_property(struct power_supply *psy, enum gbms_property psp,
 			ret = dsc->set_property(psy, psp, val);
 			if (ret == 0)
 				return 0;
+			/* Only forward properties the backend does not implement. */
+			if (ret != -ENODATA)
+				return ret;
 		} else {
 			pr_debug("psp=%d for '%s' is not writeable\n",
 				 psp, psy->desc->name);
@@ -1035,7 +1041,7 @@ int gbms_set_property(struct power_supply *psy, enum gbms_property psp,
 		 val->prop.intval);
 
 	ret = power_supply_set_property(psy, psp, &val->prop);
-	if (ret < 0) {
+	if (ret < 0 && ret != -EAGAIN) {
 		pr_err("failed to psp=%d for '%s', ret=%d\n",
 		       psp, psy->desc->name, ret);
 	}
@@ -1058,13 +1064,16 @@ int gbms_get_property(struct power_supply *psy, enum gbms_property psp,
 		ret = dsc->get_property(psy, psp, val);
 		if (ret == 0)
 			return 0;
+		/* Only forward properties the backend does not implement. */
+		if (ret != -ENODATA)
+			return ret;
 	}
 
 	if (!dsc->forward)
 		return -ENODEV;
 
 	ret = power_supply_get_property(psy, psp, &val->prop);
-	if (ret < 0)
+	if (ret < 0 && ret != -EAGAIN)
 		pr_err("failed to get psp=%d from '%s', ret=%d\n",
 		       psp, psy->desc->name, ret);
 	return ret;

@@ -2744,20 +2744,22 @@ static bool syna_bridge_is_lp_mode(struct drm_connector *connector)
 	return false;
 }
 
-static void syna_panel_bridge_enable(struct drm_bridge *bridge)
+static void syna_panel_bridge_enable(struct drm_bridge *bridge,
+		struct drm_atomic_commit *state)
 {
 	struct syna_tcm *tcm =
-			container_of(bridge, struct syna_tcm, panel_bridge);
+			container_of(bridge, struct syna_panel_bridge, bridge)->tcm;
 
 	LOGD("%s\n", __func__);
 	if (!tcm ->is_panel_lp_mode)
 		syna_set_bus_ref(tcm, SYNA_BUS_REF_SCREEN_ON, true);
 }
 
-static void syna_panel_bridge_disable(struct drm_bridge *bridge)
+static void syna_panel_bridge_disable(struct drm_bridge *bridge,
+		struct drm_atomic_commit *state)
 {
 	struct syna_tcm *tcm =
-			container_of(bridge, struct syna_tcm, panel_bridge);
+			container_of(bridge, struct syna_panel_bridge, bridge)->tcm;
 
 	if (bridge->encoder && bridge->encoder->crtc) {
 		const struct drm_crtc_state *crtc_state = bridge->encoder->crtc->state;
@@ -2775,7 +2777,7 @@ static void syna_panel_bridge_mode_set(struct drm_bridge *bridge,
 				       const struct drm_display_mode *adjusted_mode)
 {
 	struct syna_tcm *tcm =
-			container_of(bridge, struct syna_tcm, panel_bridge);
+			container_of(bridge, struct syna_panel_bridge, bridge)->tcm;
 
 	LOGD("%s\n", __func__);
 
@@ -2816,19 +2818,30 @@ static void syna_panel_bridge_mode_set(struct drm_bridge *bridge,
 	}
 }
 
+#include <drm/drm_atomic_state_helper.h>
 static const struct drm_bridge_funcs panel_bridge_funcs = {
-	.enable = syna_panel_bridge_enable,
-	.disable = syna_panel_bridge_disable,
+	.atomic_create_state = drm_atomic_helper_bridge_create_state,
+	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+	.atomic_enable = syna_panel_bridge_enable,
+	.atomic_disable = syna_panel_bridge_disable,
 	.mode_set = syna_panel_bridge_mode_set,
 };
 
 static int syna_register_panel_bridge(struct syna_tcm *tcm)
 {
+	struct syna_panel_bridge *pbridge;
+
+	pbridge = devm_drm_bridge_alloc(&tcm->pdev->dev, struct syna_panel_bridge,
+					bridge, &panel_bridge_funcs);
+	if (IS_ERR(pbridge))
+		return PTR_ERR(pbridge);
+	pbridge->tcm = tcm;
+	tcm->panel_bridge = &pbridge->bridge;
 #ifdef CONFIG_OF
-	tcm->panel_bridge.of_node = tcm->pdev->dev.parent->of_node;
+	tcm->panel_bridge->of_node = tcm->pdev->dev.parent->of_node;
 #endif
-	tcm->panel_bridge.funcs = &panel_bridge_funcs;
-	drm_bridge_add(&tcm->panel_bridge);
+	drm_bridge_add(tcm->panel_bridge);
 
 	return 0;
 }
@@ -2837,6 +2850,8 @@ static void syna_unregister_panel_bridge(struct drm_bridge *bridge)
 {
 	struct drm_bridge *node;
 
+	if (!bridge)
+		return;
 	drm_bridge_remove(bridge);
 
 	if (!bridge->dev) /* not attached */
@@ -3291,7 +3306,6 @@ err_create_cdev:
 	syna_tcm_remove_device(tcm->tcm_dev);
 #ifdef STARTUP_REFLASH
 	cancel_delayed_work_sync(&tcm->reflash_work);
-	flush_workqueue(tcm->reflash_workqueue);
 	destroy_workqueue(tcm->reflash_workqueue);
 #endif
 	/* free interrupt line */
@@ -3365,7 +3379,7 @@ static void syna_dev_remove(struct platform_device *pdev)
 #endif
 
 #if defined(USE_DRM_BRIDGE)
-	syna_unregister_panel_bridge(&tcm->panel_bridge);
+	syna_unregister_panel_bridge(tcm->panel_bridge);
 #elif defined(ENABLE_DISP_NOTIFIER)
 #if defined(USE_DRM_PANEL_NOTIFIER)
 	if (active_panel)
@@ -3383,7 +3397,6 @@ static void syna_dev_remove(struct platform_device *pdev)
 
 #ifdef STARTUP_REFLASH
 	cancel_delayed_work_sync(&tcm->reflash_work);
-	flush_workqueue(tcm->reflash_workqueue);
 	destroy_workqueue(tcm->reflash_workqueue);
 #endif
 

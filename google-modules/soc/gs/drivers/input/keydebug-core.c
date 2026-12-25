@@ -249,7 +249,7 @@ static int keydebug_probe(struct platform_device *pdev)
 	} else if (!pdata)
 		return -EINVAL;
 
-	kdbg_wq = alloc_workqueue("kdbgd", WQ_MEM_RECLAIM | WQ_HIGHPRI, 0);
+	kdbg_wq = alloc_workqueue("kdbgd", WQ_PERCPU | WQ_MEM_RECLAIM | WQ_HIGHPRI, 0);
 
 	INIT_DELAYED_WORK(&pdata->delayed_work, do_keydebug);
 

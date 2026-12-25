@@ -436,6 +436,10 @@ static int gxp_pm_req_state_locked(struct gxp_dev *gxp,
 {
 	uint i;
 
+	lockdep_assert_held(&gxp->power_mgr->pm_lock);
+	if (!gxp->power_mgr->wq)
+		return -ESHUTDOWN;
+
 	if (state > AUR_MAX_ALLOW_STATE) {
 		dev_err(gxp->dev, "Invalid state %d.\n", state);
 		return -EINVAL;
@@ -624,6 +628,10 @@ static int gxp_pm_req_memory_state_locked(struct gxp_dev *gxp,
 					  enum aur_memory_power_state state)
 {
 	uint i;
+
+	lockdep_assert_held(&gxp->power_mgr->pm_lock);
+	if (!gxp->power_mgr->wq)
+		return -ESHUTDOWN;
 
 	if (state > AUR_MAX_ALLOW_MEMORY_STATE) {
 		dev_err(gxp->dev, "Invalid memory state %d\n", state);
@@ -1081,20 +1089,26 @@ err_free_mgr:
 int gxp_pm_destroy(struct gxp_dev *gxp)
 {
 	struct gxp_power_manager *mgr = gxp->power_mgr;
+	struct workqueue_struct *wq;
 
 	if (IS_GXP_TEST && !mgr)
 		return 0;
 
-	debugfs_remove(debugfs_lookup(DEBUGFS_BLK_POWERSTATE, gxp->d_entry));
-	debugfs_remove(debugfs_lookup(DEBUGFS_WAKELOCK, gxp->d_entry));
+	debugfs_lookup_and_remove(DEBUGFS_BLK_POWERSTATE, gxp->d_entry);
+	debugfs_lookup_and_remove(DEBUGFS_WAKELOCK, gxp->d_entry);
+
+	/* Workers take pm_lock and use the power services during the drain. */
+	mutex_lock(&mgr->pm_lock);
+	wq = mgr->wq;
+	mgr->wq = NULL;
+	mutex_unlock(&mgr->pm_lock);
+	destroy_workqueue(wq);
 
 	gxp_pm_chip_exit(gxp);
 	gcip_pm_destroy(mgr->pm);
 
 	gxp_soc_pm_exit(gxp);
 	pm_runtime_disable(gxp->dev);
-	flush_workqueue(mgr->wq);
-	destroy_workqueue(mgr->wq);
 	mutex_destroy(&mgr->pm_lock);
 	return 0;
 }

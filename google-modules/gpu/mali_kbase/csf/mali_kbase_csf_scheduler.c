@@ -7706,6 +7706,8 @@ static void kbase_csf_scheduler_pages_defer_ctrl_term(struct kbase_device *kbdev
 {
 	struct kbase_csf_protm_mem_pages_defer_ctrl *pages_defer_ctrl =
 		&kbdev->csf.scheduler.pages_defer_ctrl;
+	struct workqueue_struct *wq;
+	unsigned long irq_flags;
 
 	WARN_ONCE(atomic_read(&pages_defer_ctrl->protm_event_id) & CSF_SCHED_PROTM_EVENT_FLAGS_MASK,
 		  "Protm_event_id has pending active flags!, event_id: 0x%x",
@@ -7725,15 +7727,16 @@ static void kbase_csf_scheduler_pages_defer_ctrl_term(struct kbase_device *kbdev
 			/* Closing down, mock completion to release pools */
 			kbase_csf_scheduler_complete_protm_event(kbdev);
 			kbase_csf_scheduler_spin_unlock(kbdev, flags);
-			kbase_csf_scheduler_protm_pages_defer_work_op(kbdev);
 		}
 	}
 
-	if (pages_defer_ctrl->mem_pools_op_workq) {
-		flush_workqueue(pages_defer_ctrl->mem_pools_op_workq);
-		destroy_workqueue(pages_defer_ctrl->mem_pools_op_workq);
-		pages_defer_ctrl->mem_pools_op_workq = NULL;
-	}
+	/* The completion path queues work under the scheduler interrupt lock. */
+	kbase_csf_scheduler_spin_lock(kbdev, &irq_flags);
+	wq = pages_defer_ctrl->mem_pools_op_workq;
+	pages_defer_ctrl->mem_pools_op_workq = NULL;
+	kbase_csf_scheduler_spin_unlock(kbdev, irq_flags);
+	if (wq)
+		destroy_workqueue(wq);
 }
 
 static int kbase_csf_scheduler_pages_defer_ctrl_init(struct kbase_device *kbdev)
@@ -8011,8 +8014,7 @@ int kbase_csf_scheduler_init(struct kbase_device *kbdev)
 #endif /* !CONFIG_MALI_NO_MALI */
 
 	spin_lock_init(&scheduler->gpu_metrics_lock);
-	hrtimer_init(&scheduler->gpu_metrics_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL_SOFT);
-	scheduler->gpu_metrics_timer.function = gpu_metrics_timer_callback;
+	hrtimer_setup(&scheduler->gpu_metrics_timer, gpu_metrics_timer_callback, CLOCK_MONOTONIC, HRTIMER_MODE_REL_SOFT);
 #endif /* CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD */
 
 	atomic_set(&scheduler->gpu_idle_timer_enabled, false);
@@ -8051,8 +8053,7 @@ int kbase_csf_scheduler_early_init(struct kbase_device *kbdev)
 	KBASE_KTRACE_ADD(kbdev, SCHED_SUSPENDED, NULL, scheduler->state);
 	scheduler->csg_scheduling_period_ms = CSF_SCHEDULER_TIME_TICK_MS;
 	scheduler_doorbell_init(kbdev);
-	hrtimer_init(&scheduler->tick_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	scheduler->tick_timer.function = tick_timer_callback;
+	hrtimer_setup(&scheduler->tick_timer, tick_timer_callback, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
 	atomic_set(&scheduler->pending_sync_update_works, false);
 	spin_lock_init(&scheduler->sync_update_work_ctxs_lock);

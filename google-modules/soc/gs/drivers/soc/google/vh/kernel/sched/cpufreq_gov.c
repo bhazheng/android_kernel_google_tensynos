@@ -24,6 +24,7 @@
 #include "../../../../../devfreq/google/governor_memlat.h"
 #include "sched_events.h"
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 
 #if IS_ENABLED(CONFIG_PIXEL_EM)
 #include "../../include/pixel_em.h"
@@ -128,9 +129,7 @@ extern unsigned int pmu_poll_time_ms;
 
 static void pmu_poll_defer_work(u64 time);
 
-#if IS_ENABLED(CONFIG_UCLAMP_TASK) && IS_ENABLED(CONFIG_FAIR_GROUP_SCHED)
-extern unsigned long cpu_util_cfs_group_mod(int cpu);
-#else
+#if !IS_ENABLED(CONFIG_UCLAMP_TASK) || !IS_ENABLED(CONFIG_FAIR_GROUP_SCHED)
 #define cpu_util_cfs_group_mod cpu_util_cfs
 #endif
 
@@ -142,11 +141,9 @@ unsigned int map_scaling_freq(int cpu, unsigned int freq)
 }
 
 #if !IS_ENABLED(CONFIG_TICK_DRIVEN_LATGOV)
-extern int get_ev_data(int cpu, unsigned long *inst, unsigned long *cyc,
-			unsigned long *stall, unsigned long *l2_cachemiss,
-			unsigned long *l3_cachemiss, unsigned long *mem_stall,
-			unsigned long *l2_cache_wb, unsigned long *l3_cache_access,
-			unsigned long *mem_count, unsigned long *cpu_freq);
+extern int get_ev_data(int cpu, int inst_ev, int cyc_ev, int stall_ev, int cachemiss_ev,
+			unsigned long *inst, unsigned long *cyc,
+			unsigned long *stall, unsigned long *cachemiss);
 #endif
 
 /************************ Governor internals ***********************/
@@ -1305,6 +1302,7 @@ void pmu_poll_disable(void)
 		}
 
 		spin_lock(&pmu_poll_enable_lock);
+		pmu_poll_in_progress = false;
 		pmu_poll_cancelling = false;
 	}
 
@@ -1323,11 +1321,10 @@ static void pmu_limit_work(struct kthread_work *work)
 	unsigned long cpu_freq;
 	unsigned long flags;
 	bool pmu_throttle = false;
+	bool pmu_checked;
 
 #if IS_ENABLED(CONFIG_TICK_DRIVEN_LATGOV)
 	struct gs_cpu_perf_data perf_data;
-#else
-	unsigned long l2_cache_wb, l2_cachemiss, l3_cache_access, mem_count;
 #endif
 
 	while (cpu < pixel_cpu_num) {
@@ -1335,6 +1332,7 @@ static void pmu_limit_work(struct kthread_work *work)
 		sg_policy = policy->governor_data;
 		next_max_freq = policy->cpuinfo.max_freq;
 		pmu_throttle = false;
+		pmu_checked = false;
 
 		// If pmu_limit_enable is not set, or policy max is lower than pum limit freq,
 		// such as under thermal throttling, we don't need to call freq_qos_update_request
@@ -1376,21 +1374,27 @@ static void pmu_limit_work(struct kthread_work *work)
 			mem_stall = perf_data.perf_ev_last_delta[PERF_STALL_BACKEND_MEM_IDX];
 			stall = 0;
 #else
-			ret = get_ev_data(ccpu, &inst, &cyc, &stall, &l2_cachemiss,
-					  &l3_cachemiss, &mem_stall, &l2_cache_wb,
-					  &l3_cache_access, &mem_count, &cpu_freq);
+			ret = get_ev_data(ccpu, 0x08, 0x11, 0x24, 0x2a,
+					  &inst, &cyc, &stall, &l3_cachemiss);
 
 			if (ret) {
 				sg_policy->tunables->pmu_limit_enable = false;
 				pr_err_ratelimited("pmu ev_data read fail\n");
 				goto update_next_max_freq;
 			}
+			mem_stall = stall;
+			cpu_freq = policy->cur;
 #endif
 
 			if (inst == 0 || cyc == 0) {
-				pr_err_ratelimited("pmu read fail for cpu %d\n", ccpu);
-				goto update_next_max_freq;
+				/*
+				 * An idle CPU can have zero deltas over the sample
+				 * interval. Skip it and evaluate the active CPUs in
+				 * this policy instead of treating it as an error.
+				 */
+				continue;
 			}
+			pmu_checked = true;
 
 			lcpi = l3_cachemiss * 1000 / inst;
 			spc = mem_stall * 100 / cyc;
@@ -1411,6 +1415,9 @@ static void pmu_limit_work(struct kthread_work *work)
 				goto update_next_max_freq;
 			}
 		}
+
+		if (!pmu_checked)
+			goto update_next_max_freq;
 
 		next_max_freq = sg_policy->tunables->limit_frequency;
 		pmu_throttle = true;
@@ -1469,7 +1476,6 @@ static inline struct sugov_tunables *to_sugov_tunables(struct gov_attr_set *attr
 }
 
 static DEFINE_MUTEX(min_rate_lock);
-
 
 static void update_min_rate_limit_ns(struct sugov_policy *sg_policy)
 {
@@ -1640,7 +1646,6 @@ static ssize_t lcpi_threshold_store(struct gov_attr_set *attr_set, const char *b
 }
 static struct governor_attr lcpi_threshold = __ATTR_RW(lcpi_threshold);
 
-
 static ssize_t spc_threshold_show(struct gov_attr_set *attr_set, char *buf)
 {
 	struct sugov_tunables *tunables = to_sugov_tunables(attr_set);
@@ -1661,7 +1666,6 @@ static ssize_t spc_threshold_store(struct gov_attr_set *attr_set, const char *bu
 	return count;
 }
 static struct governor_attr spc_threshold = __ATTR_RW(spc_threshold);
-
 
 static ssize_t limit_frequency_show(struct gov_attr_set *attr_set, char *buf)
 {
@@ -1687,7 +1691,10 @@ static ssize_t limit_frequency_store(struct gov_attr_set *attr_set, const char *
 
 	policy = sg_policy->policy;
 
-	index = cpufreq_frequency_table_target(policy, val, CPUFREQ_RELATION_H);
+	index = cpufreq_frequency_table_target(policy, val, policy->min,
+					       policy->max, CPUFREQ_RELATION_H);
+	if (index < 0)
+		return index;
 	tunables->limit_frequency = policy->freq_table[index].frequency;
 
 	return count;
@@ -1767,7 +1774,6 @@ static void sugov_policy_free(struct sugov_policy *sg_policy)
 {
 	kfree(sg_policy);
 }
-
 
 static void pmu_poll_irq_work(struct irq_work *irq_work)
 {
@@ -1937,7 +1943,6 @@ static int sugov_init(struct cpufreq_policy *policy)
 	sg_policy->tunables = tunables;
 
 	sugov_update_response_time_mult(sg_policy, true);
-
 
 	freq_qos_add_request(&policy->constraints, &sg_policy->pmu_max_freq_req,
 			     FREQ_QOS_MAX, policy->cpuinfo.max_freq);

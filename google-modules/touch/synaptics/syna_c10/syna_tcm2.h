@@ -438,6 +438,11 @@ struct syna_health_check {
  *
  * The structure defines the kernel specific data in linux-based driver
  */
+struct syna_panel_bridge {
+	struct drm_bridge bridge;
+	struct syna_tcm *tcm;
+};
+
 struct syna_tcm {
 
 	/* TouchComm device core context */
@@ -570,7 +575,7 @@ struct syna_tcm {
 	u8 next_enable_fw_palm;
 
 #if defined(USE_DRM_BRIDGE)
-	struct drm_bridge panel_bridge;
+	struct drm_bridge *panel_bridge;
 	struct drm_connector *connector;
 	bool is_panel_lp_mode;
 #endif

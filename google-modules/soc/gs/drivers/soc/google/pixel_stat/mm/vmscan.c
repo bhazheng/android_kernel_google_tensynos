@@ -13,6 +13,7 @@
 #include <linux/sched.h>
 #include <linux/jiffies.h>
 #include "../../vh/include/sched.h"
+#include "vmscan.h"
 
 #define OOM_SCORE_ADJ_NATIVE -1
 #define OOM_SCORE_ADJ_TOP 0

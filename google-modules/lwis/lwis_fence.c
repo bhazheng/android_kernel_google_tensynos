@@ -164,16 +164,22 @@ static unsigned int lwis_fence_poll_legacy(struct file *fp, poll_table *wait)
 int lwis_dma_fence_signal_with_status(struct dma_fence *fence, int errno)
 {
 	struct lwis_fence *lwis_fence = container_of(fence, struct lwis_fence, dma_fence);
-	int ret;
+	unsigned long flags;
 
+	dma_fence_lock_irqsave(fence, flags);
+	if (dma_fence_test_signaled_flag(fence)) {
+		dma_fence_unlock_irqrestore(fence, flags);
+		return -EINVAL;
+	}
 	if (errno != 0)
 		dma_fence_set_error(fence, errno);
-	ret = dma_fence_signal(fence);
+	dma_fence_signal_locked(fence);
+	dma_fence_unlock_irqrestore(fence, flags);
 
-	if (unlikely(ret == 0 && lwis_fence->legacy_lwis_fence))
+	if (unlikely(lwis_fence->legacy_lwis_fence))
 		wake_up_interruptible(&lwis_fence->status_wait_queue);
 
-	return ret;
+	return 0;
 }
 
 static const char *lwis_fence_get_driver_name(struct dma_fence *fence)
@@ -192,11 +198,11 @@ static void lwis_dma_fence_release(struct dma_fence *fence)
 
 	lwis_debug_dev_info(lwis_fence->lwis_top_dev->dev, "Releasing lwis_fence %p", lwis_fence);
 
-	kfree(lwis_fence);
+	BUILD_BUG_ON(offsetof(struct lwis_fence, dma_fence) != 0);
+	dma_fence_free(fence);
 }
 
 static struct dma_fence_ops lwis_fence_dma_fence_ops = {
-	.use_64bit_seqno = true,
 	.get_driver_name = lwis_fence_get_driver_name,
 	.get_timeline_name = lwis_fence_get_timeline_name,
 	.release = lwis_dma_fence_release,
@@ -214,11 +220,11 @@ static struct lwis_fence *fence_create(struct lwis_device *lwis_dev)
 		return ERR_PTR(-ENOMEM);
 
 	/* Init DMA fence */
-	dma_fence_init(&new_fence->dma_fence, &lwis_fence_dma_fence_ops, &new_fence->lock,
-		       dma_fence_context_alloc(1), atomic64_inc_return(&dma_fence_sequence));
+	spin_lock_init(&new_fence->lock);
+	dma_fence_init64(&new_fence->dma_fence, &lwis_fence_dma_fence_ops, &new_fence->lock,
+			 dma_fence_context_alloc(1), atomic64_inc_return(&dma_fence_sequence));
 
 	new_fence->lwis_top_dev = lwis_dev->top_dev;
-	spin_lock_init(&new_fence->lock);
 	return new_fence;
 }
 

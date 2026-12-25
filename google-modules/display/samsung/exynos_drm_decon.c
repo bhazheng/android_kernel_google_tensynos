@@ -368,7 +368,7 @@ static int decon_get_crtc_out_type(const struct drm_crtc_state *crtc_state)
 static bool has_writeback_job(struct drm_crtc_state *new_crtc_state)
 {
 	int i;
-	struct drm_atomic_state *state = new_crtc_state->state;
+	struct drm_atomic_commit *state = new_crtc_state->state;
 	struct drm_connector_state *conn_state;
 	struct drm_connector *conn;
 
@@ -555,7 +555,7 @@ static bool decon_is_seamless_possible(const struct decon_device *decon,
 static int decon_check_modeset(struct exynos_drm_crtc *exynos_crtc,
 			       struct drm_crtc_state *crtc_state)
 {
-	struct drm_atomic_state *state = crtc_state->state;
+	struct drm_atomic_commit *state = crtc_state->state;
 	const struct decon_device *decon = exynos_crtc->ctx;
 	struct exynos_drm_crtc_state *exynos_crtc_state;
 	struct drm_crtc *crtc = &exynos_crtc->base;
@@ -626,7 +626,7 @@ static int _decon_handover_check(struct exynos_drm_crtc *exynos_crtc,
 	bool found_handover_dpp = false;
 
 	if (exynos_crtc_state->planes_updated) {
-		drm_info(decon, "%s: planes updated on commit, skipping handover\n", __func__);
+		decon_info(decon, "%s: planes updated on commit, skipping handover\n", __func__);
 		return 0;
 	}
 
@@ -661,12 +661,12 @@ static int _decon_handover_check(struct exynos_drm_crtc *exynos_crtc,
 	decon_debug(decon, "%s: final win_mask=0x%lx\n", __func__, win_mask);
 
 	if (!win_mask) {
-		drm_warn(decon, "%s: handover memory defined, but no windows attached\n", __func__);
+		decon_warn(decon, "%s: handover memory defined, but no windows attached\n", __func__);
 		return -ENOENT;
 	}
 
 	if (!found_handover_dpp) {
-		drm_warn(decon, "%s: handover memory defined, but cannot find handover dpp\n",
+		decon_warn(decon, "%s: handover memory defined, but cannot find handover dpp\n",
 				__func__);
 		return -EBUSY;
 	}
@@ -747,7 +747,7 @@ static void decon_calc_hist_roi(int w, int h, int d, int r, int *x, int *y, int 
 	*side_len = 2 * half_side_len;
 }
 
-static int decon_update_lhbm_hist_roi(struct decon_device *decon, struct drm_atomic_state *state)
+static int decon_update_lhbm_hist_roi(struct decon_device *decon, struct drm_atomic_commit *state)
 {
 	struct drm_crtc_state *new_crtc_state;
 	struct gs_drm_connector_state *old_gs_connector_state, *new_gs_connector_state;
@@ -806,7 +806,7 @@ static int decon_update_lhbm_hist_roi(struct decon_device *decon, struct drm_ato
 }
 #endif
 
-static void decon_atomic_begin(struct exynos_drm_crtc *crtc, struct drm_atomic_state *state)
+static void decon_atomic_begin(struct exynos_drm_crtc *crtc, struct drm_atomic_commit *state)
 {
 	struct decon_device *decon = crtc->ctx;
 
@@ -1073,7 +1073,7 @@ static void decon_wait_earliest_process_time(
 		}
 		DPU_ATRACE_BEGIN("wait for earliest present time (vsync:%d, delay %dus)", te_freq,
 				 delay_until_process);
-		usleep_idle_range(delay_until_process, delay_until_process + 10);
+		usleep_range_idle(delay_until_process, delay_until_process + 10);
 		DPU_ATRACE_END("wait for earliest process time");
 
 		if (ktime_to_us(ktime_sub(expected_present_time, ktime_get())) <
@@ -1388,7 +1388,7 @@ static void decon_seamless_mode_bts_update(struct decon_device *decon,
 #define DEFAULT_VBLANK_USEC	100
 
 static unsigned int decon_get_vblank_usec(const struct drm_crtc_state *crtc_state,
-					const struct drm_atomic_state *old_state)
+					const struct drm_atomic_commit *old_state)
 {
 	const struct drm_connector_state *conn_state =
 		crtc_get_phys_connector_state(old_state, crtc_state);
@@ -1414,7 +1414,7 @@ static unsigned int decon_get_vblank_usec(const struct drm_crtc_state *crtc_stat
 
 void decon_mode_bts_pre_update(struct decon_device *decon,
 				const struct drm_crtc_state *crtc_state,
-				const struct drm_atomic_state *old_state)
+				const struct drm_atomic_commit *old_state)
 {
 	const struct drm_connector_state *conn_state =
 		crtc_get_phys_connector_state(old_state, crtc_state);
@@ -1472,7 +1472,7 @@ static void decon_seamless_mode_set(struct exynos_drm_crtc *exynos_crtc,
 	struct drm_crtc *crtc = &exynos_crtc->base;
 	struct decon_device *decon = exynos_crtc->ctx;
 	struct drm_crtc_state *crtc_state = crtc->state;
-	struct drm_atomic_state *old_state = old_crtc_state->state;
+	struct drm_atomic_commit *old_state = old_crtc_state->state;
 	struct drm_connector *conn;
 	struct drm_connector_state *conn_state;
 	struct drm_display_mode *mode, *adjusted_mode;
@@ -1499,6 +1499,7 @@ static void decon_seamless_mode_set(struct exynos_drm_crtc *exynos_crtc,
 
 		bridge = drm_bridge_chain_get_first_bridge(encoder);
 		drm_bridge_chain_mode_set(bridge, mode, adjusted_mode);
+		drm_bridge_put(bridge);
 
 		if (funcs && funcs->atomic_mode_set)
 			funcs->atomic_mode_set(encoder, crtc_state, conn_state);
@@ -1621,7 +1622,7 @@ static void decon_enable(struct exynos_drm_crtc *exynos_crtc, struct drm_crtc_st
 	decon_info(decon, "%s +\n", __func__);
 
 	if (crtc_state->mode_changed || crtc_state->connectors_changed) {
-		const struct drm_atomic_state *state = old_crtc_state->state;
+		const struct drm_atomic_commit *state = old_crtc_state->state;
 		const struct drm_connector_state *conn_state =
 			crtc_get_phys_connector_state(state, crtc_state);
 
@@ -1830,7 +1831,7 @@ static void decon_wait_for_flip_done(struct exynos_drm_crtc *crtc,
 	if (old_crtc_state->active)
 		fps = min(fps, drm_mode_vrefresh(&old_crtc_state->mode));
 
-	if (!wait_for_common(&commit->flip_done, fps_timeout(fps), TASK_IDLE)) {
+	if (!wait_for_completion_timeout(&commit->flip_done, fps_timeout(fps))) {
 		unsigned long flags;
 		bool fs_irq_pending;
 
@@ -2203,7 +2204,12 @@ static int decon_parse_dt(struct decon_device *decon, struct device_node *np)
 				ret);
 	}
 
-	decon->config.urgent.dta_en = of_property_read_bool(np, "dta_en");
+	{
+		u32 dta_en = 0;
+
+		decon->config.urgent.dta_en =
+			!of_property_read_u32(np, "dta_en", &dta_en) ? !!dta_en : false;
+	}
 	if (decon->config.urgent.dta_en) {
 		ret = of_property_read_u32(np, "dta_hi_thres",
 				&decon->config.urgent.dta_hi_thres);
@@ -2612,8 +2618,8 @@ static int decon_register_irqs(struct decon_device *decon)
 
 	/* 4: DIMMING START */
 	decon->irq_ds = of_irq_get_byname(np, "dimming_start");
-	if (devm_request_irq(dev, decon->irq_ds, decon_irq_handler,
-			0, pdev->name, decon)) {
+	if (decon->irq_ds < 0 || devm_request_irq(dev, decon->irq_ds,
+			decon_irq_handler, 0, pdev->name, decon)) {
 		decon->irq_ds = -1;
 		decon_info(decon, "dimming start irq is not supported\n");
 	} else {
@@ -2622,8 +2628,8 @@ static int decon_register_irqs(struct decon_device *decon)
 
 	/* 5: DIMMING END */
 	decon->irq_de = of_irq_get_byname(np, "dimming_end");
-	if (devm_request_irq(dev, decon->irq_de, decon_irq_handler,
-			0, pdev->name, decon)) {
+	if (decon->irq_de < 0 || devm_request_irq(dev, decon->irq_de,
+			decon_irq_handler, 0, pdev->name, decon)) {
 		decon->irq_de = -1;
 		decon_info(decon, "dimming end irq is not supported\n");
 	} else {
@@ -2820,7 +2826,7 @@ static int decon_runtime_resume(struct device *dev)
 static int decon_atomic_suspend(struct decon_device *decon)
 {
 	struct drm_modeset_acquire_ctx ctx;
-	struct drm_atomic_state *suspend_state;
+	struct drm_atomic_commit *suspend_state;
 	int ret = 0;
 
 	if (!decon) {
@@ -2851,7 +2857,7 @@ static int decon_atomic_resume(struct decon_device *decon)
 	drm_modeset_acquire_init(&ctx, 0);
 	if (!IS_ERR_OR_NULL(decon->suspend_state)) {
 		ret = exynos_crtc_resume(decon->suspend_state, &ctx);
-		drm_atomic_state_put(decon->suspend_state);
+		drm_atomic_commit_put(decon->suspend_state);
 	}
 	decon->suspend_state = NULL;
 	drm_modeset_drop_locks(&ctx);

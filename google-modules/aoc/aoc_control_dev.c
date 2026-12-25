@@ -683,6 +683,9 @@ static int aoc_control_probe(struct aoc_service_dev *sd)
 	pr_debug("probe service with name %s\n", dev_name(dev));
 
 	prvdata = devm_kzalloc(dev, sizeof(*prvdata), GFP_KERNEL);
+	if (!prvdata)
+		return -ENOMEM;
+
 	prvdata->service = sd;
 	prvdata->service_timeout = msecs_to_jiffies(STAT_READ_TIMEOUT);
 	mutex_init(&prvdata->lock);
@@ -732,4 +735,5 @@ static struct aoc_driver aoc_control_driver = {
 
 module_aoc_driver(aoc_control_driver);
 
+MODULE_DESCRIPTION("Google AoC control interface");
 MODULE_LICENSE("GPL v2");

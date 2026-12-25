@@ -1005,8 +1005,8 @@ static int exynos_iommu_map_once(unsigned long l_iova, phys_addr_t paddr,
 int pcie_iommu_map(unsigned long iova, phys_addr_t paddr, size_t size,
 		   int prot, int hsi_block_num)
 {
-	struct exynos_iommu_domain *domain =
-				g_sysmmu_drvdata[hsi_block_num]->domain;
+	struct sysmmu_drvdata *drvdata;
+	struct exynos_iommu_domain *domain;
 	unsigned long orig_iova = iova;
 	unsigned int min_pagesz;
 	size_t orig_size = size;
@@ -1014,7 +1014,18 @@ int pcie_iommu_map(unsigned long iova, phys_addr_t paddr, size_t size,
 	int ret = 0;
 	unsigned long changed_iova, changed_size;
 	unsigned long flags;
-	int pcie_vid = g_sysmmu_drvdata[hsi_block_num]->pcie_vid;
+	int pcie_vid;
+
+	if (hsi_block_num < 0 || hsi_block_num >= MAX_HSI_BLOCK ||
+	    !g_sysmmu_drvdata[hsi_block_num] ||
+	    !g_sysmmu_drvdata[hsi_block_num]->domain) {
+		pr_err_ratelimited("[%s] PCIe SysMMU hsi%d is not ready\n",
+				   __func__, hsi_block_num);
+		return -ENODEV;
+	}
+	drvdata = g_sysmmu_drvdata[hsi_block_num];
+	domain = drvdata->domain;
+	pcie_vid = drvdata->pcie_vid;
 
 #ifdef ENABLE_DRAM_REGION_VALIDATION
 	if (check_memory_validation(paddr) != 0) {
@@ -1100,7 +1111,9 @@ end_map:
 	/* unroll mapping in case something went wrong */
 	if (ret) {
 		pr_err("PCIe SysMMU mapping Error!\n");
-		pcie_iommu_unmap(orig_iova, orig_size - size, hsi_block_num);
+		if (changed_size > size)
+			pcie_iommu_unmap(changed_iova, changed_size - size,
+					 hsi_block_num);
 	}
 
 	pr_debug("mapped: req 0x%lx(org : 0x%lx)  size 0x%zx(0x%zx)\n",
@@ -1174,15 +1187,23 @@ static size_t exynos_iommu_unmap_once(unsigned long l_iova, size_t size,
 
 size_t pcie_iommu_unmap(unsigned long iova, size_t size, int hsi_block_num)
 {
-	struct exynos_iommu_domain *domain =
-				g_sysmmu_drvdata[hsi_block_num]->domain;
+	struct sysmmu_drvdata *drvdata;
+	struct exynos_iommu_domain *domain;
 	size_t unmapped_page, unmapped = 0;
 	unsigned int min_pagesz;
 	unsigned long __maybe_unused orig_iova = iova;
 	unsigned long __maybe_unused changed_iova;
 	size_t __maybe_unused orig_size = size;
 	unsigned long flags;
-	int pcie_vid = g_sysmmu_drvdata[hsi_block_num]->pcie_vid;
+	int pcie_vid;
+
+	if (hsi_block_num < 0 || hsi_block_num >= MAX_HSI_BLOCK ||
+	    !g_sysmmu_drvdata[hsi_block_num] ||
+	    !g_sysmmu_drvdata[hsi_block_num]->domain)
+		return 0;
+	drvdata = g_sysmmu_drvdata[hsi_block_num];
+	domain = drvdata->domain;
+	pcie_vid = drvdata->pcie_vid;
 
 	/* Make sure start address align least 4KB */
 	if ((iova & SYSMMU_4KB_MASK) != 0) {
@@ -1456,14 +1477,13 @@ static int __init exynos_sysmmu_probe(struct platform_device *pdev)
 		dev_err(dev, "Failed to parse DT\n");
 		return ret;
 	}
-	g_sysmmu_drvdata[data->hsi_block_num] = data;
-
 	/* Create PCIe Channel0/1 domains */
 	data->domain = exynos_iommu_domain_alloc(dev);
 	if (!data->domain)
 		return -ENOMEM;
 
 	data->pgtable = virt_to_phys(data->domain->pgtable);
+	g_sysmmu_drvdata[data->hsi_block_num] = data;
 
 	dev_info(dev, "Probe HSI%d block, PCIe VID : %d\n",
 		 data->hsi_block_num, data->pcie_vid);

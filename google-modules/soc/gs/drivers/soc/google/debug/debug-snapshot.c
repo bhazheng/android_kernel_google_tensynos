@@ -452,14 +452,15 @@ static int dbg_snapshot_rmem_setup(struct device *dev)
 			of_node_put(rmem_np);
 			continue;
 		}
-		of_node_put(rmem_np);
-
-		dbg_snapshot_set_item_enable(rmem->name, en);
-		item = dbg_snapshot_get_item(rmem->name);
+		/* Match the logical item name without the DT unit address. */
+		dbg_snapshot_set_item_enable(rmem_np->name, en);
+		item = dbg_snapshot_get_item(rmem_np->name);
 		if (!item) {
-			dev_err(dev, "no such %s item in dss_items\n", rmem->name);
+			dev_err(dev, "no such %s item in dss_items\n", rmem_np->name);
+			of_node_put(rmem_np);
 			continue;
 		}
+		of_node_put(rmem_np);
 
 		if (!rmem->base || !rmem->size) {
 			dev_err(dev, "%s item wrong base(%pap) or size(%pap)\n",

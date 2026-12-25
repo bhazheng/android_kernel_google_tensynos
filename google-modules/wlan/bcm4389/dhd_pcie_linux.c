@@ -1195,7 +1195,11 @@ static int dhdpcie_suspend_dev(struct pci_dev *dev)
 		DHD_ERROR(("%s: pci_set_power_state error %d\n",
 			__FUNCTION__, ret));
 	}
-	dev->state_saved = FALSE;
+	/*
+	 * Keep PCI core's state_saved flag set while the device is in D3hot so
+	 * pci_pm_suspend() does not warn about an unsaved PCI state. The
+	 * driver's own pch->state copy is still restored by dhdpcie_resume_dev().
+	 */
 	dhdpcie_suspend_dump_cfgregs(bus, "AFTER_EP_SUSPEND");
 	return ret;
 }
@@ -2190,8 +2194,13 @@ int dhdpcie_init(struct pci_dev *pdev)
 		if (bus->dev->bus) {
 			/* self member of structure pci_bus is bridge device as seen by parent */
 			bus->rc_dev = bus->dev->bus->self;
-			DHD_ERROR(("%s: rc_dev from dev->bus->self (%x:%x) is %pK\n", __FUNCTION__,
-				bus->rc_dev->vendor, bus->rc_dev->device, bus->rc_dev));
+			if (bus->rc_dev) {
+				DHD_ERROR(("%s: rc_dev from dev->bus->self (%x:%x) is %pK\n",
+					__FUNCTION__, bus->rc_dev->vendor, bus->rc_dev->device,
+					bus->rc_dev));
+			} else {
+				DHD_ERROR(("%s: dev->bus->self is NULL\n", __FUNCTION__));
+			}
 		} else {
 			DHD_ERROR(("%s: unable to get rc_dev as dev->bus is NULL\n", __FUNCTION__));
 		}
@@ -3350,7 +3359,7 @@ bool dhd_runtimepm_state(dhd_pub_t *dhd)
 				}
 			}
 #endif /* DHD_KERNEL_SCHED_DEBUG && DHD_FW_COREDUMP */
-			wait_event(bus->rpm_queue, bus->bus_wake);
+			wait_event_idle(bus->rpm_queue, bus->bus_wake);
 
 			DHD_GENERAL_LOCK(dhd, flags);
 			DHD_BUS_BUSY_CLEAR_RPM_SUSPEND_DONE(dhd);

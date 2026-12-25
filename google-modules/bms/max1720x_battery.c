@@ -830,7 +830,7 @@ static int max1720x_model_reload(struct max1720x_chip *chip, bool force)
 
 	chip->model_reload = MAX_M5_LOAD_MODEL_REQUEST;
 	chip->model_ok = false;
-	mod_delayed_work(system_wq, &chip->model_work, 0);
+	mod_delayed_work(system_percpu_wq, &chip->model_work, 0);
 
 	return 0;
 }
@@ -937,7 +937,7 @@ static ssize_t rc_switch_enable_store(struct device *dev, struct device_attribut
 			 chip->rc_switch.rc2_learncfg, ret);
 	}
 
-	mod_delayed_work(system_wq, &chip->rc_switch.switch_work, 0);
+	mod_delayed_work(system_percpu_wq, &chip->rc_switch.switch_work, 0);
 
 	return count;
 }
@@ -2852,7 +2852,7 @@ static int max1720x_gbms_set_property(struct power_supply *psy,
 
 		/* check cycle count, save state, check drift if needed */
 		delay_ms = max1720x_check_drift_delay(&chip->drift_data);
-		mod_delayed_work(system_wq, &chip->model_work,
+		mod_delayed_work(system_percpu_wq, &chip->model_work,
 				 msecs_to_jiffies(delay_ms));
 
 		break;
@@ -3225,7 +3225,8 @@ static struct device_node *max1720x_find_batt_node(struct max1720x_chip *chip)
 	u32 batt_id_range = 20, batt_id_kohm;
 	int ret;
 
-	config_node = of_find_node_by_name(dev->of_node, "maxim,config");
+	config_node = of_find_node_by_name(of_node_get(dev->of_node),
+					  "maxim,config");
 	if (!config_node) {
 		dev_warn(dev, "Failed to find maxim,config setting\n");
 		return NULL;
@@ -3253,13 +3254,18 @@ static struct device_node *max1720x_find_batt_node(struct max1720x_chip *chip)
 				continue;
 		}
 
-		if (!batt_id_range && batt_id == batt_id_kohm)
+		if (!batt_id_range && batt_id == batt_id_kohm) {
+			of_node_put(config_node);
 			return child_node;
+		}
 		if ((batt_id < (batt_id_kohm * (100 + batt_id_range) / 100)) &&
-		    (batt_id > (batt_id_kohm * (100 - batt_id_range) / 100)))
+		    (batt_id > (batt_id_kohm * (100 - batt_id_range) / 100))) {
+			of_node_put(config_node);
 			return child_node;
+		}
 	}
 
+	of_node_put(config_node);
 	return NULL;
 }
 
@@ -4678,7 +4684,7 @@ static void max1720x_model_work(struct work_struct *work)
 		const unsigned long delay = msecs_to_jiffies(60 * 1000);
 
 		chip->model_reload += 1;
-		mod_delayed_work(system_wq, &chip->model_work, delay);
+		mod_delayed_work(system_percpu_wq, &chip->model_work, delay);
 	}
 
 	if (new_model) {
@@ -4828,7 +4834,7 @@ reschedule:
 				     "%s didn't finish. ret=%d", __func__, ret);
 	}
 
-	mod_delayed_work(system_wq, &chip->rc_switch.switch_work, msecs_to_jiffies(interval));
+	mod_delayed_work(system_percpu_wq, &chip->rc_switch.switch_work, msecs_to_jiffies(interval));
 }
 
 static int read_chip_property_u32(const struct max1720x_chip *chip,
@@ -5184,10 +5190,17 @@ static int max1720x_init_chip(struct max1720x_chip *chip)
 	 * 1. The battery ID cannot be read.
 	 * 2. The battery ID is not in supported specifications.
 	 */
-	if (!chip->batt_id_defer_cnt ||
-	   (chip->gauge_type == MAX_M5_GAUGE_TYPE && !max1720x_find_batt_node(chip))) {
+	if (!chip->batt_id_defer_cnt) {
 		chip->batt_id = DEFAULT_BATTERY_ID;
 		dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+	} else if (chip->gauge_type == MAX_M5_GAUGE_TYPE) {
+		struct device_node *batt_node = max1720x_find_batt_node(chip);
+
+		if (!batt_node) {
+			chip->batt_id = DEFAULT_BATTERY_ID;
+			dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+		}
+		of_node_put(batt_node);
 	}
 
 	if (chip->batt_id == DEFAULT_BATTERY_ID || chip->batt_id == DUMMY_BATTERY_ID) {
@@ -5817,8 +5830,9 @@ static void max17x0x_read_serial_number(struct max1720x_chip *chip)
 	else
 		ret = gbms_storage_read(GBMS_TAG_SNUM, buff, sizeof(chip->serial_number));
 
-	if (ret >= 0)
-		strncpy(chip->serial_number, buff, ret);
+	if (ret > 0)
+		strscpy_pad(chip->serial_number, buff,
+			    min_t(size_t, sizeof(chip->serial_number), sizeof(buff)));
 	else
 		chip->serial_number[0] = '\0';
 }
@@ -6149,7 +6163,7 @@ static int max1720x_probe(struct i2c_client *client)
 						       "maxim,zero-irq");
 
 	psy_cfg.drv_data = chip;
-	psy_cfg.of_node = chip->dev->of_node;
+	psy_cfg.fwnode = of_fwnode_handle(chip->dev->of_node);
 
 	ret = of_property_read_string(dev->of_node,
 				      "maxim,dual-battery", &psy_name);

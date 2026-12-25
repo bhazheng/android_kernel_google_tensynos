@@ -108,7 +108,11 @@ static int s2mpg1x_read_gpio_ctrl_bit(struct s2mpg1x_gpio *gc,
 				      unsigned int offset,
 				      unsigned int bit_mask)
 {
-	return s2mpg1x_read_gpio_ctrl_reg(gc, offset) & bit_mask;
+	int ret = s2mpg1x_read_gpio_ctrl_reg(gc, offset);
+
+	if (ret < 0)
+		return ret;
+	return !!(ret & bit_mask);
 }
 
 static int s2mpg1x_update_gpio_ctrl_reg(struct s2mpg1x_gpio *gc,
@@ -137,31 +141,43 @@ static int s2mpg1x_gpio_get_direction(struct gpio_chip *chip,
 				      unsigned int offset)
 {
 	struct s2mpg1x_gpio *data = gpiochip_get_data(chip);
+	int ret = s2mpg1x_read_gpio_ctrl_bit(data, offset, GPIO_OEN_MASK);
 
-	return (s2mpg1x_read_gpio_ctrl_bit(data, offset, GPIO_OEN_MASK)
-		? GPIO_LINE_DIRECTION_OUT
-		: GPIO_LINE_DIRECTION_IN);
+	if (ret < 0)
+		return ret;
+	return ret ? GPIO_LINE_DIRECTION_OUT : GPIO_LINE_DIRECTION_IN;
 }
 
 static int s2mpg1x_gpio_get(struct gpio_chip *chip, unsigned int offset)
 {
 	struct s2mpg1x_gpio *data = gpiochip_get_data(chip);
+	int dir = s2mpg1x_gpio_get_direction(chip, offset);
+	int ret;
 
-	if (s2mpg1x_gpio_get_direction(chip, offset) == GPIO_LINE_DIRECTION_IN)
-		return (s2mpg1x_read_gpio_status_reg(data) >> offset) & 0x1;
-	else
-		return s2mpg1x_read_gpio_ctrl_bit(data, offset,
-						GPIO_OUT_MASK);
+	if (dir < 0)
+		return dir;
+	if (dir == GPIO_LINE_DIRECTION_IN) {
+		ret = s2mpg1x_read_gpio_status_reg(data);
+		if (ret < 0)
+			return ret;
+		return !!((ret >> offset) & 0x1);
+	}
+	return s2mpg1x_read_gpio_ctrl_bit(data, offset, GPIO_OUT_MASK);
 }
 
-static void s2mpg1x_gpio_set(struct gpio_chip *chip, unsigned int offset,
+static int s2mpg1x_gpio_set(struct gpio_chip *chip, unsigned int offset,
 			     int value)
 {
 	struct s2mpg1x_gpio *data = gpiochip_get_data(chip);
 
-	if (s2mpg1x_gpio_get_direction(chip, offset) == GPIO_LINE_DIRECTION_OUT)
-		s2mpg1x_write_gpio_ctrl_bit(data, offset, GPIO_OUT_MASK,
-					    (value & 0x1) << GPIO_OUT_SHIFT);
+	int dir = s2mpg1x_gpio_get_direction(chip, offset);
+
+	if (dir < 0)
+		return dir;
+	if (dir != GPIO_LINE_DIRECTION_OUT)
+		return -EINVAL;
+	return s2mpg1x_write_gpio_ctrl_bit(data, offset, GPIO_OUT_MASK,
+					   (value & 0x1) << GPIO_OUT_SHIFT);
 }
 
 static int s2mpg1x_gpio_direction_input(struct gpio_chip *chip,
@@ -246,7 +262,7 @@ static int s2mpg1x_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 	case PIN_CONFIG_INPUT_ENABLE:
 		// do nothing
 		break;
-	case PIN_CONFIG_OUTPUT:
+	case PIN_CONFIG_LEVEL:
 		ret = s2mpg1x_read_reg(gc->id, gc->i2c,
 				       GPIO_CTRL_BASE[gc->id] + pin,
 				       &data);
@@ -339,7 +355,7 @@ static int s2mpg1x_pinconf_set(struct pinctrl_dev *pctldev, unsigned int pin,
 			if (!argument)
 				return -EINVAL;
 			break;
-		case PIN_CONFIG_OUTPUT:
+		case PIN_CONFIG_LEVEL:
 			data = argument ? GPIO_OUT_MASK : 0;
 			ret = s2mpg1x_update_reg(gc->id, gc->i2c,
 						 GPIO_CTRL_BASE[gc->id] + pin,
@@ -480,7 +496,7 @@ static int s2mpg1x_gpio_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Failed to find %s DT node\n", pdev->name);
 		return -EINVAL;
 	}
-	s2mpg1x_gpio->gc.fwnode = of_node_to_fwnode(dp);
+	s2mpg1x_gpio->gc.fwnode = of_fwnode_handle(dp);
 	if (of_property_read_u32(dp, "ngpios", &ngpios)) {
 		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
 			pdev->name);

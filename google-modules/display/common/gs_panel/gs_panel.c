@@ -10,6 +10,7 @@
 #include "gs_panel/gs_panel.h"
 
 #include <linux/delay.h>
+#include <linux/hex.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of_gpio.h>
@@ -1165,7 +1166,7 @@ static int gs_update_backlight_status(struct backlight_device *bl)
 
 	PANEL_ATRACE_BEGIN(__func__);
 	/* check if backlight is forced off */
-	if (bl->props.power != FB_BLANK_UNBLANK)
+	if (bl->props.power != BACKLIGHT_POWER_ON)
 		brightness = 0;
 
 	min_brightness = ctx->desc->brightness_desc->lower_min_brightness ?
@@ -1411,7 +1412,7 @@ int gs_panel_set_power_helper(struct gs_panel *ctx, bool on)
 		return ret;
 	}
 
-	ctx->bl->props.power = on ? FB_BLANK_UNBLANK : FB_BLANK_POWERDOWN;
+	ctx->bl->props.power = on ? BACKLIGHT_POWER_ON : BACKLIGHT_POWER_OFF;
 
 	return 0;
 }
@@ -1451,7 +1452,7 @@ static void gs_panel_normal_mode_work(struct work_struct *work)
 			      msecs_to_jiffies(ctx->normal_mode_work_delay_ms));
 }
 
-void gs_panel_update_lhbm_hist_data_helper(struct gs_panel *ctx, struct drm_atomic_state *state,
+void gs_panel_update_lhbm_hist_data_helper(struct gs_panel *ctx, struct drm_atomic_commit *state,
 					   bool enabled,
 					   enum gs_drm_connector_lhbm_hist_roi_type roi_type,
 					   int circle_d, int circle_r)
@@ -1503,7 +1504,7 @@ int gs_panel_allocate_color_data(struct gs_panel *ctx, enum color_data_type opti
 	} else if (option > COLOR_DATA_TYPE_MAX) {
 		mutex_lock(&ctx->mode_lock);
 		ctx->color_data.size = 0;
-		ctx->color_data.ready = FALSE;
+		ctx->color_data.ready = false;
 		kfree(ctx->color_data.data);
 		ctx->color_data.data = NULL;
 		mutex_unlock(&ctx->mode_lock);
@@ -1762,6 +1763,7 @@ static void gs_panel_init_te2(struct gs_panel *ctx)
 int gs_dsi_panel_common_init(struct mipi_dsi_device *dsi, struct gs_panel *ctx)
 {
 	struct device *dev = &dsi->dev;
+	struct gs_panel_bridge *pbridge;
 	int ret = 0;
 
 	dev_dbg(dev, "%s +\n", __func__);
@@ -1871,17 +1873,22 @@ int gs_dsi_panel_common_init(struct mipi_dsi_device *dsi, struct gs_panel *ctx)
 	mutex_init(&ctx->bl_state_lock);
 	mutex_init(&ctx->lp_state_lock);
 
-	/* Initialize panel */
-	drm_panel_init(&ctx->base, dev, ctx->desc->panel_func, DRM_MODE_CONNECTOR_DSI);
-
 	/* Add the panel officially */
 	drm_panel_add(&ctx->base);
 
 	/* Register connector as bridge */
+	pbridge = devm_drm_bridge_alloc(dev, struct gs_panel_bridge, bridge,
+					get_panel_drm_bridge_funcs());
+	if (IS_ERR(pbridge)) {
+		ret = PTR_ERR(pbridge);
+		goto err_panel;
+	}
+	pbridge->ctx = ctx;
+	ctx->bridge = &pbridge->bridge;
 #if IS_ENABLED(CONFIG_OF)
-	ctx->bridge.of_node = ctx->gs_connector->kdev->of_node;
+	ctx->bridge->of_node = ctx->gs_connector->kdev->of_node;
 #endif
-	devm_drm_bridge_add(dev, &ctx->bridge);
+	devm_drm_bridge_add(dev, ctx->bridge);
 
 	/* Parse device tree - Backlight */
 	ret = gs_panel_of_parse_backlight(ctx);
@@ -1889,9 +1896,6 @@ int gs_dsi_panel_common_init(struct mipi_dsi_device *dsi, struct gs_panel *ctx)
 		dev_err(dev, "failed to register devtree backlight (%d)\n", ret);
 		goto err_panel;
 	}
-
-	/* Attach bridge funcs */
-	ctx->bridge.funcs = get_panel_drm_bridge_funcs();
 	ctx->sw_status.te.option = TEX_OPT_CHANGEABLE;
 	ctx->sw_status.te.rate_hz = 60;
 
@@ -1931,11 +1935,17 @@ EXPORT_SYMBOL_GPL(gs_dsi_panel_common_init);
 
 int gs_dsi_panel_common_probe(struct mipi_dsi_device *dsi)
 {
+	const struct gs_panel_desc *desc;
 	struct gs_panel *ctx;
 
-	ctx = devm_kzalloc(&dsi->dev, sizeof(*ctx), GFP_KERNEL);
-	if (!ctx)
-		return -ENOMEM;
+	desc = of_device_get_match_data(&dsi->dev);
+	if (!desc)
+		return -EINVAL;
+
+	ctx = devm_drm_panel_alloc(&dsi->dev, struct gs_panel, base,
+				   desc->panel_func, DRM_MODE_CONNECTOR_DSI);
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 
 	return gs_dsi_panel_common_init(dsi, ctx);
 }

@@ -269,7 +269,7 @@ struct gcip_resource_accessor *gcip_resource_accessor_create(struct device *dev,
 /* No need to release resource lists since those memories are device managed. */
 void gcip_resource_accessor_destroy(struct gcip_resource_accessor *accessor)
 {
-	debugfs_remove(debugfs_lookup(RESOURCE_ACCESSOR, accessor->dentry));
+	debugfs_lookup_and_remove(RESOURCE_ACCESSOR, accessor->dentry);
 }
 
 int gcip_register_accessible_resource(struct gcip_resource_accessor *accessor,

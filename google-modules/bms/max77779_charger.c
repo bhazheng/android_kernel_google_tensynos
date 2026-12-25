@@ -1832,7 +1832,7 @@ static int max77779_gpio_get(struct gpio_chip *chip, unsigned int offset)
 	return 0;
 }
 
-static void max77779_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+static int max77779_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
 {
 	struct max77779_chgr_data *data = gpiochip_get_data(chip);
 	int ret = 0;
@@ -1852,6 +1852,8 @@ static void max77779_gpio_set(struct gpio_chip *chip, unsigned int offset, int v
 
 	if (ret < 0)
 		dev_warn(data->dev, "GPIO%d: value=%d ret:%d\n", offset, value, ret);
+
+	return ret;
 }
 
 static void max77779_gpio_init(struct max77779_chgr_data *data)
@@ -2161,7 +2163,7 @@ static int max77779_init_wcin_psy(struct max77779_chgr_data *data)
 	int ret;
 
 	wcin_cfg.drv_data = data;
-	wcin_cfg.of_node = dev->of_node;
+	wcin_cfg.fwnode = of_fwnode_handle(dev->of_node);
 
 	if (of_property_read_bool(dev->of_node, "max77779,dc-psy-type-wireless"))
 		max77779_wcin_psy_desc.psy_dsc.type = POWER_SUPPLY_TYPE_WIRELESS;
@@ -3574,7 +3576,7 @@ static int max77779_chg_irq_setup(struct max77779_chgr_data *data)
 	data->disable_internal_irq_handler =
 		of_property_read_bool(dev->of_node, "max77779,disable-internal-irq-handler");
 
-	data->domain = irq_domain_add_linear(dev->of_node, MAX77779_CHG_NUM_IRQS,
+	data->domain = irq_domain_create_linear(of_fwnode_handle(dev->of_node), MAX77779_CHG_NUM_IRQS,
 					     &irq_domain_simple_ops, data);
 	if (!data->domain) {
 		dev_err(data->dev, "Unable to get irq domain\n");
@@ -3734,10 +3736,10 @@ int max77779_charger_init(struct max77779_chgr_data *data)
 #if IS_ENABLED(CONFIG_GPIOLIB)
 	max77779_gpio_init(data);
 	data->gpio.parent = dev;
-	dn = of_find_node_by_name(dev->of_node, data->gpio.label);
+	dn = of_find_node_by_name(of_node_get(dev->of_node), data->gpio.label);
 	if (!dn)
 		dev_warn(dev, "Failed to find %s DT node\n", data->gpio.label);
-	data->gpio.fwnode = of_node_to_fwnode(dn);
+	data->gpio.fwnode = of_fwnode_handle(dn);
 
 	ret = devm_gpiochip_add_data(dev, &data->gpio, data);
 	dev_dbg(dev, "%d GPIOs registered ret: %d\n", data->gpio.ngpio, ret);

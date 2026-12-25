@@ -22,7 +22,7 @@
 #include "gs_panel/gs_panel.h"
 #include "trace/panel_trace.h"
 
-#define bridge_to_gs_panel(b) container_of((b), struct gs_panel, bridge)
+#define bridge_to_gs_panel(b) (container_of((b), struct gs_panel_bridge, bridge)->ctx)
 
 #ifndef DISPLAY_PANEL_INDEX_PRIMARY
 #define DISPLAY_PANEL_INDEX_PRIMARY 0
@@ -123,7 +123,7 @@ void gs_panel_node_attach(struct gs_drm_connector *gs_connector)
 	/* debugfs entries */
 	gs_panel_create_debugfs_entries(ctx, connector->debugfs_entry);
 
-	bridge = &ctx->bridge;
+	bridge = ctx->bridge;
 	sysfs_name = gs_panel_get_sysfs_name(ctx);
 
 	ret = sysfs_create_link(&bridge->dev->dev->kobj, &ctx->dev->kobj, sysfs_name);
@@ -133,7 +133,8 @@ void gs_panel_node_attach(struct gs_drm_connector *gs_connector)
 		dev_dbg(ctx->dev, "succeed to link %s sysfs\n", sysfs_name);
 }
 
-static int gs_panel_bridge_attach(struct drm_bridge *bridge, enum drm_bridge_attach_flags flags)
+static int gs_panel_bridge_attach(struct drm_bridge *bridge, struct drm_encoder *encoder,
+				  enum drm_bridge_attach_flags flags)
 {
 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
 	struct device *dev = ctx->dev;
@@ -181,7 +182,7 @@ static void gs_panel_bridge_detach(struct drm_bridge *bridge)
 }
 
 static void gs_panel_bridge_enable(struct drm_bridge *bridge,
-				   struct drm_bridge_state *old_bridge_state)
+				   struct drm_atomic_commit *state)
 {
 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
 	const struct drm_connector_state *conn_state = ctx->gs_connector->base.state;
@@ -752,7 +753,7 @@ static void gs_panel_bridge_mode_set(struct drm_bridge *bridge, const struct drm
 }
 
 static void gs_panel_bridge_disable(struct drm_bridge *bridge,
-				    struct drm_bridge_state *old_bridge_state)
+				    struct drm_atomic_commit *state)
 {
 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
 	struct device *dev = ctx->dev;
@@ -802,7 +803,7 @@ static void gs_panel_bridge_disable(struct drm_bridge *bridge,
 }
 
 static void gs_panel_bridge_pre_enable(struct drm_bridge *bridge,
-				       struct drm_bridge_state *old_bridge_state)
+				       struct drm_atomic_commit *state)
 {
 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
 
@@ -891,7 +892,7 @@ static int gs_panel_bridge_atomic_check(struct drm_bridge *bridge,
 					struct drm_connector_state *conn_state)
 {
 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
-	struct drm_atomic_state *state = new_crtc_state->state;
+	struct drm_atomic_commit *state = new_crtc_state->state;
 	const struct drm_display_mode *current_mode = &ctx->current_mode->mode;
 	int ret;
 
@@ -1029,7 +1030,7 @@ static int gs_panel_bridge_atomic_check(struct drm_bridge *bridge,
 }
 
 static void gs_panel_bridge_post_disable(struct drm_bridge *bridge,
-					 struct drm_bridge_state *old_bridge_state)
+					 struct drm_atomic_commit *state)
 {
 	struct gs_panel *ctx = bridge_to_gs_panel(bridge);
 
@@ -1050,7 +1051,7 @@ static const struct drm_bridge_funcs gs_panel_bridge_funcs = {
 	.atomic_post_disable = gs_panel_bridge_post_disable,
 	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
 	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
-	.atomic_reset = drm_atomic_helper_bridge_reset,
+	.atomic_create_state = drm_atomic_helper_bridge_create_state,
 	.mode_set = gs_panel_bridge_mode_set,
 };
 

@@ -347,4 +347,5 @@ static void exynos_pmu_if_exit(void)
 }
 module_exit(exynos_pmu_if_exit);
 
+MODULE_DESCRIPTION("Exynos power management unit interface");
 MODULE_LICENSE("GPL");

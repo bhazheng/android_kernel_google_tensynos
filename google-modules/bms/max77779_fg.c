@@ -420,7 +420,7 @@ static int max77779_fg_model_reload(struct max77779_fg_chip *chip, bool force)
 	chip->model_reload = MAX77779_FG_LOAD_MODEL_REQUEST;
 	chip->model_ok = false;
 	chip->por = true;
-	mod_delayed_work(system_wq, &chip->model_work, 0);
+	mod_delayed_work(system_percpu_wq, &chip->model_work, 0);
 
 	return 0;
 }
@@ -1811,7 +1811,7 @@ static int max77779_gbms_fg_set_property(struct power_supply *psy,
 		}
 		mutex_unlock(&ce->batt_ce_lock);
 
-		mod_delayed_work(system_wq, &chip->model_work, msecs_to_jiffies(351));
+		mod_delayed_work(system_percpu_wq, &chip->model_work, msecs_to_jiffies(351));
 
 		break;
 	case GBMS_PROP_HEALTH_ACT_IMPEDANCE:
@@ -2262,7 +2262,7 @@ static struct device_node *max77779_fg_find_batt_node(struct max77779_fg_chip *c
 	u32 batt_id_kohm;
 	int ret;
 
-	config_node = of_find_node_by_name(dev->of_node, "max77779,config");
+	config_node = of_find_node_by_name(of_node_get(dev->of_node), "max77779,config");
 	if (!config_node) {
 		dev_warn(dev, "Failed to find max77779,config setting\n");
 		return NULL;
@@ -2273,10 +2273,13 @@ static struct device_node *max77779_fg_find_batt_node(struct max77779_fg_chip *c
 		if (ret != 0)
 			continue;
 
-		if (batt_id == batt_id_kohm)
+		if (batt_id == batt_id_kohm) {
+			of_node_put(config_node);
 			return child_node;
+		}
 	}
 
+	of_node_put(config_node);
 	return NULL;
 }
 
@@ -3357,7 +3360,7 @@ static void max77779_fg_model_work(struct work_struct *work)
 		power_supply_changed(chip->psy);
 	} else if (chip->model_reload >= MAX77779_FG_LOAD_MODEL_REQUEST) {
 		chip->model_reload += 1;
-		mod_delayed_work(system_wq, &chip->model_work, msecs_to_jiffies(1000));
+		mod_delayed_work(system_percpu_wq, &chip->model_work, msecs_to_jiffies(1000));
 	}
 
 	mutex_unlock(&chip->model_lock);
@@ -3501,9 +3504,16 @@ static int max77779_fg_init_chip(struct max77779_fg_chip *chip)
 	 * 1. The battery ID cannot be read.
 	 * 2. The battery ID is not in supported specifications.
 	 */
-	if (!chip->batt_id_defer_cnt || !max77779_fg_find_batt_node(chip)) {
-		chip->batt_id = DEFAULT_BATTERY_ID;
-		dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+	{
+		struct device_node *batt_node = chip->batt_id_defer_cnt ?
+			max77779_fg_find_batt_node(chip) : NULL;
+
+		if (!batt_node) {
+			chip->batt_id = DEFAULT_BATTERY_ID;
+			dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+		} else {
+			of_node_put(batt_node);
+		}
 	}
 
 	/* TODO: b/283489811 - fix this */
@@ -3613,8 +3623,9 @@ static void max77779_fg_read_serial_number(struct max77779_fg_chip *chip)
 	char buff[32] = {0};
 	int ret = gbms_storage_read(GBMS_TAG_MINF, buff, GBMS_MINF_LEN);
 
-	if (ret >= 0)
-		strncpy(chip->serial_number, buff, ret);
+	if (ret > 0)
+		strscpy_pad(chip->serial_number, buff,
+			    min_t(size_t, sizeof(chip->serial_number), sizeof(buff)));
 	else
 		chip->serial_number[0] = '\0';
 }
@@ -3905,7 +3916,7 @@ int max77779_fg_init(struct max77779_fg_chip *chip)
 		dev_warn(chip->dev, "Unable to mask all interrupts (%d)\n", ret);
 
 	psy_cfg.drv_data = chip;
-	psy_cfg.of_node = chip->dev->of_node;
+	psy_cfg.fwnode = of_fwnode_handle(chip->dev->of_node);
 
 	ret = of_property_read_string(dev->of_node, "max77779,dual-battery", &psy_name);
 	if (ret == 0)

@@ -22,7 +22,7 @@
 #include <trace/hooks/ufshcd.h>
 
 static void pixel_ufs_crypto_fill_prdt(void *unused, struct ufs_hba *hba,
-				       struct ufshcd_lrb *lrbp,
+				       struct scsi_cmnd *cmd,
 				       unsigned int segments, int *err);
 
 #define CRYPTO_DATA_UNIT_SIZE 4096
@@ -62,7 +62,7 @@ struct pixel_ufs_prdt_entry {
  * requests to complete.   Modified from ufshcd_clock_scaling_prepare().
  * Must be paired with ufshcd_put_exclusive_access().
  */
-static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
+static bool ufshcd_get_exclusive_access(struct ufs_hba *hba)
 {
 	#define DOORBELL_CLR_WARN_US		(5 * 1000 * 1000) /* 5 secs */
 	#define	DEFAULT_IO_TIMEOUT		(msecs_to_jiffies(20))
@@ -70,14 +70,19 @@ static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
 	u32 tr_doorbell;
 	ktime_t start;
 	unsigned long flags;
+	bool quiesced = false;
 
-	if (atomic_inc_return(&hba->scsi_block_reqs_cnt) == 1)
-		scsi_block_requests(hba->host);
+	mutex_lock(&hba->host->scan_mutex);
+	/* No I/O can be issued before SCSI allocates the tag set. */
+	if (hba->host->tag_set.tags) {
+		blk_mq_quiesce_tagset(&hba->host->tag_set);
+		quiesced = true;
+	}
 
 	down_write(&hba->clk_scaling_lock);
 
 	ufshcd_hold(hba);
-	spin_lock_irqsave(hba->host->host_lock, flags);
+	spin_lock_irqsave(&hba->host->host_lock, flags);
 	start = ktime_get();
 	do {
 		tm_doorbell = ufshcd_readl(hba, REG_UTP_TASK_REQ_DOOR_BELL);
@@ -85,7 +90,7 @@ static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
 		if (!tm_doorbell && !tr_doorbell)
 			break;
 
-		spin_unlock_irqrestore(hba->host->host_lock, flags);
+		spin_unlock_irqrestore(&hba->host->host_lock, flags);
 		io_schedule_timeout(DEFAULT_IO_TIMEOUT);
 		if (ktime_to_us(ktime_sub(ktime_get(), start)) >
 					DOORBELL_CLR_WARN_US) {
@@ -94,18 +99,20 @@ static void ufshcd_get_exclusive_access(struct ufs_hba *hba)
 				"%s: warning: waiting too much for doorbell to clear (tm=0x%x, tr=0x%x)\n",
 				__func__, tm_doorbell, tr_doorbell);
 		}
-		spin_lock_irqsave(hba->host->host_lock, flags);
+		spin_lock_irqsave(&hba->host->host_lock, flags);
 	} while (tm_doorbell || tr_doorbell);
 
-	spin_unlock_irqrestore(hba->host->host_lock, flags);
+	spin_unlock_irqrestore(&hba->host->host_lock, flags);
 	ufshcd_release(hba);
+	return quiesced;
 }
 
-static void ufshcd_put_exclusive_access(struct ufs_hba *hba)
+static void ufshcd_put_exclusive_access(struct ufs_hba *hba, bool quiesced)
 {
 	up_write(&hba->clk_scaling_lock);
-	if (atomic_dec_and_test(&hba->scsi_block_reqs_cnt))
-		scsi_unblock_requests(hba->host);
+	if (quiesced && hba->host->tag_set.tags)
+		blk_mq_unquiesce_tagset(&hba->host->tag_set);
+	mutex_unlock(&hba->host->scan_mutex);
 }
 
 static int pixel_ufs_keyslot_program(struct blk_crypto_profile *profile,
@@ -124,13 +131,13 @@ static int pixel_ufs_keyslot_program(struct blk_crypto_profile *profile,
 	 * This hardware doesn't allow any encrypted I/O at all while a keyslot
 	 * is being modified.
 	 */
-	ufshcd_get_exclusive_access(hba);
+	bool quiesced = ufshcd_get_exclusive_access(hba);
 
-	err = gsa_kdn_program_key(ufs->gsa_dev, slot, key->raw, key->size);
+	err = gsa_kdn_program_key(ufs->gsa_dev, slot, key->bytes, key->size);
 	if (err)
 		dev_err(ufs->dev, "kdn: failed to program key; err=%d\n", err);
 
-	ufshcd_put_exclusive_access(hba);
+	ufshcd_put_exclusive_access(hba, quiesced);
 
 	return err;
 }
@@ -149,13 +156,13 @@ static int pixel_ufs_keyslot_evict(struct blk_crypto_profile *profile,
 	 * This hardware doesn't allow any encrypted I/O at all while a keyslot
 	 * is being modified.
 	 */
-	ufshcd_get_exclusive_access(hba);
+	bool quiesced = ufshcd_get_exclusive_access(hba);
 
 	err = gsa_kdn_program_key(ufs->gsa_dev, slot, NULL, 0);
 	if (err)
 		dev_err(ufs->dev, "kdn: failed to evict key; err=%d\n", err);
 
-	ufshcd_put_exclusive_access(hba);
+	ufshcd_put_exclusive_access(hba, quiesced);
 
 	return err;
 }
@@ -425,9 +432,14 @@ void pixel_ufs_crypto_resume(struct ufs_hba *hba)
 
 /* Configure inline encryption (or decryption) on requests that require it. */
 static void pixel_ufs_crypto_fill_prdt(void *unused, struct ufs_hba *hba,
-				       struct ufshcd_lrb *lrbp,
+				       struct scsi_cmnd *cmd,
 				       unsigned int segments, int *err)
 {
+	struct ufshcd_lrb *lrbp;
+
+	if (!cmd)
+		return;
+	lrbp = scsi_cmd_priv(cmd);
 	struct pixel_ufs_prdt_entry *prdt =
 		(struct pixel_ufs_prdt_entry *)lrbp->ucd_prdt_ptr;
 	unsigned int i;

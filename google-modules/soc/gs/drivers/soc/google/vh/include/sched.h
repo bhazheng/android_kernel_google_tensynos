@@ -135,7 +135,7 @@ struct vendor_task_struct {
 	u64 boost_at_fork_start_ns;
 };
 
-ANDROID_VENDOR_CHECK_SIZE_ALIGN(u64 android_vendor_data1[64], struct vendor_task_struct t);
+ANDROID_VENDOR_CHECK_SIZE_ALIGN(u64 android_vendor_data1[30], struct vendor_task_struct t);
 
 static inline struct vendor_task_struct *get_vendor_task_struct(struct task_struct *p)
 {

@@ -305,4 +305,5 @@ exit:
 }
 EXPORT_SYMBOL_GPL(exynos_bcm_dbg_dump);
 
+MODULE_DESCRIPTION("Exynos bus performance monitor debug dump");
 MODULE_LICENSE("GPL");

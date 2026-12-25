@@ -146,10 +146,10 @@ static int slg51002_gpio_get(struct gpio_chip *chip, unsigned int offset)
 		return ret;
 	}
 
-	return val;
+	return !!val;
 }
 
-static void slg51002_gpio_set(struct gpio_chip *chip, unsigned int offset,
+static int slg51002_gpio_set(struct gpio_chip *chip, unsigned int offset,
 			     int value)
 {
 	int ret;
@@ -175,7 +175,8 @@ static void slg51002_gpio_set(struct gpio_chip *chip, unsigned int offset,
 		break;
 	default:
 		dev_err(data->chip->dev, "Unsupported GPIO offset %d\n", offset);
-		return;
+		ret = -EINVAL;
+		goto out;
 	}
 
 	ret = regmap_write(data->regmap, addr, val);
@@ -183,8 +184,10 @@ static void slg51002_gpio_set(struct gpio_chip *chip, unsigned int offset,
 		dev_err(data->chip->dev, "Failed on GPIO offset %d\n", offset);
 	}
 
+out:
 	if (data->chip->exit_sw_test_mode)
 		data->chip->exit_sw_test_mode(data->regmap);
+	return ret;
 }
 
 static int slg51002_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
@@ -199,10 +202,10 @@ static int slg51002_gpio_seq_get(struct gpio_chip *chip, unsigned int offset)
 		return ret;
 	}
 
-	return val & slg51002_ctrl_bit_tbl[offset];
+	return !!(val & slg51002_ctrl_bit_tbl[offset]);
 }
 
-static void slg51002_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
+static int slg51002_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
 			     int value)
 {
 	int ret;
@@ -215,7 +218,7 @@ static void slg51002_gpio_seq_set(struct gpio_chip *chip, unsigned int offset,
 		dev_err(data->chip->dev, "Failed on GPIO offset %d\n", offset);
 	}
 
-	return;
+	return ret;
 }
 
 static int slg51002_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
@@ -230,10 +233,10 @@ static int slg51002_generic_seq_get(struct gpio_chip *chip, unsigned int offset)
 		return ret;
 	}
 
-	return val & BIT(offset);
+	return !!(val & BIT(offset));
 }
 
-static void slg51002_generic_seq_set(struct gpio_chip *chip,
+static int slg51002_generic_seq_set(struct gpio_chip *chip,
 				unsigned int offset, int value)
 {
 	int ret;
@@ -246,7 +249,7 @@ static void slg51002_generic_seq_set(struct gpio_chip *chip,
 		dev_err(data->chip->dev, "Failed on GPIO offset %d\n", offset);
 	}
 
-	return;
+	return ret;
 }
 
 static int slg51002_gpio_direction_input(struct gpio_chip *chip,
@@ -438,7 +441,8 @@ static int slg51002_pinctrl_probe(struct platform_device *pdev)
 	int ret;
 	struct slg51002_pinctrl *slg51002_pctl;
 	struct pinctrl_dev *pctl;
-	struct device_node *dp;
+	struct device_node *dp __free(device_node) = NULL;
+	struct device_node *pinctrl_np;
 	u32 ngpios;
 
 	slg51002_pctl = devm_kzalloc(&pdev->dev,
@@ -490,18 +494,15 @@ static int slg51002_pinctrl_probe(struct platform_device *pdev)
 	slg51002_pctl->gc.request = gpiochip_generic_request;
 	slg51002_pctl->gc.free = gpiochip_generic_free;
 
-	/* balance of_node_put() in of_find_node_by_name() */
-	of_node_get(pdev->dev.parent->of_node);
-	dp = of_find_node_by_name(pdev->dev.parent->of_node, pdev->name);
+	dp = of_get_child_by_name(pdev->dev.parent->of_node, pdev->name);
 	if (!dp) {
 		dev_err(&pdev->dev, "Failed to find %s DT node\n", pdev->name);
 		return -EINVAL;
 	}
-	slg51002_pctl->gc.fwnode = of_node_to_fwnode(dp);
+	slg51002_pctl->gc.fwnode = of_fwnode_handle(dp);
 	if (of_property_read_u32(dp, "ngpios", &ngpios)) {
 		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",
 			pdev->name);
-		of_node_put(dp);
 		return -EINVAL;
 	}
 	slg51002_pctl->gc.ngpio = ngpios;
@@ -544,6 +545,14 @@ static int slg51002_pinctrl_probe(struct platform_device *pdev)
 	slg51002_pctl->pctrl.confops = &slg51002_pctl->pconf_ops;
 	slg51002_pctl->pctrl.owner = THIS_MODULE;
 	slg51002_pctl->pctrl.name = dev_name(&pdev->dev);
+
+	/* Bind pinctrl DT node so gpio-ranges can resolve this controller */
+	pinctrl_np = of_get_child_by_name(pdev->dev.parent->of_node,
+					  "slg51002_pinctrl");
+	if (pinctrl_np) {
+		platform_device_set_fwnode(pdev, of_fwnode_handle(pinctrl_np));
+		of_node_put(pinctrl_np);
+	}
 
 	ret = devm_pinctrl_register_and_init(&pdev->dev,
 		&slg51002_pctl->pctrl, slg51002_pctl, &pctl);

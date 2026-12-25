@@ -358,6 +358,19 @@ static int of_platform_bus_create(struct device_node *bus,
 		platform_data = auxdata->platform_data;
 	}
 
+	/*
+	 * Preserve legacy GS201 sysfs device paths required by Android vendor
+	 * SELinux genfscon rules (sysfs_odpm / sysfs_thermal) while keeping
+	 * the device tree free of dtc unit_address_vs_reg and unique_unit_address
+	 * warnings.
+	 */
+	if (!bus_id && of_device_is_compatible(bus, "google,i2c-acpm")) {
+		if (of_node_name_eq(bus, "acpm_mfd_bus-0"))
+			bus_id = "acpm_mfd_bus@18100000";
+		else if (of_node_name_eq(bus, "acpm_mfd_bus-1"))
+			bus_id = "acpm_mfd_bus@18110000";
+	}
+
 	if (of_device_is_compatible(bus, "arm,primecell")) {
 		/*
 		 * Don't return an error here to keep compatibility with older
@@ -372,8 +385,15 @@ static int of_platform_bus_create(struct device_node *bus,
 		return 0;
 
 	for_each_child_of_node_scoped(bus, child) {
+		struct device *child_parent = &dev->dev;
+
+		if (of_device_is_compatible(child, "samsung,gs201-tmu-v2") &&
+		    of_device_is_compatible(bus, "simple-bus") &&
+		    !strncmp(bus->name, "tmu-", 4))
+			child_parent = parent;
+
 		pr_debug("   create child: %pOF\n", child);
-		rc = of_platform_bus_create(child, matches, lookup, &dev->dev, strict);
+		rc = of_platform_bus_create(child, matches, lookup, child_parent, strict);
 		if (rc)
 			break;
 	}

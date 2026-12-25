@@ -5056,7 +5056,7 @@ err_free:
 
 static void cs40l26_hibernate_timer_callback(struct timer_list *t)
 {
-	struct cs40l26_private *cs40l26 = from_timer(cs40l26, t, hibernate_timer);
+	struct cs40l26_private *cs40l26 = timer_container_of(cs40l26, t, hibernate_timer);
 
 	dev_dbg(cs40l26->dev, "Time since ALLOW_HIBERNATE exceeded HE_TIME max");
 }
@@ -5668,8 +5668,6 @@ int cs40l26_remove(struct cs40l26_private *cs40l26)
 	int error;
 
 	disable_irq(cs40l26->irq);
-	mutex_destroy(&cs40l26->lock);
-	mutex_destroy(&cs40l26->cl_dsp_lock);
 
 	cs40l26_pm_runtime_teardown(cs40l26);
 
@@ -5682,7 +5680,9 @@ int cs40l26_remove(struct cs40l26_private *cs40l26)
 		destroy_workqueue(cs40l26->vibe_workqueue);
 	}
 
-	del_timer_sync(&cs40l26->hibernate_timer);
+	timer_delete_sync(&cs40l26->hibernate_timer);
+	mutex_destroy(&cs40l26->lock);
+	mutex_destroy(&cs40l26->cl_dsp_lock);
 
 	if (vp_consumer)
 		regulator_disable(vp_consumer);

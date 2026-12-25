@@ -1232,8 +1232,11 @@ static int of_parse_one_dai(struct device_node *node, struct device *dev,
 			dai->name);
 	}
 
-	dai->dpcm_playback = of_property_read_bool(node, "playback");
-	dai->dpcm_capture = of_property_read_bool(node, "capture");
+	if (of_property_read_bool(node, "playback") !=
+	    of_property_read_bool(node, "capture")) {
+		dai->playback_only = of_property_read_bool(node, "playback");
+		dai->capture_only = !dai->playback_only;
+	}
 	dai->no_pcm = of_property_read_bool(node, "no-pcm");
 	dai->dynamic = of_property_read_bool(node, "dynamic");
 	dai->ignore_pmdown_time =
@@ -1302,8 +1305,8 @@ static int aoc_of_parse_dai_link(struct device_node *node,
 #ifdef DUMP_DAI_LINK_INFO
 		pr_info("dai: %s\n", dai_link->name);
 		pr_info("id: %u\n", (uint32_t)dai_link->id);
-		pr_info("playback %u capture %u\n", dai_link->dpcm_playback,
-			dai_link->dpcm_capture);
+		pr_info("playback %u capture %u\n", !dai_link->capture_only,
+			!dai_link->playback_only);
 		pr_info("no-pcm: %u\n", dai_link->no_pcm);
 		pr_info("dynamic: %u\n", dai_link->dynamic);
 		pr_info("\n");
@@ -1899,7 +1902,7 @@ static int aoc_snd_card_probe(struct platform_device *pdev)
 	struct aoc_service_dev *aoc_dev;
 	struct snd_card_pdata *pdata;
 
-	pr_info("%s", __func__);
+	pr_debug("%s", __func__);
 	if (!np)
 		return -ENOSYS;
 
@@ -1907,7 +1910,7 @@ static int aoc_snd_card_probe(struct platform_device *pdev)
 	ret = alloc_aoc_audio_service(CMD_OUTPUT_CHANNEL, &aoc_dev, NULL, NULL);
 	if (ret < 0) {
 		if (ret == -EPROBE_DEFER)
-			pr_info("%s: wait for aoc output ctrl\n", __func__);
+			pr_debug("%s: wait for aoc output ctrl\n", __func__);
 		else
 			pr_err("%s: Failed to get aoc output ctrl %d\n",
 			       __func__, ret);
@@ -1953,7 +1956,7 @@ static int aoc_snd_card_probe(struct platform_device *pdev)
 	ret = snd_soc_register_card(card);
 	if (ret < 0) {
 		if (ret == -EPROBE_DEFER) {
-			pr_info("%s: defer the probe %d", __func__, ret);
+			pr_debug("%s: defer the probe %d\n", __func__, ret);
 		} else
 			pr_info("%s: snd register fail %d", __func__, ret);
 		goto err;

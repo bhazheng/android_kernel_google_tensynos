@@ -3068,14 +3068,17 @@ void dhd_sysfs_exit(dhd_info_t *dhd)
 	}
 
 #ifdef DHD_LB
-	kobject_put(&dhd->dhd_lb_kobj);
+	if (dhd->dhd_lb_kobj.state_initialized)
+		kobject_put(&dhd->dhd_lb_kobj);
 #endif /* DHD_LB */
 
 	/* DPC bounds */
-	kobject_put(&dhd->dhd_dpc_bounds_kobj);
+	if (dhd->dhd_dpc_bounds_kobj.state_initialized)
+		kobject_put(&dhd->dhd_dpc_bounds_kobj);
 
 	/* Release the kobject */
-	kobject_put(&dhd->dhd_kobj);
+	if (dhd->dhd_kobj.state_initialized)
+		kobject_put(&dhd->dhd_kobj);
 }
 
 #ifdef DHD_SUPPORT_HDM

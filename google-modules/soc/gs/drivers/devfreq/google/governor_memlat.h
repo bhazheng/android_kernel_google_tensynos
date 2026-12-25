@@ -141,6 +141,7 @@ int register_compute(struct device *dev, struct memlat_hwmon *hw);
 int update_memlat(struct memlat_hwmon *hw);
 int exynos_devfreq_get_boundary(unsigned int devfreq_type,
 				unsigned int *max_freq, unsigned int *min_freq);
+void memlat_vote_idle(unsigned int cpu, unsigned int freq);
 struct device **get_memlat_dev_array(void);
 struct exynos_pm_qos_request **get_memlat_cpu_qos_array(void);
 int *get_memlat_cpuidle_state_aware(void);

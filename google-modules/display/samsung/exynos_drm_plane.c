@@ -81,25 +81,22 @@ static void exynos_drm_plane_destroy_state(struct drm_plane *plane,
 	kfree(old_exynos_state);
 }
 
-static void exynos_drm_plane_reset(struct drm_plane *plane)
+static struct drm_plane_state *
+exynos_drm_plane_create_state(struct drm_plane *plane)
 {
 	struct exynos_drm_plane *exynos_plane = to_exynos_plane(plane);
 	struct exynos_drm_plane_state *exynos_state;
 
-	if (plane->state) {
-		exynos_drm_plane_destroy_state(plane, plane->state);
-		plane->state = NULL;
-	}
-
 	exynos_state = kzalloc(sizeof(*exynos_state), GFP_KERNEL);
-	if (exynos_state) {
-		plane->state = &exynos_state->base;
-		plane->state->plane = plane;
-		plane->state->zpos = exynos_plane->index;
-		plane->state->normalized_zpos = exynos_plane->index;
-		plane->state->alpha = DRM_BLEND_ALPHA_OPAQUE;
-		plane->state->pixel_blend_mode = DRM_MODE_BLEND_PREMULTI;
-	}
+	if (!exynos_state)
+		return ERR_PTR(-ENOMEM);
+
+	__drm_atomic_helper_plane_state_init(&exynos_state->base, plane);
+	exynos_state->base.zpos = exynos_plane->index;
+	exynos_state->base.normalized_zpos = exynos_plane->index;
+	exynos_state->base.alpha = DRM_BLEND_ALPHA_OPAQUE;
+	exynos_state->base.pixel_blend_mode = DRM_MODE_BLEND_PREMULTI;
+	return &exynos_state->base;
 }
 
 static int
@@ -308,7 +305,7 @@ static struct drm_plane_funcs exynos_plane_funcs = {
 	.update_plane		= drm_atomic_helper_update_plane,
 	.disable_plane		= drm_atomic_helper_disable_plane,
 	.destroy		= drm_plane_cleanup,
-	.reset			= exynos_drm_plane_reset,
+	.atomic_create_state	= exynos_drm_plane_create_state,
 	.atomic_duplicate_state	= exynos_drm_plane_duplicate_state,
 	.atomic_destroy_state	= exynos_drm_plane_destroy_state,
 	.atomic_set_property	= exynos_drm_plane_set_property,
@@ -397,7 +394,7 @@ exynos_plane_update_hdr_params(struct exynos_drm_plane_state *exynos_state)
 #endif
 
 static int exynos_plane_atomic_check(struct drm_plane *plane,
-				     struct drm_atomic_state *atomic_state)
+				     struct drm_atomic_commit *atomic_state)
 {
 	struct drm_plane_state *state = drm_atomic_get_new_plane_state(atomic_state, plane);
 	struct exynos_drm_plane *exynos_plane = to_exynos_plane(plane);
@@ -465,7 +462,7 @@ static void exynos_plane_disable(struct drm_plane *plane, struct drm_crtc *crtc)
 }
 
 static void exynos_plane_atomic_update(struct drm_plane *plane,
-				       struct drm_atomic_state *atomic_state)
+				       struct drm_atomic_commit *atomic_state)
 {
 	struct drm_plane_state *state = plane->state;
 	struct exynos_drm_crtc *exynos_crtc;
@@ -483,7 +480,7 @@ static void exynos_plane_atomic_update(struct drm_plane *plane,
 }
 
 static void exynos_plane_atomic_disable(struct drm_plane *plane,
-					struct drm_atomic_state *state)
+					struct drm_atomic_commit *state)
 {
 	struct drm_plane_state *old_state = drm_atomic_get_old_plane_state(state, plane);
 

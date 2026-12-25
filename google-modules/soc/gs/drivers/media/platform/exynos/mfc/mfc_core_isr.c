@@ -1868,7 +1868,7 @@ static inline int __mfc_nal_q_irq(struct mfc_core *core,
 	}
 
 	if (ret == 0)
-		queue_work(core->butler_wq, &core->butler_work);
+		mfc_queue_work(&core->butler_wq, &core->butler_work);
 
 	return ret;
 }

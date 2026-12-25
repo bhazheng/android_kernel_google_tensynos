@@ -190,7 +190,7 @@
 		reg-names = "sys";
 	};
 
-	mipi_phy_dsim0_m4m4: dphy_m4s4_dsim0@1C2E0000 {
+	mipi_phy_dsim0_m4m4: dphy_m4s4_dsim0 {
 		compatible = "samsung,mipi-phy-m4m4";
 		isolation = <0x3eb8>;
 		owner = <0>; /* 0: DSI,  1: CSI */

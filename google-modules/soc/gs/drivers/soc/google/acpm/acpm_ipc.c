@@ -19,6 +19,7 @@
 #include <linux/sched/clock.h>
 #include <linux/module.h>
 #include <linux/workqueue.h>
+#include <linux/dcache.h>
 #include <linux/debugfs.h>
 #include <linux/bitmap.h>
 #include <linux/kernel_stat.h>
@@ -591,15 +592,20 @@ EXPORT_SYMBOL_GPL(acpm_ipc_send_data_sync);
 #define arch_irq_stat() 0
 #endif
 
-extern int nr_irqs;
+static unsigned int irq_info_nr;
 
 static void acpm_alloc_irq_info(bool usage)
 {
 	kfree(irq_info);
-	if (usage)
-		irq_info = kcalloc(nr_irqs, sizeof(struct cpu_irq_info), GFP_KERNEL);
-	else
+	if (usage) {
+		irq_info_nr = irq_get_nr_irqs();
+		irq_info = kcalloc(irq_info_nr, sizeof(struct cpu_irq_info), GFP_KERNEL);
+		if (!irq_info)
+			irq_info_nr = 0;
+	} else {
 		irq_info = NULL;
+		irq_info_nr = 0;
+	}
 }
 
 static void cpu_irq_info_dump(u32 retry)
@@ -645,12 +651,12 @@ static void cpu_irq_info_dump(u32 retry)
 		else
 			name = "???";
 
-		if (irq_info && retry == 1) {
+		if (irq_info && i < irq_info_nr && retry == 1) {
 			irq_info[i].irq_num = i;
 			irq_info[i].hwirq_num = desc->irq_data.hwirq;
 			irq_info[i].irq_stat = irq_cnt;
 			irq_info[i].name = name;
-		} else if (irq_info && retry == 5) {
+		} else if (irq_info && i < irq_info_nr && retry == 5) {
 			delta = irq_cnt - irq_info[i].irq_stat;
 			if (delta > 0) {
 				pr_info("irq-%-4d(hwirq-%-3d) delta of irqs: %8u %s\n",
@@ -1044,13 +1050,18 @@ DEFINE_SIMPLE_ATTRIBUTE(debug_acpm_ipc_panic_action_fops,
 
 static void acpm_ipc_debugfs_init(struct acpm_ipc_info *acpm_ipc)
 {
-	struct dentry *den;
+	struct dentry *den, *existing;
 
-	den = debugfs_lookup("acpm_framework", NULL);
-	if (!den)
-		den = debugfs_create_dir("acpm_framework", NULL);
+	existing = debugfs_lookup("acpm_framework", NULL);
+	if (IS_ERR(existing))
+		return;
+	den = existing ?: debugfs_create_dir("acpm_framework", NULL);
+	if (IS_ERR_OR_NULL(den))
+		return;
 	debugfs_create_file("acpm_ipc_panic_action", 0644, den, acpm_ipc,
 			    &debug_acpm_ipc_panic_action_fops);
+	if (existing)
+		dput(existing);
 }
 
 int acpm_ipc_probe(struct platform_device *pdev)

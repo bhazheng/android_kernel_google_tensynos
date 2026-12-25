@@ -30,11 +30,6 @@
 #include "dw3000_testmode.h"
 #include "dw3000_testmode_nl.h"
 
-int set_hrp_uwb_params(struct mcps802154_llhw *llhw, int prf, int psr,
-		       int sfd_selector, int phr_rate, int data_rate);
-int set_channel(struct mcps802154_llhw *llhw, u8 page, u8 channel,
-		u8 preamble_code);
-
 static const struct nla_policy dw3000_tm_policy[DW3000_TM_ATTR_MAX + 1] = {
 	[DW3000_TM_ATTR_CMD] = { .type = NLA_U32 },
 	[DW3000_TM_ATTR_RX_GOOD_CNT] = { .type = NLA_U32 },
@@ -355,8 +350,15 @@ static int do_tm_cmd_set_hrp_uwb_params(struct dw3000 *dw, const void *in,
 		return -EINVAL;
 	data_rate = nla_get_u32(params->nl_attr[DW3000_TM_ATTR_DATA_RATE]);
 
-	return set_hrp_uwb_params(params->llhw, 0, psr, sfd, phr_rate,
-				  data_rate);
+	return set_hrp_uwb_params(params->llhw,
+		&(const struct mcps802154_hrp_uwb_params) {
+			.prf = dw->config.txCode >= 9 ? MCPS802154_PRF_64 :
+				MCPS802154_PRF_16,
+			.psr = psr,
+			.sfd_selector = sfd,
+			.phr_hi_rate = phr_rate,
+			.data_rate = data_rate,
+		});
 }
 
 static int do_tm_cmd_set_channel(struct dw3000 *dw, const void *in, void *out)

@@ -22,6 +22,7 @@
  */
 
 #include "fira_session.h"
+#include "fira_round_hopping_sequence.h"
 #include <linux/string.h>
 #include <linux/unaligned.h>
 

@@ -13,6 +13,7 @@
 #include <linux/module.h>
 #include <linux/mfd/core.h>
 #include <linux/mfd/slg51000.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/regmap.h>
@@ -305,17 +306,17 @@ static int slg51000_power_on(struct slg51000_dev *chip)
 		goto out;
 
 	if (gpio_is_valid(chip->chip_bb_pin)) {
-		gpio_set_value_cansleep(chip->chip_bb_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 1);
 		usleep_range(2000, 2020);
 	}
 
 	if (gpio_is_valid(chip->chip_buck_pin)) {
-		gpio_set_value_cansleep(chip->chip_buck_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 1);
 		usleep_range(2000, 2020);
 	}
 
 	if (gpio_is_valid(chip->chip_cs_pin)) {
-		gpio_set_value_cansleep(chip->chip_cs_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_cs_pin), 1);
 
 		/*
 		* According to datasheet, turn-on time from CS HIGH to Ready
@@ -331,7 +332,7 @@ static int slg51000_power_on(struct slg51000_dev *chip)
 	slg51000_config_tuning(chip);
 
 	if (gpio_is_valid(chip->chip_pu_pin)) {
-		gpio_set_value_cansleep(chip->chip_pu_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 1);
 		usleep_range(1000, 1020);
 	}
 
@@ -384,24 +385,24 @@ static int slg51000_power_off(struct slg51000_dev *chip)
 
 	/* power off */
 	if (gpio_is_valid(chip->chip_pu_pin)) {
-		gpio_set_value_cansleep(chip->chip_pu_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 0);
 		usleep_range(1000, 1020);
 	}
 
 	if (gpio_is_valid(chip->chip_cs_pin)) {
-		gpio_set_value_cansleep(chip->chip_cs_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_cs_pin), 0);
 		/* Put SLG51000 back to Reset state */
 		usleep_range(SLEEP_10000_USEC,
 				SLEEP_10000_USEC + SLEEP_RANGE_USEC);
 	}
 
 	if (gpio_is_valid(chip->chip_buck_pin)) {
-		gpio_set_value_cansleep(chip->chip_buck_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 0);
 		usleep_range(1000, 1020);
 	}
 
 	if (gpio_is_valid(chip->chip_bb_pin)) {
-		gpio_set_value_cansleep(chip->chip_bb_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 0);
 		usleep_range(1000, 1020);
 	}
 
@@ -423,7 +424,7 @@ static void slg51000_timeout_work(struct work_struct *work)
 
 static void slg51000_timer_trigger(struct timer_list *t)
 {
-	struct slg51000_dev *slg51000 = from_timer(slg51000, t, timer);
+	struct slg51000_dev *slg51000 = timer_container_of(slg51000, t, timer);
 	schedule_work(&slg51000->timeout_work);
 }
 
@@ -718,12 +719,16 @@ static int slg51000_i2c_probe(struct i2c_client *client)
 	if (ret)
 		dev_err(&client->dev, "Failed to create attribute group: %d\n", ret);
 
-	return devm_mfd_add_devices(slg51000->dev, -1, slg51000_devs,
+	ret = devm_mfd_add_devices(slg51000->dev, -1, slg51000_devs,
 			ARRAY_SIZE(slg51000_devs), NULL, 0, NULL);
+	if (!ret)
+		return 0;
+	sysfs_remove_group(&slg51000->dev->kobj, &attr_group);
 
 out:
+	timer_shutdown_sync(&slg51000->timer);
+	cancel_work_sync(&slg51000->timeout_work);
 	mutex_destroy(&slg51000->pwr_lock);
-	del_timer_sync(&slg51000->timer);
 	return ret;
 }
 
@@ -736,8 +741,9 @@ static void slg51000_i2c_remove(struct i2c_client *client)
 	sysfs_remove_group(&slg51000->dev->kobj, &attr_group);
 
 	mfd_remove_devices(slg51000->dev);
+	timer_shutdown_sync(&slg51000->timer);
+	cancel_work_sync(&slg51000->timeout_work);
 	mutex_destroy(&slg51000->pwr_lock);
-	del_timer_sync(&slg51000->timer);
 
 	if (gpio_is_valid(slg51000->chip_pu_pin)) {
 		desc = gpio_to_desc(slg51000->chip_pu_pin);

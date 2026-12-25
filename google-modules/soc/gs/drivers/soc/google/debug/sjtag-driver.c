@@ -4,6 +4,7 @@
  *    Author: Peter Csaszar <pcsaszar@google.com>
  */
 
+#include <linux/hex.h>
 #include <linux/fs.h>
 #include <linux/kernel.h>
 #include <linux/module.h>

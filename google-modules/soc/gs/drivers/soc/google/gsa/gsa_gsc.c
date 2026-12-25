@@ -373,7 +373,7 @@ static int gsa_gsc_probe(struct platform_device *pdev)
 	}
 	s->ctdl_ap_irq = ret;
 
-	ret = devm_gpio_request(dev, s->ctdl_ap_irq, gpio_name);
+	ret = devm_gpio_request_one(dev, s->ctdl_ap_irq, GPIOF_IN, gpio_name);
 	if (ret) {
 		dev_err(dev, "devm_gpio_request failed (%d)\n", ret);
 		return ret;
@@ -382,7 +382,7 @@ static int gsa_gsc_probe(struct platform_device *pdev)
 	ret = devm_request_irq(dev,
 			       gpio_to_irq(s->ctdl_ap_irq),
 			       gsc_irq_handler,
-			       IRQF_TRIGGER_RISING | IRQF_ONESHOT,
+			       IRQF_TRIGGER_RISING,
 			       dev_name(dev), s);
 	if (ret) {
 		dev_err(s->dev, "devm_request_irq failed (%d)\n", ret);
@@ -464,4 +464,5 @@ static void __exit gsa_gsc_driver_exit(void)
 module_init(gsa_gsc_driver_init);
 module_exit(gsa_gsc_driver_exit);
 
+MODULE_DESCRIPTION("Google Security Accelerator GSC interface");
 MODULE_LICENSE("GPL v2");

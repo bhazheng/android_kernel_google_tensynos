@@ -286,7 +286,7 @@ static int exynos_cpufreq_verify(struct cpufreq_policy_data *new_policy)
 				 domain->min_freq_qos,
 				 domain->max_freq_qos);
 
-	ret = cpufreq_frequency_table_verify(new_policy, domain->freq_table);
+	ret = cpufreq_frequency_table_verify(new_policy);
 	if (!ret)
 		arch_update_hw_pressure(&domain->cpus, new_policy->max);
 	return ret;
@@ -335,10 +335,12 @@ static int exynos_cpufreq_target_index(struct cpufreq_policy *policy,
 	int ret = 0;
 
 	ATRACE_BEGIN(__func__);
-	if (!domain || !domain->enabled) {
+	if (!domain) {
 		ret = -EINVAL;
 		goto out;
 	}
+	if (!domain->enabled)
+		goto out;
 
 	target_freq = policy->freq_table[index].frequency;
 
@@ -380,8 +382,8 @@ static int __exynos_cpufreq_suspend(struct cpufreq_policy *policy,
 
 	freq = domain->resume_freq;
 
-	freq_qos_update_request(policy->min_freq_req, freq);
-	freq_qos_update_request(policy->max_freq_req, freq);
+	freq_qos_update_request(&policy->min_freq_req, freq);
+	freq_qos_update_request(&policy->max_freq_req, freq);
 
 	flush_work(update_work);
 
@@ -399,8 +401,8 @@ static int __exynos_cpufreq_resume(struct cpufreq_policy *policy,
 	if (!domain)
 		return -EINVAL;
 
-	freq_qos_update_request(policy->max_freq_req, domain->max_freq);
-	freq_qos_update_request(policy->min_freq_req, domain->min_freq);
+	freq_qos_update_request(&policy->max_freq_req, domain->max_freq);
+	freq_qos_update_request(&policy->min_freq_req, domain->min_freq);
 
 	return 0;
 }
@@ -456,7 +458,6 @@ static struct cpufreq_driver exynos_driver = {
 	.offline	= exynos_cpufreq_offline,
 	.suspend	= exynos_cpufreq_suspend,
 	.resume		= exynos_cpufreq_resume,
-	.attr		= cpufreq_generic_attr,
 };
 
 /*********************************************************************
@@ -777,7 +778,13 @@ static int dm_scaler(int dm_type, void *devdata, unsigned int target_freq,
 		return -ENODEV;
 	}
 
-	target_index = cpufreq_frequency_table_target(policy, target_freq, relation);
+	target_index = cpufreq_frequency_table_target(policy, target_freq,
+						      policy->min, policy->max,
+						      relation);
+	if (target_index < 0) {
+		cpufreq_cpu_put(policy);
+		return target_index;
+	}
 	target_freq = policy->freq_table[target_index].frequency;
 	ret = __exynos_cpufreq_target(policy, target_freq);
 

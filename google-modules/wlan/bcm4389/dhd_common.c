@@ -2579,8 +2579,7 @@ dhd_doiovar(dhd_pub_t *dhd_pub, const bcm_iovar_t *vi, uint32 actionid, const ch
 		break;
 #endif /* NDIS && DHD_DEBUG */
 	case IOV_GVAL(IOV_BCMERRORSTR):
-		bcm_strncpy_s((char *)arg, len, bcmerrorstr(dhd_pub->bcmerror), BCME_STRLEN);
-		((char *)arg)[BCME_STRLEN - 1] = 0x00;
+		strscpy_pad((char *)arg, bcmerrorstr(dhd_pub->bcmerror), MIN(len, BCME_STRLEN));
 		break;
 
 	case IOV_GVAL(IOV_BCMERROR):
@@ -6018,10 +6017,9 @@ wl_pattern_atoh(char *src, char *dst)
 	}
 	for (i = 0; *src != '\0'; i++) {
 		char num[3];
-		bcm_strncpy_s(num, sizeof(num), src, 2);
-		num[2] = '\0';
+		strscpy(num, src, sizeof(num));
 		dst[i] = (uint8)strtoul(num, NULL, 16);
-		src += 2;
+		src += strlen(num);
 	}
 	return i;
 }
@@ -6047,10 +6045,9 @@ pattern_atoh_len(char *src, char *dst, int len)
 			DHD_ERROR(("pattern not in range, idx: %d len: %d\n", i, len));
 			return -1;
 		}
-		bcm_strncpy_s(num, sizeof(num), src, HD_BYTE_SIZE);
-		num[HD_BYTE_SIZE] = '\0';
+		strscpy(num, src, sizeof(num));
 		dst[i] = (uint8)strtoul(num, NULL, 16);
-		src += HD_BYTE_SIZE;
+		src += strlen(num);
 	}
 	return i;
 }
@@ -6091,7 +6088,7 @@ dhd_pktfilter_offload_enable(dhd_pub_t * dhd, char *arg, int enable, int master_
 
 	str = "pkt_filter_enable";
 	str_len = strlen(str);
-	bcm_strncpy_s(buf, sizeof(buf) - 1, str, sizeof(buf) - 1);
+	strscpy_pad(buf, str, sizeof(buf));
 	buf[ sizeof(buf) - 1 ] = '\0';
 	buf_len = str_len + 1;
 
@@ -6230,7 +6227,7 @@ dhd_pktfilter_offload_set(dhd_pub_t * dhd, char *arg)
 
 	str = "pkt_filter_add";
 	str_len = strlen(str);
-	bcm_strncpy_s(buf, MAX_PKTFLT_BUF_SIZE, str, str_len);
+	memcpy(buf, str, str_len);
 	buf[ str_len ] = '\0';
 	buf_len = str_len + 1;
 

@@ -10,6 +10,7 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/of.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/regmap.h>
 #include "max77759.h"
@@ -153,7 +154,7 @@ static int gs101_ls_mode(struct max77759_usecase_data *uc_data, int mode)
 		return 0;
 
 	/* VENDOR_EXTBST_CTRL control LSW1, the read will check the state */
-	gpio_set_value_cansleep(uc_data->ext_bst_ctl, mode);
+	gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), mode);
 
 	/* b/182953320 load switch is optional */
 	if (uc_data->lsw1_is_open < 0 || uc_data->lsw1_is_closed < 0)
@@ -170,7 +171,7 @@ static int gs101_ls_mode(struct max77759_usecase_data *uc_data, int mode)
 
 			/*  do it manually and re-read after 20ms */
 			for (loops = 0; loops < max_count; loops++) {
-				gpio_set_value_cansleep(uc_data->ls1_en, 0);
+				gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ls1_en), 0);
 				usleep_range(20 * USEC_PER_MSEC, 20 * USEC_PER_MSEC + 100);
 
 				ret = gpio_get_value_cansleep(uc_data->lsw1_is_open);
@@ -201,7 +202,7 @@ static int gs101_ls2_mode(struct max77759_usecase_data *uc_data, int mode)
 	pr_debug("%s: ls2_en=%d mode=%d\n", __func__, uc_data->ls2_en, mode);
 
 	if (uc_data->ls2_en >= 0)
-		gpio_set_value_cansleep(uc_data->ls2_en, !!mode);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ls2_en), !!mode);
 
 	return 0;
 }
@@ -229,21 +230,21 @@ static int gs101_ext_mode(struct max77759_usecase_data *uc_data, int mode)
 
 	switch (mode) {
 	case EXT_MODE_OFF:
-		gpio_set_value_cansleep(uc_data->bst_on, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), 0);
 		break;
 	case EXT_MODE_OTG_5_0V:
 		if (uc_data->bst_sel > 0) {
-			gpio_set_value_cansleep(uc_data->bst_sel, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_sel), 0);
 			usleep_range(100 * USEC_PER_MSEC, 100 * USEC_PER_MSEC + 100);
 		}
-		gpio_set_value_cansleep(uc_data->bst_on, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), 1);
 		break;
 	case EXT_MODE_OTG_7_5V: /* TODO: verify this */
 		if (uc_data->bst_sel > 0) {
-			gpio_set_value_cansleep(uc_data->bst_sel, 1);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_sel), 1);
 			usleep_range(100 * USEC_PER_MSEC, 100 * USEC_PER_MSEC + 100);
 		}
-		gpio_set_value_cansleep(uc_data->bst_on, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), 1);
 		break;
 	default:
 		return -EINVAL;
@@ -265,14 +266,14 @@ int gs101_wlc_en(struct max77759_usecase_data *uc_data, enum wlc_state_t state)
 
 	if (uc_data->cpout_en >= 0) {
 		if (state == WLC_SPOOFED && uc_data->wlc_spoof_gpio)
-			gpio_set_value_cansleep(uc_data->wlc_spoof_gpio, 1);
-		gpio_set_value_cansleep(uc_data->cpout_en, wlc_on);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->wlc_spoof_gpio), 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->cpout_en), wlc_on);
 	} else if (!wlc_on) {
 		/*
 		 * when
 		 *   uc_data->cpout_en != -EPROBE_DEFER && uc_data->wlc_en
 		 * could use uc_data->wlc_en with:
-		 *   gpio_set_value_cansleep(uc_data->wlc_en, !!wlc_on);
+		 *   gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->wlc_en), !!wlc_on);
 		 *
 		 * BUT need to resolve the race on start since toggling
 		 * ->wlc_en might not be undone by using ->cpout_en
@@ -281,7 +282,7 @@ int gs101_wlc_en(struct max77759_usecase_data *uc_data, enum wlc_state_t state)
 
 	/* b/202526678 */
 	if (uc_data->wlc_vbus_en >= 0)
-		gpio_set_value_cansleep(uc_data->wlc_vbus_en, wlc_on);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->wlc_vbus_en), wlc_on);
 
 	return ret;
 }
@@ -314,7 +315,7 @@ static int gs101_wlc_tx_enable(struct max77759_usecase_data *uc_data,
 			return ret;
 
 		if (uc_data->cpout21_en >= 0)
-			gpio_set_value_cansleep(uc_data->cpout21_en, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->cpout21_en), 0);
 	} else {
 		/* p9412 is already off from insel */
 		ret = gs101_wlc_en(uc_data, WLC_DISABLED);
@@ -349,7 +350,7 @@ static int gs101_cpout_mode(struct max77759_usecase_data *uc_data, int mode)
 
 	if (mode == GS101_WLCRX_CPOUT_5_2V) {
 		/* p9412: set CPOUT==5.2 only if on BPP */
-		gpio_set_value_cansleep(uc_data->cpout_ctl, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->cpout_ctl), 1);
 
 		/* NOTE: no DC_IN to MW when WCIN_REG==4_85 unless CPOUT==5.2 */
 		ret =  max77759_chgr_reg_update(uc_data->client, MAX77759_CHG_CNFG_12,
@@ -357,7 +358,7 @@ static int gs101_cpout_mode(struct max77759_usecase_data *uc_data, int mode)
 					       MAX77759_CHG_CNFG_12_WCIN_REG_4_85);
 	} else {
 		/* p9412: reset CPOUT to default */
-		gpio_set_value_cansleep(uc_data->cpout_ctl, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->cpout_ctl), 0);
 
 		ret =  max77759_chgr_reg_update(uc_data->client, MAX77759_CHG_CNFG_12,
 					       MAX77759_CHG_CNFG_12_WCIN_REG_MASK,
@@ -444,7 +445,7 @@ static int gs101_pogo_vout_enable(struct max77759_usecase_data *uc_data,
 
 	ret = gs101_ext_mode(uc_data, enable ? EXT_MODE_OTG_5_0V : EXT_MODE_OFF);
 	if (ret == 0 && uc_data->pogo_vout_en > 0)
-		gpio_set_value_cansleep(uc_data->pogo_vout_en, enable);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), enable);
 
 	return ret;
 }
@@ -594,7 +595,7 @@ int gs101_to_standby(struct max77759_usecase_data *uc_data, int use_case)
 	/* from WLC-DC to STBY */
 	if (from_uc == GSU_MODE_WLC_DC) {
 		if (uc_data->dc_sw_gpio > 0)
-			gpio_set_value_cansleep(uc_data->dc_sw_gpio, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->dc_sw_gpio), 0);
 		ret = gs101_ext_mode(uc_data, EXT_MODE_OFF);
 		if (ret < 0) {
 			pr_debug("%s: cannot change extmode ret:%d\n",
@@ -627,7 +628,7 @@ int gs101_to_standby(struct max77759_usecase_data *uc_data, int use_case)
 
 	/* b/178458456 exit from all OTG cases need to reset the limit */
 	if (uc_data->otg_enable > 0)
-		gpio_set_value_cansleep(uc_data->otg_enable, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->otg_enable), 0);
 
 	/* transition to STBY (might need to be up) */
 	ret = max77759_chgr_mode_write(uc_data->client, MAX77759_CHGR_MODE_ALL_OFF);
@@ -711,7 +712,7 @@ static int gs101_frs_to_otg(struct max77759_usecase_data *uc_data)
 	msleep(100);
 
 	if (uc_data->ls1_en > 0)
-		gpio_set_value_cansleep(uc_data->ls1_en, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ls1_en), 1);
 
 	msleep(100);
 
@@ -795,7 +796,7 @@ static int gs101_otg_enable(struct max77759_usecase_data *uc_data, int mode)
 
 		/* b/178458456 */
 		if (uc_data->otg_enable > 0)
-			gpio_set_value_cansleep(uc_data->otg_enable, 1);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->otg_enable), 1);
 
 		/* NBC workaround */
 		ret = gs101_ls_mode(uc_data, 1);
@@ -861,7 +862,7 @@ static int gs101_otg_enable(struct max77759_usecase_data *uc_data, int mode)
 
 		/* b/178458456 */
 		if (uc_data->otg_enable > 0)
-			gpio_set_value_cansleep(uc_data->otg_enable, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->otg_enable), 0);
 	}
 
 	goto exit;
@@ -882,7 +883,7 @@ static int gs101_wlctx_otg_en(struct max77759_usecase_data *uc_data, bool enable
 	if (enable) {
 		/* this should be already set */
 		if (uc_data->sw_en >= 0)
-			gpio_set_value_cansleep(uc_data->sw_en, 1);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->sw_en), 1);
 
 		ret = gs101_otg_update_ilim(uc_data, true);
 		if (ret < 0)
@@ -936,7 +937,7 @@ static void gs101_ext_bst_mode(struct max77759_usecase_data *uc_data, int mode)
 	}
 
 write_bst_mode:
-	gpio_set_value_cansleep(uc_data->ext_bst_mode, mode);
+	gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_mode), mode);
 }
 
 /*
@@ -1232,7 +1233,7 @@ int gs101_to_usecase(struct max77759_usecase_data *uc_data, int use_case)
 		 *              set to 1 for POGO_OVP_EN_L
 		 */
 		if (uc_data->pogo_ovp_en > 0)
-			gpio_set_value_cansleep(uc_data->pogo_ovp_en, uc_data->pogo_ovp_en_act_low);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_ovp_en), uc_data->pogo_ovp_en_act_low);
 		break;
 	case GSU_MODE_USB_WLC_RX:
 	case GSU_RAW_MODE:
@@ -1240,7 +1241,7 @@ int gs101_to_usecase(struct max77759_usecase_data *uc_data, int use_case)
 		break;
 	case GSU_MODE_WLC_DC:
 		if (uc_data->dc_sw_gpio > 0)
-			gpio_set_value_cansleep(uc_data->dc_sw_gpio, 1);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->dc_sw_gpio), 1);
 		ret = gs101_ext_mode(uc_data, EXT_MODE_OTG_5_0V);
 		if (ret < 0) {
 			pr_debug("%s: cannot change extmode ret:%d\n",
@@ -1427,7 +1428,7 @@ bool gs101_setup_usecases(struct max77759_usecase_data *uc_data,
 		uc_data->pogo_vout_en = of_get_named_gpio(node, "max77759,pogo-vout-sw-en", 0);
 
 		if (uc_data->pogo_vout_en >= 0)
-			gpio_set_value_cansleep(uc_data->pogo_vout_en, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), 0);
 	}
 
 	/* NBC workaround */

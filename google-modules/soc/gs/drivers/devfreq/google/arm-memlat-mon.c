@@ -30,7 +30,7 @@
 #include <linux/spinlock.h>
 
 // Note: This header comes from $KERNEL_SRC/drivers/devfreq
-#include <governor.h>
+#include <linux/devfreq-governor.h>
 #include "governor_memlat.h"
 
 static DEFINE_PER_CPU(bool, is_idle);
@@ -125,8 +125,14 @@ int get_ev_data(int cpu, int inst_ev, int cyc_ev, int stall_ev, int cachemiss_ev
 				      unsigned long *stall, unsigned long *cachemiss)
 {
 	struct memlat_cpu_grp *cpu_grp = per_cpu(cpu_grp_p, cpu);
-	struct memlat_mon *mons = cpu_grp->mons;
-	struct cpu_data *cpu_data = to_cpu_data(cpu_grp, cpu);
+	struct memlat_mon *mons;
+	struct cpu_data *cpu_data;
+
+	if (!cpu_grp || !cpu_grp->mons)
+		return -ENODEV;
+
+	mons = cpu_grp->mons;
+	cpu_data = to_cpu_data(cpu_grp, cpu);
 
 	if (cpu_grp->common_ev_ids[INST_IDX] != inst_ev ||
 	    cpu_grp->common_ev_ids[CYC_IDX] != cyc_ev ||
@@ -186,11 +192,37 @@ static inline void read_event_local(struct event_data *event)
 		event->total = total;
 }
 
+static void read_events_local_cpu(unsigned int cpu)
+{
+	struct memlat_cpu_grp *cpu_grp = per_cpu(cpu_grp_p, cpu);
+	struct cpu_data *cpu_data;
+	struct memlat_mon *mon;
+	unsigned int i, mon_idx;
+
+	if (!cpu_grp || !cpumask_test_cpu(cpu, &cpu_grp->cpus))
+		return;
+
+	cpu_data = to_cpu_data(cpu_grp, cpu);
+	for (i = 0; i < NUM_COMMON_EVS; i++)
+		read_event_local(&cpu_data->common_evs[i]);
+
+	for (i = 0; i < cpu_grp->num_mons; i++) {
+		mon = &cpu_grp->mons[i];
+		if (!mon->is_active || !mon->miss_ev ||
+		    !cpumask_test_cpu(cpu, &mon->cpus))
+			continue;
+		mon_idx = cpu - cpumask_first(&mon->cpus);
+		read_event_local(&mon->miss_ev[mon_idx]);
+	}
+}
+
 static void vendor_update_event_cpu_idle_enter(void *data, int *state, struct cpuidle_device *dev)
 {
 	if (!__this_cpu_read(is_on))
 		return;
 
+	/* Snapshot hardware counters before this CPU stops counting in idle. */
+	read_events_local_cpu(raw_smp_processor_id());
 	__this_cpu_write(is_idle, true);
 	__this_cpu_write(cpu_idle_state, *state);
 }
@@ -233,9 +265,9 @@ static void update_counts(struct memlat_cpu_grp *cpu_grp)
 				common_evs[CYC_IDX].last_delta;
 
 		cpu_data->freq = common_evs[CYC_IDX].last_delta / delta;
-		cpu_data->stall_pct = mult_frac(100,
-				common_evs[STALL_IDX].last_delta,
-				common_evs[CYC_IDX].last_delta);
+		cpu_data->stall_pct = common_evs[CYC_IDX].last_delta ?
+			mult_frac(100, common_evs[STALL_IDX].last_delta,
+				  common_evs[CYC_IDX].last_delta) : 0;
 	}
 
 	for (i = 0; i < cpu_grp->num_mons; i++) {
@@ -768,7 +800,7 @@ static int memlat_mon_probe(struct platform_device *pdev)
 
 	if (!memlat_wq)
 		memlat_wq = alloc_workqueue("memlat_wq",
-		  __WQ_LEGACY | WQ_FREEZABLE | WQ_MEM_RECLAIM, 1);
+		  __WQ_LEGACY | WQ_FREEZABLE | WQ_MEM_RECLAIM | WQ_UNBOUND, 1);
 
 	if (!memlat_wq) {
 		dev_err(dev, "Couldn't create memlat workqueue.\n");
@@ -952,4 +984,5 @@ static struct platform_driver arm_memlat_mon_driver = {
 };
 
 module_platform_driver(arm_memlat_mon_driver);
+MODULE_DESCRIPTION("Arm memory latency monitor");
 MODULE_LICENSE("GPL v2");

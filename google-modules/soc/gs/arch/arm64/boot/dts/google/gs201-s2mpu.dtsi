@@ -270,7 +270,7 @@
 		deny-all;
 	};
 
-	s2mpu_alive: s2mpu_alive@018190000 {
+	s2mpu_alive: s2mpu_alive@18190000 {
 		compatible = "google,s2mpu";
 		reg = <0x0 0x18190000 0x10000>;
 		interrupts = <GIC_SPI O_INTERRUPT_S2__SYSMMU_D_APM_ALIVE IRQ_TYPE_LEVEL_HIGH>;

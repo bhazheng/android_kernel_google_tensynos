@@ -273,7 +273,7 @@ static void exynos_wakeup_sys_powerdown(enum sys_powerdown mode, bool early_wake
 		cal_pm_exit(mode);
 }
 
-static int exynos_pm_syscore_suspend(void)
+static int exynos_pm_syscore_suspend(void *data)
 {
 #ifdef CONFIG_CP_PMUCAL
 	if (!exynos_check_cp_status()) {
@@ -316,7 +316,7 @@ static int exynos_pm_syscore_suspend(void)
 	return 0;
 }
 
-static void exynos_pm_syscore_resume(void)
+static void exynos_pm_syscore_resume(void *data)
 {
 	pm_dbg->mifdn_cnt = acpm_get_mifdn_count();
 	pm_info->apdn_cnt = acpm_get_apsocdn_count();
@@ -381,9 +381,13 @@ bool is_test_pcieon_suspend_set(void)
 }
 EXPORT_SYMBOL_GPL(is_test_pcieon_suspend_set);
 
-static struct syscore_ops exynos_pm_syscore_ops = {
+static const struct syscore_ops exynos_pm_syscore_ops = {
 	.suspend	= exynos_pm_syscore_suspend,
 	.resume		= exynos_pm_syscore_resume,
+};
+
+static struct syscore exynos_pm_syscore = {
+	.ops = &exynos_pm_syscore_ops,
 };
 
 #ifdef CONFIG_DEBUG_FS
@@ -678,7 +682,7 @@ static int exynos_pm_drvinit(struct platform_device *pdev)
 
 	parse_dt_wakeup_stat_names(dev, np);
 
-	register_syscore_ops(&exynos_pm_syscore_ops);
+	register_syscore(&exynos_pm_syscore);
 	register_pm_notifier(&exynos_pm_notifier_block);
 #ifdef CONFIG_DEBUG_FS
 	exynos_pm_debugfs_init();
@@ -699,7 +703,14 @@ static const struct platform_device_id exynos_pm_ids[] = {
 	{ }
 };
 
+static void exynos_pm_remove(struct platform_device *pdev)
+{
+	unregister_pm_notifier(&exynos_pm_notifier_block);
+	unregister_syscore(&exynos_pm_syscore);
+}
+
 static struct platform_driver exynos_pm_driver = {
+	.remove = exynos_pm_remove,
 	.driver = {
 		.name = "exynos-pm",
 		.of_match_table = of_exynos_pm_match,
@@ -720,4 +731,5 @@ static void exynos_pm_exit(void)
 }
 module_exit(exynos_pm_exit);
 
+MODULE_DESCRIPTION("Exynos system power management");
 MODULE_LICENSE("GPL");

@@ -67,13 +67,13 @@ static ssize_t coredump_store(struct device *dev, struct device_attribute *attr,
 	int length;
 	char *reason;
 	static time64_t last_trigger_time;
-	struct sscd_segment seg;
+	struct sscd_segment seg = {};
 	time64_t trigger_time = ktime_get_seconds();
 	struct spi_device *spi = to_spi_device(dev);
 	struct bcm_spi_priv *priv = spi_get_drvdata(spi);
 	struct sscd_platform_data *pdata = dev_get_platdata(&priv->sscd_dev.dev);
 
-	if (pdata->sscd_report)
+	if (!pdata || !pdata->sscd_report)
 		return -EPIPE;
 
 	/* Ignore the trigger time less than 30 seconds */
@@ -463,6 +463,16 @@ static ssize_t bcm_spi_read(
 	return rd_size;
 }
 
+static void bcm_spi_queue_rxtx(struct bcm_spi_priv *priv)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&priv->irq_lock, flags);
+	if (!atomic_read(&priv->suspending) && priv->serial_wq)
+		queue_work(priv->serial_wq, &priv->rxtx_work);
+	spin_unlock_irqrestore(&priv->irq_lock, flags);
+}
+
 static ssize_t bcm_spi_write(
 		struct file *filp, const char __user *buf,
 		size_t size, loff_t *ppos)
@@ -499,9 +509,7 @@ static ssize_t bcm_spi_write(
 	 * kick start rxtx thread
 	 * we don't want to queue work in suspending and shutdown
 	 */
-	if (!atomic_read(&priv->suspending))
-		queue_work(priv->serial_wq,
-				(struct work_struct *)&priv->rxtx_work);
+	bcm_spi_queue_rxtx(priv);
 
 #ifdef DEBUG_1HZ_STAT
 	bbd_update_stat(priv->bbd, STAT_TX_LHD, wr_size);
@@ -541,7 +549,7 @@ static const struct file_operations bcm_spi_fops = {
 
 /* Misc. functions */
 
-unsigned long bcm_clock_get_ms(void)
+static unsigned long bcm_clock_get_ms(void)
 {
 	struct timespec64 t;
 	unsigned long now;
@@ -555,7 +563,7 @@ unsigned long bcm_clock_get_ms(void)
 	return now - init_time;
 }
 
-void wait1secDelay(unsigned int count)
+static void wait1secDelay(unsigned int count)
 {
 	if (count <= 100)
 		usleep_range(1000, 2000);
@@ -1207,9 +1215,7 @@ static irqreturn_t bcm_irq_handler(int irq, void *pdata)
 	spin_unlock(&priv->irq_lock);
 
 	/* we don't want to queue work in suspending and shutdown */
-	if (!atomic_read(&priv->suspending))
-		queue_work(priv->serial_wq,
-			(struct work_struct *)&priv->rxtx_work);
+	bcm_spi_queue_rxtx(priv);
 
 	return IRQ_HANDLED;
 }
@@ -1315,27 +1321,33 @@ static int bcm_spi_resume(struct device *dev)
 	return 0;
 }
 
+static void bcm_spi_stop_queue(struct bcm_spi_priv *priv)
+{
+	struct workqueue_struct *wq;
+	unsigned long flags;
+
+	spin_lock_irqsave(&priv->irq_lock, flags);
+	atomic_set(&priv->suspending, 1);
+	if (atomic_xchg(&priv->irq_enabled, 0))
+		disable_irq_nosync(priv->spi->irq);
+	wq = priv->serial_wq;
+	priv->serial_wq = NULL;
+	spin_unlock_irqrestore(&priv->irq_lock, flags);
+
+	synchronize_irq(priv->spi->irq);
+	if (wq)
+		destroy_workqueue(wq);
+}
+
 static void bcm_spi_shutdown(struct spi_device *spi)
 {
 	struct bcm_spi_priv *priv = spi_get_drvdata(spi);
-	unsigned long flags;
 
 #ifdef CONFIG_TRANSFER_STAT
 	bcm_ssi_print_trans_stat(priv);
 #endif
 
-	atomic_set(&priv->suspending, 1);
-
-	/* Disable irq */
-	spin_lock_irqsave(&priv->irq_lock, flags);
-	if (atomic_xchg(&priv->irq_enabled, 0))
-		disable_irq_nosync(spi->irq);
-
-	spin_unlock_irqrestore(&priv->irq_lock, flags);
-
-	flush_workqueue(priv->serial_wq);
-	destroy_workqueue(priv->serial_wq);
-	priv->serial_wq = NULL;
+	bcm_spi_stop_queue(priv);
 }
 
 static int bcm_spi_probe(struct spi_device *spi)
@@ -1469,30 +1481,8 @@ static int bcm_spi_probe(struct spi_device *spi)
 	priv->misc.name = "ttyBCM";
 	priv->misc.fops = &bcm_spi_fops;
 
-	ret = misc_register(&priv->misc);
-	if (ret) {
-		dev_err(&spi->dev, "Failed to register bcm_gps_spi's misc dev. err=%d\n", ret);
-		goto free_wq;
-	}
-
 	/* Set driver data */
 	spi_set_drvdata(spi, priv);
-
-	/* Register ssrdump platform */
-	priv->sscd_dev = (struct platform_device){
-		.name            = DEVICE_NAME,
-		.driver_override = SSCD_NAME,
-		.id              = -1,
-		.dev             = {
-			.platform_data = &priv->sscd_pdata,
-			.release       = sscd_release,
-			},
-	};
-
-	platform_device_register(&priv->sscd_dev);
-
-	if (device_create_file(&spi->dev, &dev_attr_coredump))
-		dev_err(&spi->dev, "Unable to create sysfs coredump entry");
 
 	/* Init - miscdev stuff */
 	init_waitqueue_head(&priv->poll_wait);
@@ -1521,26 +1511,56 @@ static int bcm_spi_probe(struct spi_device *spi)
 	if (priv->bbd == NULL)
 		goto free_wq;
 
-	if (device_create_file(&priv->spi->dev, &dev_attr_nstandby))
-		dev_err(&spi->dev, "Unable to create sysfs 4775 nstandby entry");
-
-	if (device_create_file(&priv->spi->dev, &dev_attr_sspmcureq))
-		dev_err(&spi->dev, "Unable to create sysfs 4775 sspmcureq entry");
-
 	/* Request IRQ */
 	ret = devm_request_irq(&spi->dev, spi->irq, bcm_irq_handler,
 			IRQF_TRIGGER_HIGH | IRQF_NO_AUTOEN, "ttyBCM", priv);
 	if (ret) {
 		dev_err(&spi->dev, "Failed to register BCM477x SPI TTY IRQ %d.\n",
 				spi->irq);
-		goto free_wq;
+		goto free_bbd;
 	}
+
+	ret = misc_register(&priv->misc);
+	if (ret) {
+		dev_err(&spi->dev, "Failed to register bcm_gps_spi's misc dev. err=%d\n", ret);
+		goto free_bbd;
+	}
+
+	/* Register ssrdump platform */
+	priv->sscd_dev = (struct platform_device){
+		.name            = DEVICE_NAME,
+		.id              = -1,
+		.dev             = {
+			.platform_data = &priv->sscd_pdata,
+			.release       = sscd_release,
+			},
+	};
+
+	device_initialize(&priv->sscd_dev.dev);
+	if (device_set_driver_override(&priv->sscd_dev.dev, SSCD_NAME) ||
+	    platform_device_add(&priv->sscd_dev)) {
+		put_device(&priv->sscd_dev.dev);
+		dev_warn(&spi->dev, "Failed to register GPS coredump device\n");
+	} else {
+		priv->sscd_registered = true;
+	}
+
+	if (priv->sscd_registered && device_create_file(&spi->dev, &dev_attr_coredump))
+		dev_err(&spi->dev, "Unable to create sysfs coredump entry");
+
+	if (device_create_file(&priv->spi->dev, &dev_attr_nstandby))
+		dev_err(&spi->dev, "Unable to create sysfs 4775 nstandby entry");
+
+	if (device_create_file(&priv->spi->dev, &dev_attr_sspmcureq))
+		dev_err(&spi->dev, "Unable to create sysfs 4775 sspmcureq entry");
 
 	dev_info(&spi->dev, "Probe OK. ssp-host-req=%d, irq=%d, priv=0x%pK\n",
 			host_req, spi->irq, priv);
 
 	return 0;
 
+free_bbd:
+	bbd_exit(priv->bbd);
 free_wq:
 	if (priv->serial_wq)
 		destroy_workqueue(priv->serial_wq);
@@ -1552,34 +1572,24 @@ err_exit:
 static void bcm_spi_remove(struct spi_device *spi)
 {
 	struct bcm_spi_priv *priv = spi_get_drvdata(spi);
-	unsigned long flags;
 
-	atomic_set(&priv->suspending, 1);
+	misc_deregister(&priv->misc);
+	device_remove_file(&spi->dev, &dev_attr_nstandby);
+	device_remove_file(&spi->dev, &dev_attr_sspmcureq);
+	if (priv->sscd_registered)
+		device_remove_file(&spi->dev, &dev_attr_coredump);
 
-	/* Disable irq */
-	spin_lock_irqsave(&priv->irq_lock, flags);
-	if (atomic_xchg(&priv->irq_enabled, 0))
-		disable_irq_nosync(spi->irq);
-
-	spin_unlock_irqrestore(&priv->irq_lock, flags);
-
-	/* Flush work */
-	flush_workqueue(priv->serial_wq);
-	destroy_workqueue(priv->serial_wq);
+	bcm_spi_stop_queue(priv);
 	if (priv->ts_pinctrl) {
 		if (gps_pinctrl_select(priv, false) < 0)
 			dev_err(&priv->spi->dev, "Cannot get idle pinctrl state\n");
 	}
 
 	/* Free everything */
-	bbd_exit(&spi->dev);
+	bbd_exit(priv->bbd);
 
-	/* Clean ssr dump driver */
-	platform_device_unregister(&priv->sscd_dev);
-
-	device_remove_file(&priv->spi->dev, &dev_attr_nstandby);
-	device_remove_file(&priv->spi->dev, &dev_attr_sspmcureq);
-	device_remove_file(&priv->spi->dev, &dev_attr_coredump);
+	if (priv->sscd_registered)
+		platform_device_unregister(&priv->sscd_dev);
 }
 
 static const struct spi_device_id bcm_spi_id[] = {

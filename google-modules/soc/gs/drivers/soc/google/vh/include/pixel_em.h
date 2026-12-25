@@ -8,6 +8,8 @@
 #ifndef __PIXEL_EM_H__
 #define __PIXEL_EM_H__
 
+void update_thermal_freq_cap(unsigned int cpu);
+
 #if IS_ENABLED(CONFIG_PIXEL_EM)
 
 struct pixel_em_opp {

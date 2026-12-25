@@ -22,6 +22,7 @@
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
 #include <linux/of.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/regmap.h>
 #include <linux/thermal.h>
@@ -831,7 +832,7 @@ static void max77759_set_pogo_ovp_en(struct max77759_usecase_data *uc_data,
 		return;
 
 	/* turn on/off pogo_ovp_en */
-	gpio_set_value_cansleep(uc_data->pogo_ovp_en, enabled ?
+	gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_ovp_en), enabled ?
 				!uc_data->pogo_ovp_en_act_low :
 				uc_data->pogo_ovp_en_act_low);
 }
@@ -892,7 +893,7 @@ static int max77759_set_insel(struct max77759_chgr_data *data,
 		insel_value &= ~MAX77759_CHG_CNFG_12_WCINSEL;
 		/* turn off pogo_ovp */
 		if (uc_data->pogo_ovp_en > 0)
-			gpio_set_value_cansleep(uc_data->pogo_ovp_en, uc_data->pogo_ovp_en_act_low);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_ovp_en), uc_data->pogo_ovp_en_act_low);
 	} else if (cb_data->pogo_vin && !cb_data->wlcin_off) {
 		/* always disable USB when Dock is present */
 		insel_value &= ~MAX77759_CHG_CNFG_12_CHGINSEL;
@@ -1134,7 +1135,7 @@ static int max77759_mode_callback(struct gvotable_election *el,
 
 				/* Force to reset the FCCM mode to disable */
 				if (data->uc_data.ext_bst_mode > 0)
-					gpio_set_value_cansleep(data->uc_data.ext_bst_mode, 0);
+					gpiod_set_raw_value_cansleep(gpio_to_desc(data->uc_data.ext_bst_mode), 0);
 				__pm_relax(data->otg_fccm_wake_lock);
 			}
 		}
@@ -1731,7 +1732,7 @@ static int max77759_gpio_get(struct gpio_chip *chip, unsigned int offset)
 	return 0;
 }
 
-static void max77759_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+static int max77759_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
 {
 	struct max77759_chgr_data *data = gpiochip_get_data(chip);
 	int ret = 0;
@@ -1751,6 +1752,8 @@ static void max77759_gpio_set(struct gpio_chip *chip, unsigned int offset, int v
 		dev_err(data->dev, "GPIO %d: value=%d ret:%d\n", offset, value, ret);
 	else
 		dev_dbg(data->dev, "GPIO %d: value=%d ret:%d\n", offset, value, ret);
+
+	return ret;
 }
 
 static void max77759_gpio_init(struct max77759_chgr_data *data)
@@ -2045,7 +2048,7 @@ static int max77759_init_wcin_psy(struct max77759_chgr_data *data)
 	int ret;
 
 	wcin_cfg.drv_data = data;
-	wcin_cfg.of_node = dev->of_node;
+	wcin_cfg.fwnode = of_fwnode_handle(dev->of_node);
 
 	if (of_property_read_bool(dev->of_node, "max77759,dc-psy-type-wireless"))
 		max77759_wcin_psy_desc.psy_dsc.type = POWER_SUPPLY_TYPE_WIRELESS;
@@ -3187,10 +3190,10 @@ static void max77759_otg_fccm_worker(struct work_struct *work)
 
 	if (vbatt > data->otg_fccm_vbatt_upperbd && !gpio_en) {
 		dev_info(data->dev, "enable fccm mode.\n");
-		gpio_set_value_cansleep(data->uc_data.ext_bst_mode, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(data->uc_data.ext_bst_mode), 1);
 	} else if (vbatt < data->otg_fccm_vbatt_lowerbd && gpio_en) {
 		dev_info(data->dev, "disable fccm mode.\n");
-		gpio_set_value_cansleep(data->uc_data.ext_bst_mode, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(data->uc_data.ext_bst_mode), 0);
 	}
 
 	schedule_delayed_work(&data->otg_fccm_worker, msecs_to_jiffies(30000));
@@ -3362,10 +3365,10 @@ static int max77759_charger_probe(struct i2c_client *client)
 #if IS_ENABLED(CONFIG_GPIOLIB)
 	max77759_gpio_init(data);
 	data->gpio.parent = &client->dev;
-	dn = of_find_node_by_name(client->dev.of_node, data->gpio.label);
+	dn = of_find_node_by_name(of_node_get(client->dev.of_node), data->gpio.label);
 	if (!dn)
 		dev_err(&client->dev, "Failed to find %s DT node\n", data->gpio.label);
-	data->gpio.fwnode = of_node_to_fwnode(dn);
+	data->gpio.fwnode = of_fwnode_handle(dn);
 
 	ret = devm_gpiochip_add_data(&client->dev, &data->gpio, data);
 	dev_info(&client->dev, "%d GPIOs registered ret: %d\n", data->gpio.ngpio, ret);
@@ -3468,7 +3471,7 @@ static int max77759_charger_pm_resume(struct device *dev)
 	pm_runtime_put_sync(data->dev);
 
 	if ((data->otg_fccm_reset) && (data->otg_changed))
-		mod_delayed_work(system_wq, &data->otg_fccm_worker, 0);
+		mod_delayed_work(system_percpu_wq, &data->otg_fccm_worker, 0);
 
 	return 0;
 }

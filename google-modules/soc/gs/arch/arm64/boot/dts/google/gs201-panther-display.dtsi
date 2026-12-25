@@ -7,7 +7,7 @@
  */
 
 &drmdsim0 {
-	sdc_s6e3fc3_p10: panel@0 {
+	sdc_s6e3fc3_p10: panel-0 {
 		compatible = "samsung,s6e3fc3-p10";
 		label = "sdc-s6e3fc3-p10";
 		channel = <0>;
@@ -18,7 +18,7 @@
 		vddi-supply = <&s_bucka_reg>;
 		touch = <&spitouch>;
 	};
-	panel@1 {
+	panel-1 {
 		compatible = "samsung,emul";
 		label = "samsung-emul";
 		channel = <0>;

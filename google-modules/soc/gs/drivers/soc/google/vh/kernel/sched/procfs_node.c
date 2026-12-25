@@ -21,6 +21,7 @@
 #include <trace/events/power.h>
 
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 #include "sched_events.h"
 
 #if IS_ENABLED(CONFIG_UCLAMP_STATS)
@@ -47,30 +48,16 @@ static struct idle_inject_device *iidev_l;
 static struct idle_inject_device *iidev_m;
 static struct idle_inject_device *iidev_b;
 
-extern void initialize_vendor_group_property(void);
-
-extern struct vendor_group_property *get_vendor_group_property(enum vendor_group group);
-
-extern void vh_sched_setscheduler_uclamp_pixel_mod(void *data, struct task_struct *tsk,
-		int clamp_id, unsigned int value);
-
 #if IS_ENABLED(CONFIG_USE_VENDOR_GROUP_UTIL)
 int __read_mostly vendor_sched_ug_bg_auto_prio = THREAD_PRIORITY_BACKGROUND;
 
-extern void migrate_vendor_group_util(struct task_struct *p, unsigned int old, unsigned int new);
-extern struct vendor_util_group_property *get_vendor_util_group_property(
-	enum utilization_group group);
 #endif
-
-extern void update_task_prio(struct task_struct *p, struct vendor_task_struct *vp, bool val);
 
 static void apply_uclamp_change(enum vendor_group group, enum uclamp_id clamp_id);
 
 struct uclamp_se uclamp_default[UCLAMP_CNT];
 unsigned int pmu_poll_time_ms = 10;
 bool pmu_poll_enabled;
-extern int pmu_poll_enable(void);
-extern void pmu_poll_disable(void);
 
 extern unsigned int sysctl_sched_uclamp_min_filter_us;
 extern unsigned int sysctl_sched_uclamp_max_filter_divider;
@@ -78,7 +65,6 @@ extern unsigned int sysctl_sched_uclamp_max_filter_divider;
 extern char priority_task_name[LIB_PATH_LENGTH];
 extern spinlock_t priority_task_name_lock;
 
-extern int set_prefer_idle_task_name(void);
 extern char prefer_idle_task_name[LIB_PATH_LENGTH];
 extern spinlock_t prefer_idle_task_name_lock;
 
@@ -449,7 +435,6 @@ enum vendor_procfs_type {
 			return count;							      \
 		}									      \
 		PROC_OPS_RW(__grp##_##__attr);
-
 
 #define UTILIZATION_GROUP_UCLAMP_ATTRIBUTE(__grp, __attr, __ug, __cid)			      \
 		static int __grp##_##__attr##_show(struct seq_file *m, void *v) 	\
@@ -2606,7 +2591,7 @@ static int enable_hrtick_show(struct seq_file *m, void *v)
 {
 	bool enabled;
 
-	enabled = static_key_enabled(&sched_feat_keys[__SCHED_FEAT_HRTICK]);
+	enabled = sched_feat(HRTICK);
 	seq_printf(m, "%d\n", enabled);
 	return 0;
 }
@@ -2630,10 +2615,10 @@ static ssize_t enable_hrtick_store(struct file *filp,
 
 	if (!val) {
 		sysctl_sched_features &= ~(1UL << __SCHED_FEAT_HRTICK);
-		static_key_disable(&sched_feat_keys[__SCHED_FEAT_HRTICK]);
+		static_key_disable(&sched_feat_keys[__SCHED_FEAT_HRTICK].key_true.key);
 	} else {
 		sysctl_sched_features |= 1UL << __SCHED_FEAT_HRTICK;
-		static_key_enable(&sched_feat_keys[__SCHED_FEAT_HRTICK]);
+		static_key_enable(&sched_feat_keys[__SCHED_FEAT_HRTICK].key_false.key);
 	}
 
 	return count;
@@ -2770,11 +2755,6 @@ static ssize_t sched_lib_mask_in_store(struct file *filp,
 }
 
 PROC_OPS_RW(sched_lib_mask_in);
-
-extern ssize_t sched_lib_name_store(struct file *filp,
-				const char __user *ubuffer, size_t count,
-				loff_t *ppos);
-extern int sched_lib_name_show(struct seq_file *m, void *v);
 
 PROC_OPS_RW(sched_lib_name);
 
@@ -3225,7 +3205,7 @@ static ssize_t cpu_skip_mask_store(struct file *filp,
 }
 PROC_OPS_RW(cpu_skip_mask);
 
-int priority_task_name_show(struct seq_file *m, void *v)
+static int priority_task_name_show(struct seq_file *m, void *v)
 {
 	unsigned long irqflags;
 
@@ -3238,7 +3218,7 @@ int priority_task_name_show(struct seq_file *m, void *v)
 /*
  * Accept multiple partial task names with comma separated
  */
-ssize_t priority_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
+static ssize_t priority_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
 				 loff_t *ppos)
 {
 	char tmp[sizeof(priority_task_name)];
@@ -3289,7 +3269,7 @@ static ssize_t priority_task_boost_value_store(struct file *filp, const char __u
 }
 PROC_OPS_RW(priority_task_boost_value);
 
-int prefer_idle_task_name_show(struct seq_file *m, void *v)
+static int prefer_idle_task_name_show(struct seq_file *m, void *v)
 {
 
 	spin_lock(&prefer_idle_task_name_lock);
@@ -3301,7 +3281,7 @@ int prefer_idle_task_name_show(struct seq_file *m, void *v)
 /*
  * Accept multiple partial task names with comma separated
  */
-ssize_t prefer_idle_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
+static ssize_t prefer_idle_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
 				 loff_t *ppos)
 {
 	char tmp[sizeof(prefer_idle_task_name)];
@@ -3433,7 +3413,7 @@ static ssize_t check_tgid_type_store(struct file *filp,
 }
 PROC_OPS_WO(check_tgid_type);
 
-int boost_at_fork_task_name_show(struct seq_file *m, void *v)
+static int boost_at_fork_task_name_show(struct seq_file *m, void *v)
 {
 	unsigned long irqflags;
 
@@ -3446,7 +3426,7 @@ int boost_at_fork_task_name_show(struct seq_file *m, void *v)
 /*
  * Accepts a single value only.
  */
-ssize_t boost_at_fork_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
+static ssize_t boost_at_fork_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
 				 loff_t *ppos)
 {
 	char tmp[sizeof(boost_at_fork_task_name)];
@@ -3696,7 +3676,6 @@ static struct pentry entries[] = {
 	PROC_ENTRY(check_tgid_type),
 };
 
-
 int create_procfs_node(void)
 {
 	int i;
@@ -3806,4 +3785,4 @@ out:
 	return -ENOMEM;
 }
 
-MODULE_IMPORT_NS(IDLE_INJECT);
+MODULE_IMPORT_NS("IDLE_INJECT");

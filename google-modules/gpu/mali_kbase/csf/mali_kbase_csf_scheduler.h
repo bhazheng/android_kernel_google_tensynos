@@ -653,8 +653,9 @@ static inline void kbase_csf_scheduler_complete_protm_event(struct kbase_device 
 	atomic_set(&pages_defer_ctrl->protm_event_id, cur_seq_nr << CSF_SCHED_PROTM_EVENT_NR_FLAGS);
 	if (pages_defer_ctrl->do_defer) {
 		wake_up_all(&pages_defer_ctrl->pools_term_wq);
-		queue_work(pages_defer_ctrl->mem_pools_op_workq,
-			   &pages_defer_ctrl->mem_pools_op_work);
+		if (pages_defer_ctrl->mem_pools_op_workq)
+			queue_work(pages_defer_ctrl->mem_pools_op_workq,
+				   &pages_defer_ctrl->mem_pools_op_work);
 	}
 }
 

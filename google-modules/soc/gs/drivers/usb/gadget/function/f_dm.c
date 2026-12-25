@@ -501,4 +501,5 @@ static struct usb_function *dm_alloc(struct usb_function_instance *fi)
 }
 
 DECLARE_USB_FUNCTION_INIT(dm, dm_alloc_inst, dm_alloc);
+MODULE_DESCRIPTION("USB diagnostic monitor gadget function");
 MODULE_LICENSE("GPL");

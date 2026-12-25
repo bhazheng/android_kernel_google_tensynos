@@ -33,6 +33,7 @@
 #include <linux/shm_ipc.h>
 
 #include "modem_prj.h"
+#include "modem_variation.h"
 #include "modem_utils.h"
 #include "modem_ctrl.h"
 #include "link_device.h"
@@ -391,7 +392,7 @@ static irqreturn_t cp_active_handler(int irq, void *data)
 				cp_state_str(mc->phone_state), cp_active);
 
 	if (timer_pending(&mld->crash_ack_timer))
-		del_timer(&mld->crash_ack_timer);
+		timer_delete(&mld->crash_ack_timer);
 
 	mif_stop_logging();
 
@@ -1199,7 +1200,7 @@ static int silent_reset_cp(struct modem_ctl *mc)
 
 	/* 2cp dump WA */
 	if (timer_pending(&mld->crash_ack_timer))
-		del_timer(&mld->crash_ack_timer);
+		timer_delete(&mld->crash_ack_timer);
 	atomic_set(&mld->forced_cp_crash, 0);
 
 	mif_info("Set link mode to LINK_MODE_BOOT.\n");
@@ -1342,7 +1343,7 @@ static int start_normal_boot(struct modem_ctl *mc)
 
 	/* 2cp dump WA */
 	if (timer_pending(&mld->crash_ack_timer))
-		del_timer(&mld->crash_ack_timer);
+		timer_delete(&mld->crash_ack_timer);
 	atomic_set(&mld->forced_cp_crash, 0);
 
 	mif_info("Set link mode to LINK_MODE_BOOT.\n");
@@ -1560,7 +1561,7 @@ static int s5100_force_crash_exit_ext_reason(const char *buf)
 	struct link_device *ld = get_current_link(g_mc->bootd);
 
 	if (strlen(buf) > 0)
-		strncpy(ld->crash_reason.string, buf, CP_CRASH_INFO_SIZE);
+		strscpy_pad(ld->crash_reason.string, buf, CP_CRASH_INFO_SIZE);
 
 	return s5100_force_crash_exit_ext(CRASH_REASON_MIF_FORCED);
 }
@@ -1573,7 +1574,7 @@ static int s5100_force_crash_notifier(struct notifier_block *nb,
 	return s5100_force_crash_exit_ext_reason(buf);
 }
 
-int s5100_send_panic_noti_ext(void)
+static int s5100_send_panic_noti_ext(void)
 {
 	struct modem_data *modem;
 

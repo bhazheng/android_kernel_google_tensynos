@@ -1402,7 +1402,7 @@ static int gcpm_chg_select_logic(struct gcpm_drv *gcpm)
 
 		dc_done = gcpm_taper_step(gcpm, dc_iin, gcpm->taper_step - 1);
 		if (!dc_done) {
-			mod_delayed_work(system_wq, &gcpm->select_work, interval);
+			mod_delayed_work(system_percpu_wq, &gcpm->select_work, interval);
 			gcpm->taper_step -= 1;
 			gcpm->taper_step_used = true;
 		}
@@ -1477,7 +1477,7 @@ static int gcpm_chg_select_logic(struct gcpm_drv *gcpm)
 		pr_debug("%s: DC schedule pps_work in %ds\n", __func__,
 			 schedule_pps_interval / 1000);
 
-		mod_delayed_work(system_wq, &gcpm->pps_work,
+		mod_delayed_work(system_percpu_wq, &gcpm->pps_work,
 				 msecs_to_jiffies(schedule_pps_interval));
 	}
 
@@ -1503,7 +1503,7 @@ static void gcpm_chg_select_work(struct work_struct *work)
 	if (ret == -EAGAIN) {
 		const int interval = 5; /* 5 seconds */
 
-		mod_delayed_work(system_wq, &gcpm->select_work,
+		mod_delayed_work(system_percpu_wq, &gcpm->select_work,
 				 msecs_to_jiffies(interval * 1000));
 	}
 
@@ -1710,7 +1710,7 @@ static void gcpm_pps_wlc_dc_work(struct work_struct *work)
 		/* something is changed: kick the revert to default */
 		index = gcpm_chg_select(gcpm);
 		if (index != gcpm->dc_index)
-			mod_delayed_work(system_wq, &gcpm->select_work, 0);
+			mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
 
 		/* ->pps_index valid: set/ping source to DC, ping watchdog */
 		ret = GPSY_SET_PROP(dc_psy, GBMS_PROP_CHARGING_ENABLED,
@@ -1944,7 +1944,7 @@ static int gcpm_dc_fcc_callback(struct gvotable_election *el,
 	 * gcpm_chg_select_by_demand().
 	 */
 	if (applied || changed)
-		mod_delayed_work(system_wq, &gcpm->select_work,
+		mod_delayed_work(system_percpu_wq, &gcpm->select_work,
 				 msecs_to_jiffies(DC_ENABLE_DELAY_MS));
 
 	mutex_unlock(&gcpm->chg_psy_lock);
@@ -1960,7 +1960,7 @@ static int gcpm_dc_chg_avail_callback(struct gvotable_election *el,
 	if (!gcpm->init_complete)
 		return 0;
 
-	mod_delayed_work(system_wq, &gcpm->select_work, 0);
+	mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
 	pr_debug("DC_CHG_AVAIL: dc_avail=%d, reason=%s\n", dc_chg_avail, reason);
 
 	return 0;
@@ -2036,7 +2036,7 @@ static int gcpm_set_active_charger(struct gcpm_drv *gcpm,
 			const int interval = 5; /* seconds */
 
 			/* let the setting go through but */
-			mod_delayed_work(system_wq, &gcpm->select_work,
+			mod_delayed_work(system_percpu_wq, &gcpm->select_work,
 					msecs_to_jiffies(interval * 1000));
 		}
 
@@ -2513,7 +2513,7 @@ static int gcpm_psy_changed(struct notifier_block *nb, unsigned long action,
 
 	/* should tickle the PPS loop only when is running */
 	if (tickle_pps_work)
-		mod_delayed_work(system_wq, &gcpm->pps_work, 0);
+		mod_delayed_work(system_percpu_wq, &gcpm->pps_work, 0);
 
 	return NOTIFY_OK;
 }
@@ -3229,6 +3229,7 @@ static int mdis_tdev_register(const char *of_name, const char *tcd_name,
 	}
 
 	ctdev->tcd = thermal_of_cooling_device_register(cooling_node,
+							0,
 							tcd_name,
 							ctdev,
 							ops);
@@ -3475,7 +3476,7 @@ static int gcpm_mdis_callback(struct gvotable_election *el, const char *reason,
 			const int interval = 5; /* seconds */
 
 			/* let the setting go through but */
-			mod_delayed_work(system_wq, &gcpm->select_work,
+			mod_delayed_work(system_percpu_wq, &gcpm->select_work,
 					 msecs_to_jiffies(interval * 1000));
 		}
 	}
@@ -3523,7 +3524,7 @@ static int gcpm_fcc_callback(struct gvotable_election *el, const char *reason,
 	if (cp_min != -1 && limit <= cp_min) {
 		pr_debug("MSC_GCPM_FCC: limit=%d reason=%s cpmin=%d trigger select\n",
 			 limit, reason, cp_min);
-		mod_delayed_work(system_wq, &gcpm->select_work, 0);
+		mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
 		return 0;
 	}
 
@@ -3544,7 +3545,7 @@ static int gcpm_fcc_callback(struct gvotable_election *el, const char *reason,
 	if (ret == -EAGAIN) {
 		gcpm->fcc_retries = GCPM_FCC_RETRIES;
 		gcpm->fcc_retry_limit = limit;
-		mod_delayed_work(system_wq, &gcpm->fcc_retry_work, GCPM_FCC_RETRY_INTERVAL);
+		mod_delayed_work(system_percpu_wq, &gcpm->fcc_retry_work, GCPM_FCC_RETRY_INTERVAL);
 	}
 
 	pr_debug("MSC_GCPM_FCC: applied new cp_limit=%d cp_min=%d ret=%d\n",
@@ -3738,8 +3739,11 @@ static void gcpm_init_work(struct work_struct *work)
 			/* PPS charging: needs an APDO */
 			ret = pps_init(&gcpm->tcpm_pps_data, gcpm->device,
 				       gcpm->tcpm_psy, "wired-pps");
-			if (ret == 0 && gcpm->debug_entry)
-				pps_init_fs(&gcpm->tcpm_pps_data, gcpm->debug_entry);
+			if (ret == 0 && gcpm->debug_entry) {
+				struct dentry *de = debugfs_create_dir("wired-pps", gcpm->debug_entry);
+				if (!IS_ERR_OR_NULL(de))
+					pps_init_fs(&gcpm->tcpm_pps_data, de);
+			}
 			if (ret < 0) {
 				pr_err("PPS init failure for %s (%d)\n",
 				       name, ret);
@@ -3776,8 +3780,11 @@ static void gcpm_init_work(struct work_struct *work)
 			/* PPS charging: needs an APDO */
 			ret = pps_init(&gcpm->wlc_pps_data, gcpm->device,
 					gcpm->wlc_dc_psy, "wireless-pps");
-			if (ret == 0 && gcpm->debug_entry)
-				pps_init_fs(&gcpm->wlc_pps_data, gcpm->debug_entry);
+			if (ret == 0 && gcpm->debug_entry) {
+				struct dentry *de = debugfs_create_dir("wireless-pps", gcpm->debug_entry);
+				if (!IS_ERR_OR_NULL(de))
+					pps_init_fs(&gcpm->wlc_pps_data, de);
+			}
 			if (ret < 0) {
 				pr_err("PPS init failure for %s (%d)\n",
 				       name, ret);
@@ -3865,7 +3872,7 @@ static void gcpm_init_work(struct work_struct *work)
 	mutex_unlock(&gcpm->chg_psy_lock);
 
 	/* might run along set_property() */
-	mod_delayed_work(system_wq, &gcpm->select_work, 0);
+	mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
 }
 
 static void gcpm_fcc_retry_work(struct work_struct *work)
@@ -3929,7 +3936,7 @@ static int gcpm_debug_set_active(void *data, u64 val)
 
 	mutex_lock(&gcpm->chg_psy_lock);
 	gcpm->force_active = intval;
-	mod_delayed_work(system_wq, &gcpm->select_work, 0);
+	mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
 	mutex_unlock(&gcpm->chg_psy_lock);
 
 	return 0;
@@ -3995,7 +4002,7 @@ static int gcpm_debug_pps_stage_set(void *data, u64 val)
 	if (pps_data)
 		pps_data->stage = intval;
 	gcpm->force_pps = !pps_is_disabled(intval);
-	mod_delayed_work(system_wq, &gcpm->pps_work, 0);
+	mod_delayed_work(system_percpu_wq, &gcpm->pps_work, 0);
 	mutex_unlock(&gcpm->chg_psy_lock);
 
 	return 0;
@@ -4024,7 +4031,7 @@ static int gcpm_debug_dc_state_set(void *data, u64 val)
 
 	mutex_lock(&gcpm->chg_psy_lock);
 	gcpm->dc_state = intval;
-	mod_delayed_work(system_wq, &gcpm->select_work, 0);
+	mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
 	mutex_unlock(&gcpm->chg_psy_lock);
 
 	return 0;
@@ -4054,7 +4061,7 @@ static int gcpm_debug_taper_ctl_set(void *data, u64 val)
 	/* ta_check set when taper control changes value */
 	ta_check = gcpm_taper_ctl(gcpm, val);
 	if (ta_check)
-		mod_delayed_work(system_wq, &gcpm->select_work, 0);
+		mod_delayed_work(system_percpu_wq, &gcpm->select_work, 0);
 	mutex_unlock(&gcpm->chg_psy_lock);
 	return 0;
 }
@@ -4681,7 +4688,7 @@ static int google_cpm_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, gcpm);
 
 	psy_cfg.drv_data = gcpm;
-	psy_cfg.of_node = pdev->dev.of_node;
+	psy_cfg.fwnode = of_fwnode_handle(pdev->dev.of_node);
 	gcpm->psy = devm_power_supply_register(gcpm->device,
 					       &gcpm_psy_desc.psy_dsc,
 					       &psy_cfg);
@@ -4703,7 +4710,7 @@ static int google_cpm_probe(struct platform_device *pdev)
 
 	/* gcpm_pps_psy_cfg.of_node is used to find out the snk_pdos */
 	gcpm_pps_psy_cfg.drv_data = gcpm;
-	gcpm_pps_psy_cfg.of_node = pdev->dev.of_node;
+	gcpm_pps_psy_cfg.fwnode = of_fwnode_handle(pdev->dev.of_node);
 	gcpm->pps_psy = devm_power_supply_register(gcpm->device,
 						   &gcpm_pps_psy_desc,
 						   &gcpm_pps_psy_cfg);

@@ -952,4 +952,5 @@ static int exynos_pm_qos_power_init(void)
 }
 late_initcall(exynos_pm_qos_power_init);
 
+MODULE_DESCRIPTION("Exynos power management quality of service");
 MODULE_LICENSE("GPL");

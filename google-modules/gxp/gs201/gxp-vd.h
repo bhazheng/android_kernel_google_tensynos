@@ -136,8 +136,8 @@ struct gxp_virtual_device {
 	/* A constant ID assigned after VD is allocated. For debug only. */
 	int vdid;
 	struct gcip_image_config_parser cfg_parser;
-	/* Protects @dma_fence_list. */
-	struct mutex fence_list_lock;
+	/* Protects @gxp_fence_list. */
+	spinlock_t fence_list_lock;
 	/* List of GXP DMA fences owned by this VD. */
 	struct list_head gxp_fence_list;
 	/* Protects changing the state of vd while generating a debug dump. */

@@ -7,19 +7,12 @@
  */
 
 #include <linux/cpufreq.h>
+#include "preemptirq_callbacks.h"
 #include <linux/module.h>
 #include <trace/hooks/sched.h>
 #include <trace/hooks/topology.h>
 #include <trace/hooks/preemptirq.h>
 #include <trace/events/sched.h>
-
-extern void note_irq_disable(void *u1, unsigned long u2, unsigned long u3);
-extern void test_irq_disable_long(void *u1, unsigned long u2, unsigned long u3);
-extern void test_preempt_disable_long(void *u1, unsigned long u2, unsigned long u3);
-extern void note_preempt_disable(void *u1, unsigned long u2, unsigned long u3);
-extern void note_context_switch(void *u1, bool u2, struct task_struct *u3,
-				struct task_struct *next, unsigned int prev_state);
-extern int preemptirq_long_init(void);
 
 static int vh_long_preemptirq_init(void)
 {
@@ -53,4 +46,5 @@ static int vh_long_preemptirq_init(void)
 }
 
 module_init(vh_long_preemptirq_init);
+MODULE_DESCRIPTION("Google Pixel long preempt/IRQ latency hooks");
 MODULE_LICENSE("GPL v2");

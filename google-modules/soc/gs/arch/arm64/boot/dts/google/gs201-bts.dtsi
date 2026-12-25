@@ -54,7 +54,7 @@
 
 		/* TREX_D_NOCL0 */
 
-		bts_corem0{
+		bts_corem0@1e4b4000{
 			#address-cells = <2>;
 			#size-cells = <1>;
 			ranges;
@@ -62,118 +62,118 @@
 			status = "okay";
 			bts-type = <TREX_BTS>;
 		};
-		bts_corem1{
+		bts_corem1@1e4c4000{
 			reg = <0x0 0x1E4C4000 0x400>;
 			status = "okay";
 			bts-type = <TREX_BTS>;
 		};
-		bts_corem2{
+		bts_corem2@1e4d4000{
 			reg = <0x0 0x1E4D4000 0x400>;
 			status = "okay";
 			bts-type = <TREX_BTS>;
 		};
-		bts_corem3{
+		bts_corem3@1e4e4000{
 			reg = <0x0 0x1E4E4000 0x400>;
 			status = "okay";
 			bts-type = <TREX_BTS>;
 		};
 
 		/* SMC */
-		bts_smc0: bts_smc0 {
+		bts_smc0: bts_smc0@2084f258 {
 			/* reg is set in gs101-a0.dts and gs101-b0.dts */
 			status = "okay";
 			bts-type = <SMC_BTS>;
 		};
-		bts_smc1: bts_smc1 {
+		bts_smc1: bts_smc1@2094f258 {
 			/* reg is set in gs101-a0.dts and gs101-b0.dts */
 			status = "okay";
 			bts-type = <SMC_BTS>;
 		};
-		bts_smc2: bts_smc2 {
+		bts_smc2: bts_smc2@20a4f258 {
 			/* reg is set in gs101-a0.dts and gs101-b0.dts */
 			status = "okay";
 			bts-type = <SMC_BTS>;
 		};
-		bts_smc3: bts_smc3 {
+		bts_smc3: bts_smc3@20b4f258 {
 			/* reg is set in gs101-a0.dts and gs101-b0.dts */
 			status = "okay";
 			bts-type = <SMC_BTS>;
 		};
 
 		/* TREX_VC_NUM */
-		bts_vc_num_0 {
+		bts_vc_num_0@1ea81000 {
 			reg = <0x0 0x1EA81000 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "gsa, cssys, aoc, alive";
 		};
-		bts_vc_num_1 {
+		bts_vc_num_1@1ea81004 {
 			reg = <0x0 0x1EA81004 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "na, na, hsi1, hs10";
 		};
-		bts_vc_num_2 {
+		bts_vc_num_2@1f601000 {
 			reg = <0x0 0x1F601000 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "dns, csis1, csis0, bo";
 		};
-		bts_vc_num_3 {
+		bts_vc_num_3@1f601004 {
 			reg = <0x0 0x1F601004 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "g2d0, dpu2, dpu1, dpu0";
 		};
-		bts_vc_num_4 {
+		bts_vc_num_4@1f601008 {
 			reg = <0x0 0x1F601008 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "gdc0, g3aa, g2d2, g2d1";
 		};
-		bts_vc_num_5 {
+		bts_vc_num_5@1f60100c {
 			reg = <0x0 0x1F60100C 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "ipp, hsi2, gdc2, gdc1";
 		};
-		bts_vc_num_6 {
+		bts_vc_num_6@1f601010 {
 			reg = <0x0 0x1F601010 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "mfc0, mcsc2, mcsc1, mcsc0";
 		};
-		bts_vc_num_7 {
+		bts_vc_num_7@1f601014 {
 			reg = <0x0 0x1F601014 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "tnr1, tnr0, misc, mfc1";
 		};
-		bts_vc_num_8 {
+		bts_vc_num_8@1f601018 {
 			reg = <0x0 0x1F601018 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "na, tnr4, tnr3, tnr2";
 		};
-		bts_vc_num_9 {
+		bts_vc_num_9@20511000 {
 			reg = <0x0 0x20511000 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "gpu1, gpu0, aur1, aur0";
 		};
-		bts_vc_num_10 {
+		bts_vc_num_10@20511004 {
 			reg = <0x0 0x20511004 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "tpu, gpummu, gpu3, gpu2";
 		};
-		bts_vc_num_11 {
+		bts_vc_num_11@1e501000 {
 			reg = <0x0 0x1E501000 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
 			vc-string = "cpu3, cpu2, cpu1, cpu0";
 		};
-		bts_vc_num_12 {
+		bts_vc_num_12@20512000 {
 			reg = <0x0 0x20512000 0x4>;
 			status = "okay";
 			bts-type = <INTERNAL_BTS>;
@@ -181,56 +181,56 @@
 		};
 
 		/* TREX_D_NOCL2A */
-		bts_nocl2a_0 {
+		bts_nocl2a_0@1f5b2000 {
 			reg = <0x0 0x1F5B2000 0x100>;
 			status = "okay";
 			bts-type = <BUSC_BTS>;
 		};
-		bts_nocl2a_1 {
+		bts_nocl2a_1@1f5c2000 {
 			reg = <0x0 0x1F5C2000 0x100>;
 			status = "okay";
 			bts-type = <BUSC_BTS>;
 		};
-		bts_nocl2a_2 {
+		bts_nocl2a_2@1f5d2000 {
 			reg = <0x0 0x1F5D2000 0x100>;
 			status = "okay";
 			bts-type = <BUSC_BTS>;
 		};
-		bts_nocl2a_3 {
+		bts_nocl2a_3@1f5e2000 {
 			reg = <0x0 0x1F5E2000 0x100>;
 			status = "okay";
 			bts-type = <BUSC_BTS>;
 		};
 		/* TREX_D_NOCL1A */
-		bts_nocl1a_0 {
+		bts_nocl1a_0@204c2000 {
 			reg = <0x0 0x204C2000 0x100>;
 			status = "okay";
 			bts-type = <BUSC_BTS>;
 		};
-		bts_nocl1a_1 {
+		bts_nocl1a_1@204d2000 {
 			reg = <0x0 0x204D2000 0x100>;
 			status = "okay";
 			bts-type = <BUSC_BTS>;
 		};
-		bts_nocl1a_2 {
+		bts_nocl1a_2@204e2000 {
 			reg = <0x0 0x204E2000 0x100>;
 			status = "okay";
 			bts-type = <BUSC_BTS>;
 		};
-		bts_nocl1a_3 {
+		bts_nocl1a_3@204f2000 {
 			reg = <0x0 0x204F2000 0x100>;
 			status = "okay";
 			bts-type = <BUSC_BTS>;
 		};
 		/* TREX_D_NOCL1B */
-		bts_nocl1b {
+		bts_nocl1b@1ea62000 {
 			reg = <0x0 0x1EA62000 0x100>;
 			status = "okay";
 			bts-type = <BUSC_BTS>;
 		};
 
 		/* TREX_D_NOCL2A */
-		bts_bo {
+		bts_bo@1f400000 {
 			reg = <0x0 0x1F400000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -245,7 +245,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_csis0 {
+		bts_csis0@1f410000 {
 			reg = <0x0 0x1F410000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -263,7 +263,7 @@
 				ex_qurgent_on = <1>;
 			};
 		};
-		bts_csis1 {
+		bts_csis1@1f420000 {
 			reg = <0x0 0x1F420000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -281,7 +281,7 @@
 				ex_qurgent_on = <1>;
 			};
 		};
-		bts_dns {
+		bts_dns@1f430000 {
 			reg = <0x0 0x1F430000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -296,7 +296,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_dpu0 {
+		bts_dpu0@1f440000 {
 			reg = <0x0 0x1F440000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -388,7 +388,7 @@
 				ex_qurgent_on = <0>;
 			};
 		};
-		bts_dpu1 {
+		bts_dpu1@1f450000 {
 			reg = <0x0 0x1F450000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -481,7 +481,7 @@
 				ex_qurgent_on = <0>;
 			};
 		};
-		bts_dpu2 {
+		bts_dpu2@1f460000 {
 			reg = <0x0 0x1F460000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -581,7 +581,7 @@
 				ex_qurgent_on = <0>;
 			};
 		};
-		bts_gdc0 {
+		bts_gdc0@1f470000 {
 			reg = <0x0 0x1F470000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -596,7 +596,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_gdc1 {
+		bts_gdc1@1f480000 {
 			reg = <0x0 0x1F480000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -611,7 +611,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_gdc2 {
+		bts_gdc2@1f490000 {
 			reg = <0x0 0x1F490000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -626,7 +626,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_g2d0 {
+		bts_g2d0@1f4a0000 {
 			reg = <0x0 0x1F4A0000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -711,7 +711,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_g2d1 {
+		bts_g2d1@1f4b0000 {
 			reg = <0x0 0x1F4B0000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -796,7 +796,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_g2d2 {
+		bts_g2d2@1f4c0000 {
 			reg = <0x0 0x1F4C0000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -881,7 +881,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_g3aa {
+		bts_g3aa@1f4d0000 {
 			reg = <0x0 0x1F4D0000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -898,7 +898,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_hsi2 {
+		bts_hsi2@1f4e0000 {
 			reg = <0x0 0x1F4E0000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -911,7 +911,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_ipp {
+		bts_ipp@1f4f0000 {
 			reg = <0x0 0x1F4F0000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -928,7 +928,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_mcsc0 {
+		bts_mcsc0@1f500000 {
 			reg = <0x0 0x1F500000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -943,7 +943,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_mcsc1 {
+		bts_mcsc1@1f510000 {
 			reg = <0x0 0x1F510000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -958,7 +958,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_mcsc2 {
+		bts_mcsc2@1f520000 {
 			reg = <0x0 0x1F520000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -973,7 +973,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_mfc0 {
+		bts_mfc0@1f530000 {
 			reg = <0x0 0x1F530000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1058,7 +1058,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_mfc1 {
+		bts_mfc1@1f540000 {
 			reg = <0x0 0x1F540000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1143,7 +1143,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_misc {
+		bts_misc@1f550000 {
 			reg = <0x0 0x1F550000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1158,7 +1158,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_tnr0 {
+		bts_tnr0@1f560000 {
 			reg = <0x0 0x1F560000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1183,7 +1183,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_tnr1 {
+		bts_tnr1@1f570000 {
 			reg = <0x0 0x1F570000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1208,7 +1208,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_tnr2 {
+		bts_tnr2@1f580000 {
 			reg = <0x0 0x1F580000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1233,7 +1233,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_tnr3 {
+		bts_tnr3@1f590000 {
 			reg = <0x0 0x1F590000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1258,7 +1258,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_tnr4 {
+		bts_tnr4@1f5a0000 {
 			reg = <0x0 0x1F5A0000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1284,7 +1284,7 @@
 			};
 		};
 		/* TREX_D_NOCL1A */
-		bts_aur0 {
+		bts_aur0@20400000 {
 			reg = <0x0 0x20400000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1297,7 +1297,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_aur1 {
+		bts_aur1@20410000 {
 			reg = <0x0 0x20410000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1310,7 +1310,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_gpu0 {
+		bts_gpu0@20430000 {
 			reg = <0x0 0x20430000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1395,7 +1395,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_gpu1 {
+		bts_gpu1@20440000 {
 			reg = <0x0 0x20440000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1480,7 +1480,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_gpu2 {
+		bts_gpu2@20450000 {
 			reg = <0x0 0x20450000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1565,7 +1565,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_gpu3 {
+		bts_gpu3@20460000 {
 			reg = <0x0 0x20460000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1650,7 +1650,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_tpu {
+		bts_tpu@20470000 {
 			reg = <0x0 0x20470000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1676,7 +1676,7 @@
 			};
 		};
 		/* TREX_D_NOCL1B */
-		bts_alive {
+		bts_alive@1ea00000 {
 			reg = <0x0 0x1EA00000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1689,7 +1689,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_aoc {
+		bts_aoc@1ea10000 {
 			reg = <0x0 0x1EA10000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1704,7 +1704,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_cssys {
+		bts_cssys@1ea20000 {
 			reg = <0x0 0x1EA20000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1717,7 +1717,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_gsa {
+		bts_gsa@1ea30000 {
 			reg = <0x0 0x1EA30000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1730,7 +1730,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_hsi0 {
+		bts_hsi0@1ea40000 {
 			reg = <0x0 0x1EA40000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1743,7 +1743,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_hsi1 {
+		bts_hsi1@1ea50000 {
 			reg = <0x0 0x1EA50000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1757,7 +1757,7 @@
 			};
 		};
 		/* TREX_D_CORE */
-		bts_cpu0 {
+		bts_cpu0@1e400000 {
 			reg = <0x0 0x1E400000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1770,7 +1770,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_cpu1 {
+		bts_cpu1@1e410000 {
 			reg = <0x0 0x1E410000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1783,7 +1783,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_cpu2 {
+		bts_cpu2@1e420000 {
 			reg = <0x0 0x1E420000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;
@@ -1796,7 +1796,7 @@
 				blocking_on = <0>;
 			};
 		};
-		bts_cpu3 {
+		bts_cpu3@1e430000 {
 			reg = <0x0 0x1E430000 0x100>;
 			status = "okay";
 			bts-type = <IP_BTS>;

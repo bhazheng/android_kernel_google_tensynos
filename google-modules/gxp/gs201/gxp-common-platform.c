@@ -97,7 +97,6 @@ static void gxp_sscd_release(struct device *dev)
 
 static struct platform_device gxp_sscd_dev = {
 	.name = GXP_DRIVER_NAME,
-	.driver_override = SSCD_NAME,
 	.id = -1,
 	.dev = {
 		.platform_data = &gxp_sscd_pdata,
@@ -109,8 +108,12 @@ static void gxp_common_platform_reg_sscd(void)
 {
 	/* Registers SSCD platform device */
 	if (gxp_debug_dump_is_enabled()) {
-		if (platform_device_register(&gxp_sscd_dev))
+		device_initialize(&gxp_sscd_dev.dev);
+		if (device_set_driver_override(&gxp_sscd_dev.dev, SSCD_NAME) ||
+		    platform_device_add(&gxp_sscd_dev)) {
+			put_device(&gxp_sscd_dev.dev);
 			pr_err("Unable to register SSCD platform device\n");
+		}
 	}
 }
 

@@ -120,14 +120,14 @@
 		#phy-cells = <1>;
 	};
 
-	lwis_top: lwis_top@0 {
+	lwis_top: lwis_top {
 		compatible = "google,lwis-top-device";
 
 		/* Device node name */
 		node-name = "top";
 	};
 
-	lwis_dpm: lwis_dpm@0 {
+	lwis_dpm: lwis_dpm {
 		compatible = "google,lwis-dpm-device";
 
 		/* Device node name */
@@ -965,7 +965,7 @@
 			<&pd_tnr>;
 	};
 
-	lwis_slc: lwis_slc@0 {
+	lwis_slc: lwis_slc {
 		compatible = "google,lwis-slc-device";
 
 		/* Device node name */

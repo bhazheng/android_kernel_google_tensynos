@@ -10,6 +10,7 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/of.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/regmap.h>
 #include "google_bms.h"
@@ -37,9 +38,8 @@ int gs201_wlc_en(struct max77779_usecase_data *uc_data, enum wlc_state_t state)
 			 __func__, uc_data->wlc_spoof_vbyp, ret);
 	}
 
-	gpio_set_value_cansleep(uc_data->wlc_spoof_gpio,
-				state == WLC_SPOOFED && uc_data->wlc_spoof_gpio);
-	gpio_set_value_cansleep(uc_data->wlc_en, wlc_on);
+	gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->wlc_spoof_gpio), state == WLC_SPOOFED && uc_data->wlc_spoof_gpio);
+	gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->wlc_en), wlc_on);
 
 	return 0;
 }
@@ -70,7 +70,7 @@ static int gs201_wlc_tx_enable(struct max77779_usecase_data *uc_data, int use_ca
 		pr_err("%s: cannot enable WLC (%d)\n", __func__, ret);
 
 	if (uc_data->rtx_ready >= 0)
-		gpio_set_value_cansleep(uc_data->rtx_ready, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->rtx_ready), 1);
 
 	return ret;
 }
@@ -146,28 +146,28 @@ static int gs201_pogo_vout_enable(struct max77779_usecase_data *uc_data,
 
 	if (enable && otg) {
 		if (uc_data->pogo_vout_en >= 0)
-			gpio_set_value_cansleep(uc_data->pogo_vout_en, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), 0);
 
 		if (uc_data->ext_bst_ctl >= 0)
-			gpio_set_value_cansleep(uc_data->ext_bst_ctl, 1);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 1);
 
 		return 0;
 	}
 	if (!otg && uc_data->ext_bst_ctl >= 0)
-		gpio_set_value_cansleep(uc_data->ext_bst_ctl, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 0);
 
 	if (enable) {
 		if (uc_data->bst_on >= 0)
-			gpio_set_value_cansleep(uc_data->bst_on, true);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), true);
 
 		if (uc_data->pogo_vout_en >= 0)
-			gpio_set_value_cansleep(uc_data->pogo_vout_en, true);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), true);
 	} else {
 		if (uc_data->pogo_vout_en >= 0)
-			gpio_set_value_cansleep(uc_data->pogo_vout_en, false);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->pogo_vout_en), false);
 
 		if (uc_data->bst_on >= 0)
-			gpio_set_value_cansleep(uc_data->bst_on, false);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), false);
 	}
 
 	return 0;
@@ -205,7 +205,7 @@ int gs201_to_standby(struct max77779_usecase_data *uc_data, int use_case)
 	case GSU_MODE_WLC_TX:
 		need_stby = true;
 		if (uc_data->rtx_ready >= 0)
-			gpio_set_value_cansleep(uc_data->rtx_ready, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->rtx_ready), 0);
 		break;
 	case GSU_MODE_USB_OTG:
 		from_otg = true;
@@ -300,7 +300,7 @@ int gs201_to_standby(struct max77779_usecase_data *uc_data, int use_case)
 		return -EIO;
 
 	if (uc_data->rtx_available >= 0)
-		gpio_set_value_cansleep(uc_data->rtx_available, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->rtx_available), 1);
 
 	uc_data->use_case = GSU_MODE_STANDBY;
 	return ret;
@@ -349,7 +349,7 @@ int gs201_force_standby(struct max77779_usecase_data *uc_data)
 	gs201_otg_enable(uc_data, false);
 
 	if (uc_data->rtx_ready >= 0)
-		gpio_set_value_cansleep(uc_data->rtx_ready, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->rtx_ready), 0);
 
 	return 0;
 }
@@ -401,21 +401,21 @@ static int gs201_otg_enable(struct max77779_usecase_data *uc_data, bool enable)
 
 	if (enable) {
 		if (uc_data->bst_on >= 0)
-			gpio_set_value_cansleep(uc_data->bst_on, 1);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), 1);
 
 		usleep_range(5 * USEC_PER_MSEC, 5 * USEC_PER_MSEC + 100);
 
 		if (uc_data->ext_bst_ctl >= 0)
-			gpio_set_value_cansleep(uc_data->ext_bst_ctl, 1);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 1);
 
 	} else {
 		if (uc_data->ext_bst_ctl >= 0)
-			gpio_set_value_cansleep(uc_data->ext_bst_ctl, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_ctl), 0);
 
 		usleep_range(5 * USEC_PER_MSEC, 5 * USEC_PER_MSEC + 100);
 
 		if (uc_data->bst_on >= 0)
-			gpio_set_value_cansleep(uc_data->bst_on, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->bst_on), 0);
 	}
 
 	return 0;
@@ -587,7 +587,7 @@ int gs201_to_usecase(struct max77779_usecase_data *uc_data, int use_case)
 	}
 
 	if (uc_data->rtx_available >= 0)
-		gpio_set_value_cansleep(uc_data->rtx_available, rtx_avail);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->rtx_available), rtx_avail);
 
 	return ret;
 }
@@ -727,7 +727,7 @@ bool gs201_setup_usecases(struct max77779_usecase_data *uc_data,
 	if (uc_data->ext_bst_mode == -EPROBE_DEFER) {
 		uc_data->ext_bst_mode = of_get_named_gpio(node, "max77779,extbst-mode", 0);
 		if (uc_data->ext_bst_mode >= 0)
-			gpio_set_value_cansleep(uc_data->ext_bst_mode, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(uc_data->ext_bst_mode), 0);
 	}
 
 	/*  wlc_rx: disable when chgin, CPOUT is safe */

@@ -10,7 +10,7 @@ config GS101_THERMAL_V2
 	  This driver uses the GS101 thermal APIs and TMU configuration
 	  data from the supported SoCs.
 
-config EXYNOS_ACPM_THERMAL
+config GS_ACPM_THERMAL
 	tristate "Exynos ACPM TMU plug-in support"
 	depends on GS101_THERMAL_V2
 	help
