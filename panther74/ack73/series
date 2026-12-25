@@ -139,3 +139,4 @@
 0140-edgetpu-apply-thermal-user-vote-updates.patch
 0141-mailbox-raise-TX-queue-and-quiet-AoC-probe-logs.patch
 0142-sched-keep-select_fallback_rq-exported-like-7.3.6.patch
+0143-android-binder-restore-dbitmap-header-from-7.3.6.patch
