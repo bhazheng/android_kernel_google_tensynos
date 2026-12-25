@@ -258,13 +258,16 @@ jobs:
           mount -t proc proc /proc
           mount -t sysfs sysfs /sys
           mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+          mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null || true
+          mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
           echo "=== QEMU_USERLAND_START ==="
           uname -a
           cat /proc/version
           cat /proc/cmdline
-          ls -la /dev/binder* /dev/hwbinder* /dev/vndbinder* 2>/dev/null || true
+          ls -la /dev/binder* /dev/hwbinder* /dev/vndbinder* /dev/pmsg0 2>/dev/null || true
+          ls -la /sys/fs/pstore 2>/dev/null || true
           echo "=== QEMU_DMESG_HIGHLIGHTS ==="
-          dmesg | grep -Ei 'Linux version|binder|rust|kernelsu|susfs|kfence|panic|oops|bug:|call trace' | head -n 80
+          dmesg | grep -Ei 'Linux version|binder|rust|pstore|ramoops|kernelsu|susfs|kfence|panic|oops|bug:|call trace' | head -n 80
           echo "=== QEMU_BOOT_SUCCESS ==="
           poweroff -f
           echo o > /proc/sysrq-trigger
