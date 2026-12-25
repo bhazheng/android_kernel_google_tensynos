@@ -179,21 +179,6 @@ static int ffa_host_clear_handle(u64 ffa_handle)
 	return 0;
 }
 
-static bool ffa_check_unused_args_sbz(struct kvm_cpu_context *ctxt, int first_reg)
-{
-	DECLARE_REG(u32, func_id, ctxt, 0);
-	int reg, end_reg = 7;
-
-	if (hyp_ffa_version >= FFA_VERSION_1_2 && ARM_SMCCC_IS_64(func_id))
-		end_reg = 17;
-	for (reg = first_reg; reg <= end_reg; reg++) {
-		if (cpu_reg(ctxt, reg))
-			return true;
-	}
-
-	return false;
-}
-
 static void ffa_to_smccc_error(struct arm_smccc_1_2_regs *res, u64 ffa_errno)
 {
 	*res = (struct arm_smccc_1_2_regs) {
@@ -1850,140 +1835,6 @@ static int kvm_host_ffa_signal_availability(void)
 	return kvm_notify_vm_availability(HOST_FFA_ID, &host_buffers, FFA_VM_CREATION_MSG);
 }
 
-static void do_ffa_notif_bitmap(struct arm_smccc_1_2_regs *res,
-				struct kvm_cpu_context *ctxt)
-{
-	DECLARE_REG(u32, func_id, ctxt, 0);
-	DECLARE_REG(u32, vmid, ctxt, 1);
-	struct arm_smccc_1_2_regs *args;
-
-	if (ffa_check_unused_args_sbz(ctxt, func_id == FFA_NOTIFICATION_BITMAP_CREATE ? 3 : 2)) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	if (vmid != HOST_FFA_ID) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	args = (void *)&ctxt->regs.regs[0];
-	hyp_smccc_1_2_smc(args, res);
-}
-
-static void do_ffa_notif_bind(struct arm_smccc_1_2_regs *res,
-			      struct kvm_cpu_context *ctxt)
-{
-	DECLARE_REG(u32, endp_id, ctxt, 1);
-	DECLARE_REG(u32, flags, ctxt, 2);
-	struct arm_smccc_1_2_regs *args;
-
-	if (ffa_check_unused_args_sbz(ctxt, 5)) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	if (FIELD_GET(FFA_NOTIF_RECEIVER_ENDP_MASK, endp_id) != HOST_FFA_ID) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	if (flags > 1) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	args = (void *)&ctxt->regs.regs[0];
-	hyp_smccc_1_2_smc(args, res);
-}
-
-static void do_ffa_notif_unbind(struct arm_smccc_1_2_regs *res,
-				struct kvm_cpu_context *ctxt)
-{
-	DECLARE_REG(u32, endp_id, ctxt, 1);
-	DECLARE_REG(u32, reserved, ctxt, 2);
-	struct arm_smccc_1_2_regs *args;
-
-	if (ffa_check_unused_args_sbz(ctxt, 5) || reserved) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	if (FIELD_GET(FFA_NOTIF_RECEIVER_ENDP_MASK, endp_id) != HOST_FFA_ID) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	args = (void *)&ctxt->regs.regs[0];
-	hyp_smccc_1_2_smc(args, res);
-}
-
-static void do_ffa_notif_set(struct arm_smccc_1_2_regs *res,
-			     struct kvm_cpu_context *ctxt)
-{
-	DECLARE_REG(u32, endp_id, ctxt, 1);
-	DECLARE_REG(u32, flags, ctxt, 2);
-	struct arm_smccc_1_2_regs *args;
-
-	if (FIELD_GET(FFA_NOTIF_SENDER_ENDP_MASK, endp_id) != HOST_FFA_ID) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	if (ffa_check_unused_args_sbz(ctxt, 5)) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	if (flags & GENMASK(15, 2)) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	args = (void *)&ctxt->regs.regs[0];
-	hyp_smccc_1_2_smc(args, res);
-}
-
-static void do_ffa_notif_get(struct arm_smccc_1_2_regs *res,
-			     struct kvm_cpu_context *ctxt)
-{
-	DECLARE_REG(u32, endp_id, ctxt, 1);
-	DECLARE_REG(u32, flags, ctxt, 2);
-	struct arm_smccc_1_2_regs *args;
-
-	if (FIELD_GET(FFA_NOTIF_RECEIVER_ENDP_MASK, endp_id) != HOST_FFA_ID) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	if (ffa_check_unused_args_sbz(ctxt, 3)) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	if (flags & GENMASK(31, 4)) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	args = (void *)&ctxt->regs.regs[0];
-	hyp_smccc_1_2_smc(args, res);
-}
-
-static void do_ffa_notif_info_get(struct arm_smccc_1_2_regs *res,
-				  struct kvm_cpu_context *ctxt)
-{
-	struct arm_smccc_1_2_regs *args;
-
-	if (ffa_check_unused_args_sbz(ctxt, 1)) {
-		ffa_to_smccc_res(res, FFA_RET_INVALID_PARAMETERS);
-		return;
-	}
-
-	args = (void *)&ctxt->regs.regs[0];
-	hyp_smccc_1_2_smc(args, res);
-}
-
 bool kvm_host_ffa_handler(struct kvm_cpu_context *host_ctxt, u32 func_id)
 {
 	struct arm_smccc_1_2_regs res = {0};
@@ -2111,26 +1962,6 @@ bool kvm_host_ffa_handler(struct kvm_cpu_context *host_ctxt, u32 func_id)
 	case FFA_MSG_SEND_DIRECT_REQ:
 	case FFA_FN64_MSG_SEND_DIRECT_REQ:
 		do_ffa_direct_msg(func_id, &res, host_ctxt, HOST_FFA_ID);
-		goto out_handled;
-	case FFA_NOTIFICATION_BITMAP_CREATE:
-	case FFA_NOTIFICATION_BITMAP_DESTROY:
-		do_ffa_notif_bitmap(&res, host_ctxt);
-		goto out_handled;
-	case FFA_NOTIFICATION_BIND:
-		do_ffa_notif_bind(&res, host_ctxt);
-		goto out_handled;
-	case FFA_NOTIFICATION_UNBIND:
-		do_ffa_notif_unbind(&res, host_ctxt);
-		goto out_handled;
-	case FFA_NOTIFICATION_SET:
-		do_ffa_notif_set(&res, host_ctxt);
-		goto out_handled;
-	case FFA_NOTIFICATION_GET:
-		do_ffa_notif_get(&res, host_ctxt);
-		goto out_handled;
-	case FFA_NOTIFICATION_INFO_GET:
-	case FFA_FN64_NOTIFICATION_INFO_GET:
-		do_ffa_notif_info_get(&res, host_ctxt);
 		goto out_handled;
 	}
 
