@@ -24,11 +24,6 @@
 
 DEFINE_RAW_SPINLOCK(scx_sched_lock);
 
-bool scx_allow_proxy_exec(const struct task_struct *p)
-{
-	return true;
-}
-
 /*
  * Block a retained proxy donor, telling put_prev_task_scx() that the donor is
  * about to be dequeued and must not be reenqueued.
