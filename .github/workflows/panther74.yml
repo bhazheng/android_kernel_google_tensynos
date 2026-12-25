@@ -245,35 +245,86 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-arm busybox-static
+          sudo apt-get install -y qemu-system-arm gcc-aarch64-linux-gnu
           rm -rf qemu-initrd
-          mkdir -p qemu-initrd/{bin,dev,proc,sys,mnt,tmp}
-          cp /bin/busybox qemu-initrd/bin/busybox
-          for cmd in sh mount ls cat grep uname dmesg poweroff sleep head tail; do
-            ln -s busybox "qemu-initrd/bin/$cmd"
-          done
-          cat <<'EOF' > qemu-initrd/init
-          #!/bin/sh
-          export PATH=/bin
-          mount -t proc proc /proc
-          mount -t sysfs sysfs /sys
-          mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
-          mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null || true
-          mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
-          echo "=== QEMU_USERLAND_START ==="
-          uname -a
-          cat /proc/version
-          cat /proc/cmdline
-          ls -la /dev/binder* /dev/hwbinder* /dev/vndbinder* /dev/pmsg0 2>/dev/null || true
-          ls -la /sys/fs/pstore 2>/dev/null || true
-          echo "=== QEMU_DMESG_HIGHLIGHTS ==="
-          dmesg | grep -Ei 'Linux version|binder|rust|pstore|ramoops|kernelsu|susfs|kfence|panic|oops|bug:|call trace' | head -n 80
-          echo "=== QEMU_BOOT_SUCCESS ==="
-          poweroff -f
-          echo o > /proc/sysrq-trigger
-          sleep 5
+          mkdir -p qemu-initrd/{dev,proc,sys,tmp}
+          cat <<'EOF' > qemu-init.c
+          #define _GNU_SOURCE
+          #include <dirent.h>
+          #include <errno.h>
+          #include <fcntl.h>
+          #include <linux/reboot.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <sys/mount.h>
+          #include <sys/reboot.h>
+          #include <sys/stat.h>
+          #include <sys/utsname.h>
+          #include <unistd.h>
+
+          static void dump_file(const char *path) {
+            int fd = open(path, O_RDONLY);
+            if (fd < 0) {
+              printf("%s: open failed (%s)\n", path, strerror(errno));
+              return;
+            }
+            char buf[2048];
+            ssize_t n = read(fd, buf, sizeof(buf) - 1);
+            close(fd);
+            if (n > 0) {
+              buf[n] = '\0';
+              printf("--- %s ---\n%s", path, buf);
+              if (buf[n - 1] != '\n') putchar('\n');
+            }
+          }
+
+          static void list_dir(const char *path, const char *prefix) {
+            DIR *d = opendir(path);
+            if (!d) {
+              printf("%s: opendir failed (%s)\n", path, strerror(errno));
+              return;
+            }
+            printf("--- ls %s (prefix=%s) ---\n", path, prefix ? prefix : "*");
+            struct dirent *e;
+            while ((e = readdir(d)) != NULL) {
+              if (e->d_name[0] == '.') continue;
+              if (!prefix || strncmp(e->d_name, prefix, strlen(prefix)) == 0)
+                printf("  %s\n", e->d_name);
+            }
+            closedir(d);
+          }
+
+          int main(void) {
+            mount("proc", "/proc", "proc", 0, NULL);
+            mount("sysfs", "/sys", "sysfs", 0, NULL);
+            mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+            mkdir("/sys/kernel/debug", 0755);
+            mount("debugfs", "/sys/kernel/debug", "debugfs", 0, NULL);
+            mkdir("/sys/fs/pstore", 0755);
+            mount("pstore", "/sys/fs/pstore", "pstore", 0, NULL);
+
+            printf("=== QEMU_USERLAND_START ===\n");
+            struct utsname u;
+            if (uname(&u) == 0)
+              printf("uname: %s %s %s %s\n", u.sysname, u.release, u.version, u.machine);
+            dump_file("/proc/version");
+            dump_file("/proc/cmdline");
+            list_dir("/dev", "binder");
+            list_dir("/dev", "hwbinder");
+            list_dir("/dev", "vndbinder");
+            list_dir("/dev", "pmsg");
+            list_dir("/sys/module/ramoops", NULL);
+            list_dir("/sys/kernel/debug/binder", NULL);
+            list_dir("/sys/fs/pstore", NULL);
+            printf("=== QEMU_BOOT_SUCCESS ===\n");
+            fflush(stdout);
+            sync();
+            reboot(LINUX_REBOOT_CMD_POWER_OFF);
+            return 0;
+          }
           EOF
-          chmod +x qemu-initrd/init
+          aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o qemu-initrd/init qemu-init.c
+          file qemu-initrd/init
           (cd qemu-initrd && find . | cpio -o -H newc | gzip -9 > ../qemu-initramfs.cpio.gz)
           set +e
           timeout -k 5 90 qemu-system-aarch64 \
@@ -288,7 +339,7 @@ jobs:
           {
             echo "### QEMU aarch64 boot check (exit $qemu_rc)"
             echo '~~~'
-            grep -E 'Linux version|QEMU_USERLAND_START|QEMU_BOOT_SUCCESS|binder|kfence|Kernel panic|Oops|BUG:' logs/qemu-boot.log | head -n 60 || true
+            grep -E 'Linux version|QEMU_USERLAND_START|QEMU_BOOT_SUCCESS|uname:|binder|ramoops|pstore|kfence|KernelSU|susfs|NoMount|Kernel panic|Oops|BUG:' logs/qemu-boot.log | head -n 80 || true
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           grep -Fq "=== QEMU_BOOT_SUCCESS ===" logs/qemu-boot.log
