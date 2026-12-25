@@ -462,12 +462,14 @@ static const struct dma_map_ops pcie_dma_ops = {
 
 static void save_pma_regs(struct exynos_pcie *exynos_pcie)
 {
-	struct device *dev = exynos_pcie->pci->dev;
+	struct device *dev;
 	u32 *save;
 	int i;
 
 	if (!exynos_pcie)
 		return;
+
+	dev = exynos_pcie->pci->dev;
 
 	if (exynos_pcie->pma_regs_valid)
 		return;
@@ -483,13 +485,15 @@ static void save_pma_regs(struct exynos_pcie *exynos_pcie)
 
 static void restore_pma_regs(struct exynos_pcie *exynos_pcie)
 {
-	struct device *dev = exynos_pcie->pci->dev;
+	struct device *dev;
 	u32 *save;
 	u32 val;
 	int i;
 
 	if (!exynos_pcie)
 		return;
+
+	dev = exynos_pcie->pci->dev;
 
 	if (!exynos_pcie->pma_regs_valid) {
 		dev_err(dev, "pma regs are not valid, restore skipped\n");
@@ -793,7 +797,7 @@ static ssize_t l12_state_show(struct device *dev,
 
 	ret = scnprintf(buf, PAGE_SIZE, "l1ss_ctrl_id_state = 0x%08x\n",
 			exynos_pcie->l1ss_ctrl_id_state);
-	ret += scnprintf(buf, PAGE_SIZE, "LTSSM: 0x%08x, PM_STATE = 0x%08x\n",
+	ret += scnprintf(buf + ret, PAGE_SIZE - ret, "LTSSM: 0x%08x, PM_STATE = 0x%08x\n",
 			 exynos_elbi_read(exynos_pcie, PCIE_ELBI_RDLH_LINKUP),
 			 exynos_phy_pcs_read(exynos_pcie, PM_POWER_STATE));
 	return ret;
@@ -2210,7 +2214,7 @@ static int exynos_pcie_rc_clock_get(struct dw_pcie_rp *pp)
 		} else {
 			phy_count = i - exynos_pcie->pcie_clk_num;
 			clks->phy_clks[phy_count] = of_clk_get(dev->of_node, i);
-			if (IS_ERR(clks->phy_clks[i])) {
+			if (IS_ERR(clks->phy_clks[phy_count])) {
 				dev_err(dev, "Failed to get pcie clock\n");
 
 				return -ENODEV;
@@ -4597,10 +4601,9 @@ int exynos_pcie_register_event(struct exynos_pcie_register_event *reg)
 		return -ENODEV;
 	}
 	pp = PCIE_BUS_PRIV_DATA(((struct pci_dev *)reg->user));
-	pci = to_dw_pcie_from_pp(pp);
-	exynos_pcie = to_exynos_pcie(pci);
-
 	if (pp) {
+		pci = to_dw_pcie_from_pp(pp);
+		exynos_pcie = to_exynos_pcie(pci);
 		exynos_pcie->event_reg = reg;
 		dev_info(pci->dev, "Event 0x%x is registered for RC %d\n",
 			 reg->events, exynos_pcie->ch_num);
@@ -4632,10 +4635,9 @@ int exynos_pcie_deregister_event(struct exynos_pcie_register_event *reg)
 	}
 
 	pp = PCIE_BUS_PRIV_DATA(((struct pci_dev *)reg->user));
-	pci = to_dw_pcie_from_pp(pp);
-	exynos_pcie = to_exynos_pcie(pci);
-
 	if (pp) {
+		pci = to_dw_pcie_from_pp(pp);
+		exynos_pcie = to_exynos_pcie(pci);
 		exynos_pcie->event_reg = NULL;
 		dev_info(pci->dev, "Event is deregistered for RC %d\n", exynos_pcie->ch_num);
 	} else {
@@ -5077,7 +5079,7 @@ static int exynos_pcie_rc_add_port(struct platform_device *pdev, struct dw_pcie_
 	struct exynos_pcie *exynos_pcie = to_exynos_pcie(pci);
 
 	pp->irq = platform_get_irq(pdev, 0);
-	if (!pp->irq) {
+	if (pp->irq < 0) {
 		dev_err(&pdev->dev, "failed to get irq\n");
 		return -ENODEV;
 	}
@@ -5235,7 +5237,8 @@ static int exynos_pcie_rc_make_reg_tb(struct device *dev, struct exynos_pcie *ex
 	while (pos) {
 		val = readl(exynos_pcie->rc_dbi_base + pos);
 		id = val & CAP_ID_MASK;
-		exynos_pcie->pci_cap[id] = pos;
+		if (id < ARRAY_SIZE(exynos_pcie->pci_cap))
+			exynos_pcie->pci_cap[id] = pos;
 		pos = (readl(exynos_pcie->rc_dbi_base + pos) & CAP_NEXT_OFFSET_MASK) >> 8;
 		dev_dbg(dev, "Next Cap pointer : 0x%x\n", pos);
 	}
@@ -5250,7 +5253,8 @@ static int exynos_pcie_rc_make_reg_tb(struct device *dev, struct exynos_pcie *ex
 			break;
 		}
 		id = PCI_EXT_CAP_ID(val);
-		exynos_pcie->pci_ext_cap[id] = pos;
+		if (id < ARRAY_SIZE(exynos_pcie->pci_ext_cap))
+			exynos_pcie->pci_ext_cap[id] = pos;
 		pos = PCI_EXT_CAP_NEXT(val);
 		dev_dbg(dev, "Next ext Cap pointer : 0x%x\n", pos);
 	}
@@ -5296,7 +5300,7 @@ static int setup_s2mpu_mem(struct device *dev, struct exynos_pcie *exynos_pcie)
 	struct resource res;
 	struct phys_mem *pm;
 	phys_addr_t addr;
-	int ret;
+	int ret = 0;
 
 	/* Parse the memory nodes in the device tree to determine which areas
 	 * the s2mpu should protect.
@@ -5390,7 +5394,8 @@ static int exynos_pcie_rc_probe(struct platform_device *pdev)
 	if (create_pcie_sys_file(&pdev->dev))
 		dev_err(&pdev->dev, "Failed to create pcie sys file\n");
 
-	if (of_property_read_u32(np, "ch-num", &ch_num)) {
+	if (of_property_read_u32(np, "ch-num", &ch_num) ||
+	    ch_num < 0 || ch_num >= MAX_RC_NUM) {
 		dev_err(&pdev->dev, "Failed to parse the channel number\n");
 		return -EINVAL;
 	}
@@ -5572,9 +5577,9 @@ static int exynos_pcie_rc_probe(struct platform_device *pdev)
 #endif
 
 	exynos_pcie->pcie_wq = create_freezable_workqueue("pcie_wq");
-	if (IS_ERR(exynos_pcie->pcie_wq)) {
+	if (!exynos_pcie->pcie_wq) {
 		dev_err(&pdev->dev, "couldn't create workqueue\n");
-		ret = EBUSY;
+		ret = -EBUSY;
 
 		goto probe_fail;
 	}

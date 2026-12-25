@@ -53,12 +53,15 @@ static struct history_buff pcie_map_history, pcie_unmap_history;
 
 void pcie_iommu_tlb_invalidate_all(int hsi_block_num)
 {
-	int pcie_vid = g_sysmmu_drvdata[hsi_block_num]->pcie_vid;
+	int pcie_vid;
 
-	if (g_sysmmu_drvdata[hsi_block_num] == NULL) {
+	if (hsi_block_num < 0 || hsi_block_num >= MAX_HSI_BLOCK ||
+	    !g_sysmmu_drvdata[hsi_block_num]) {
 		pr_err("[%s] PCIe SysMMU feature is disabled!!!\n", __func__);
-		return ;
+		return;
 	}
+
+	pcie_vid = g_sysmmu_drvdata[hsi_block_num]->pcie_vid;
 
 	if (!is_sysmmu_active(g_sysmmu_drvdata[hsi_block_num])) /* SKIP invalidation */
 		return;
@@ -69,9 +72,18 @@ EXPORT_SYMBOL_GPL(pcie_iommu_tlb_invalidate_all);
 
 void pcie_iommu_tlb_invalidate_range(dma_addr_t iova, size_t size, int hsi_block_num)
 {
-	void * __iomem sfrbase = g_sysmmu_drvdata[hsi_block_num]->sfrbase;
-	int pcie_vid = g_sysmmu_drvdata[hsi_block_num]->pcie_vid;
+	void * __iomem sfrbase;
+	int pcie_vid;
 	u32 start_addr, end_addr;
+
+	if (hsi_block_num < 0 || hsi_block_num >= MAX_HSI_BLOCK ||
+	    !g_sysmmu_drvdata[hsi_block_num]) {
+		pr_err("[%s] PCIe SysMMU feature is disabled!!!\n", __func__);
+		return;
+	}
+
+	sfrbase = g_sysmmu_drvdata[hsi_block_num]->sfrbase;
+	pcie_vid = g_sysmmu_drvdata[hsi_block_num]->pcie_vid;
 
 	if (!is_sysmmu_active(g_sysmmu_drvdata[hsi_block_num])) /* SKIP invalidation */
 		return;
@@ -281,7 +293,7 @@ void pcie_sysmmu_all_buff_free(int hsi_block_num)
 		virt_addr = phys_to_virt(lv2table_base(domain->pgtable + i));
 		kmem_cache_free(lv2table_kmem_cache, virt_addr);
 #else /* Use genpool */
-		gen_pool_free(lv2table_pool, lv1ent_page(domain->pgtable + i),
+		gen_pool_free(lv2table_pool, lv2table_base(domain->pgtable + i),
 			      LV2TABLE_AND_REFBUF_SZ);
 #endif
 	}
@@ -480,7 +492,7 @@ static int show_fault_information(struct sysmmu_drvdata *drvdata, int flags,
 
 	dump_sysmmu_tlb_port(drvdata);
 
-	if (!strncmp(port_name, "PCIe_CH0", 8) && fault_addr == 0x0)
+	if (port_name && !strncmp(port_name, "PCIe_CH0", 8) && fault_addr == 0x0)
 		ret = SYSMMU_NO_PANIC;
 
 finish:
@@ -507,6 +519,8 @@ static irqreturn_t exynos_sysmmu_irq(int irq, void *dev_id)
 	     dev_name(drvdata->sysmmu));
 
 	int_status = __raw_readl(drvdata->sfrbase + REG_INT_STATUS);
+	if (!int_status)
+		return IRQ_NONE;
 	itype =  __ffs(int_status);
 	pcie_vid = itype / 4;
 	itype %= 4;
@@ -1171,7 +1185,6 @@ static size_t exynos_iommu_unmap_once(unsigned long l_iova, size_t size,
 				"%s: VA: 0x%llx's ref conunt is not 0 - SKIP unmap\n",
 				__func__, iova);
 			*refcnt_buf = *refcnt_buf - 1;
-			atomic_inc(lv2entcnt);
 			continue;
 		}
 
@@ -1229,7 +1242,7 @@ size_t pcie_iommu_unmap(unsigned long iova, size_t size, int hsi_block_num)
 	if (!IS_ALIGNED(iova | size, min_pagesz)) {
 		pr_err("unaligned: iova 0x%lx size 0x%zx min_pagesz 0x%x\n",
 		       iova, size, min_pagesz);
-		return -EINVAL;
+		return 0;
 	}
 
 	pr_debug("unmap this: iova 0x%lx size 0x%zx\n", iova, size);
@@ -1303,9 +1316,10 @@ static int __init sysmmu_parse_dt(struct device *sysmmu,
 	drvdata->qos = qos;
 
 	/* Set HSI block number */
-	if (of_property_read_u32(sysmmu->of_node, "hsi-block-num", &val)) {
+	if (of_property_read_u32(sysmmu->of_node, "hsi-block-num", &val) ||
+	    val >= MAX_HSI_BLOCK) {
 		dev_err(sysmmu, "WARNNING : There is NO HSI block!!!\n");
-		ret = -EINVAL;
+		return -EINVAL;
 	}
 	drvdata->hsi_block_num = val;
 
@@ -1421,7 +1435,6 @@ err_ext_buff:
 err_counter:
 	free_pages((unsigned long)domain->pgtable, 6);
 err_pgtable:
-	kfree(domain);
 	return NULL;
 }
 
@@ -1450,7 +1463,7 @@ static int __init exynos_sysmmu_probe(struct platform_device *pdev)
 	irq = platform_get_irq(pdev, 0);
 	if (irq <= 0) {
 		dev_err(dev, "Unable to find IRQ resource\n");
-		return irq;
+		return irq < 0 ? irq : -ENODEV;
 	}
 
 	ret = devm_request_irq(dev, irq, exynos_sysmmu_irq, 0, dev_name(dev),

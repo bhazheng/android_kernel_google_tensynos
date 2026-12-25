@@ -748,7 +748,7 @@ static int samsung_sysmmu_iotlb_sync_map(struct iommu_domain *dom,
 		if (end < section_end)
 			section_end = end;
 
-		if (lv1ent_section(sent))
+		if (!lv1ent_page(sent))
 			goto next_section;
 
 		pent = page_entry(sent, iova);
@@ -870,6 +870,7 @@ static struct iommu_group *samsung_sysmmu_device_group(struct device *dev)
 	struct platform_device *pdev;
 	struct sysmmu_groupdata *groupdata;
 	unsigned int i;
+	const char *np_name;
 	bool need_unmanaged_domain = false;
 
 	if (device_iommu_mapped(dev))
@@ -891,13 +892,16 @@ static struct iommu_group *samsung_sysmmu_device_group(struct device *dev)
 	if (of_property_read_bool(np, "samsung,unmanaged-domain"))
 		need_unmanaged_domain = true;
 
+	np_name = np->name;
 	of_node_put(np);
 
 	group = platform_get_drvdata(pdev);
 	if (!group) {
-		dev_err(dev, "no group in device_node[%s]\n", np->name);
+		dev_err(dev, "no group in device_node[%s]\n", np_name);
+		put_device(&pdev->dev);
 		return ERR_PTR(-EPROBE_DEFER);
 	}
+	put_device(&pdev->dev);
 
 	if (iommu_group_get_iommudata(group))
 		return group;
@@ -950,16 +954,26 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
 				   const struct of_phandle_args *args)
 {
 	struct platform_device *sysmmu = of_find_device_by_node(args->np);
-	struct sysmmu_drvdata *data = platform_get_drvdata(sysmmu);
+	struct sysmmu_drvdata *data;
 	struct sysmmu_drvdata **new_link;
 	struct sysmmu_clientdata *client;
 	struct iommu_fwspec *fwspec;
 	unsigned int fwid = 0;
 	int ret;
 
+	if (!sysmmu)
+		return -ENODEV;
+
+	data = platform_get_drvdata(sysmmu);
+	if (!data) {
+		put_device(&sysmmu->dev);
+		return -EPROBE_DEFER;
+	}
+
 	ret = iommu_fwspec_add_ids(dev, &fwid, 1);
 	if (ret) {
 		dev_err(dev, "failed to add fwspec. (err:%d)\n", ret);
+		put_device(&sysmmu->dev);
 		return ret;
 	}
 
@@ -967,8 +981,10 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
 	if (!dev_iommu_priv_get(dev)) {
 		client = devres_alloc(samsung_sysmmu_clientdata_release,
 				      sizeof(*client), GFP_KERNEL);
-		if (!client)
+		if (!client) {
+			put_device(&sysmmu->dev);
 			return -ENOMEM;
+		}
 		dev_iommu_priv_set(dev, client);
 		devres_add(&sysmmu->dev, client);
 	}
@@ -977,8 +993,10 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
 	new_link = krealloc(client->sysmmus,
 			    sizeof(data) * (client->sysmmu_count + 1),
 			    GFP_KERNEL);
-	if (!new_link)
+	if (!new_link) {
+		put_device(&sysmmu->dev);
 		return -ENOMEM;
+	}
 
 	client->sysmmus = new_link;
 	client->sysmmus[client->sysmmu_count++] = data;
@@ -986,6 +1004,7 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
 	dev_info(dev, "has sysmmu %s (total count:%d)\n",
 		 dev_name(data->dev), client->sysmmu_count);
 
+	put_device(&sysmmu->dev);
 	return ret;
 }
 
@@ -1537,6 +1556,7 @@ static int samsung_sysmmu_device_probe(struct platform_device *pdev)
 	return 0;
 
 out_sysfs_remove:
+	pm_runtime_disable(dev);
 	iommu_device_sysfs_remove(&data->iommu);
 	return ret;
 }
