@@ -63,7 +63,7 @@ static const char *psy_chgt_str[] = {
 
 const char *gbms_chg_type_s(int cgh_type)
 {
-	if (cgh_type < 0 || cgh_type > ARRAY_SIZE(psy_chgt_str))
+	if (cgh_type < 0 || cgh_type >= ARRAY_SIZE(psy_chgt_str))
 		return "<err>";
 	return psy_chgt_str[cgh_type];
 }
@@ -76,7 +76,7 @@ static const char *psy_chgs_str[] = {
 
 const char *gbms_chg_status_s(int chg_status)
 {
-	if (chg_status < 0 || chg_status > ARRAY_SIZE(psy_chgs_str))
+	if (chg_status < 0 || chg_status >= ARRAY_SIZE(psy_chgs_str))
 		return "<err>";
 	return psy_chgs_str[chg_status];
 }
@@ -89,7 +89,7 @@ const char *gbms_chg_ev_adapter_s(int adapter)
 		FOREACH_CHG_EV_ADAPTER(CHG_EV_ADAPTER_STRING)
 	};
 
-	if (adapter < 0 || adapter > ARRAY_SIZE(chg_ev_adapter_type_str))
+	if (adapter < 0 || adapter >= ARRAY_SIZE(chg_ev_adapter_type_str))
 		return "<err>";
 	return chg_ev_adapter_type_str[adapter];
 }
@@ -668,8 +668,8 @@ int gbms_init_aact_profile_internal(struct gbms_chg_profile *profile,
 					 cccm_array_size);
 	if (ret < 0) {
 		gbms_err(profile, "cannot read aact-cc-limits table, ret=%d\n", ret);
-		kfree(profile->cccm_limits);
-		profile->cccm_limits = 0;
+		kfree(profile->aact_cccm_limits);
+		profile->aact_cccm_limits = NULL;
 		return -EINVAL;
 	}
 

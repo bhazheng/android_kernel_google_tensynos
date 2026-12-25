@@ -643,7 +643,8 @@ dhd_flowid_find(dhd_pub_t *dhdp, uint8 ifindex, uint8 prio, char *sa, char *da)
 
 	if (DHD_IF_ROLE_GENERIC_STA(dhdp, ifindex)) {
 #ifdef WLTDLS
-		if (is_tdls_destination(dhdp, da)) {
+		if (READ_ONCE(dhdp->peer_tbl.tdls_peer_count) &&
+		    is_tdls_destination(dhdp, da)) {
 			hash = DHD_FLOWRING_HASHINDEX(da, prio);
 			cur = if_flow_lkup[ifindex].fl_hash[hash];
 			while (cur != NULL) {
