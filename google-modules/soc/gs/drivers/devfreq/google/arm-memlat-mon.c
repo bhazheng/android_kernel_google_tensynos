@@ -162,9 +162,10 @@ static inline void read_event(struct event_data *event)
 	if (!per_cpu(is_on, event->pevent->cpu))
 		return;
 
-	total = per_cpu(is_idle, event->pevent->cpu) ?
-		 event->total : perf_event_read_value(event->pevent, &enabled, &running);
-	ev_count = total - event->prev_count;
+	total = smp_load_acquire(per_cpu_ptr(&is_idle, event->pevent->cpu)) ?
+		READ_ONCE(event->total) :
+		perf_event_read_value(event->pevent, &enabled, &running);
+	ev_count = total >= event->prev_count ? total - event->prev_count : 0;
 	event->prev_count = total;
 	event->last_delta = ev_count;
 }
@@ -189,7 +190,7 @@ static inline void read_event_local(struct event_data *event)
 	if (ret)
 		pr_err("read event fail %d\n", ret);
 	else
-		event->total = total;
+		WRITE_ONCE(event->total, total);
 }
 
 static void read_events_local_cpu(unsigned int cpu)
@@ -223,8 +224,8 @@ static void vendor_update_event_cpu_idle_enter(void *data, int *state, struct cp
 
 	/* Snapshot hardware counters before this CPU stops counting in idle. */
 	read_events_local_cpu(raw_smp_processor_id());
-	__this_cpu_write(is_idle, true);
 	__this_cpu_write(cpu_idle_state, *state);
+	smp_store_release(this_cpu_ptr(&is_idle), true);
 }
 
 static void vendor_update_event_cpu_idle_exit(void *data, int state, struct cpuidle_device *dev)
@@ -264,7 +265,7 @@ static void update_counts(struct memlat_cpu_grp *cpu_grp)
 			common_evs[STALL_IDX].last_delta =
 				common_evs[CYC_IDX].last_delta;
 
-		cpu_data->freq = common_evs[CYC_IDX].last_delta / delta;
+		cpu_data->freq = delta ? common_evs[CYC_IDX].last_delta / delta : 0;
 		cpu_data->stall_pct = common_evs[CYC_IDX].last_delta ?
 			mult_frac(100, common_evs[STALL_IDX].last_delta,
 				  common_evs[CYC_IDX].last_delta) : 0;
@@ -282,12 +283,27 @@ static void update_counts(struct memlat_cpu_grp *cpu_grp)
 		}
 	}
 
-	spin_lock(&cpu_data->pmu_lock);
-	cpu_data->inst = common_evs[INST_IDX].last_delta;
-	cpu_data->cyc = common_evs[CYC_IDX].last_delta;
-	cpu_data->stall = common_evs[STALL_IDX].last_delta;
-	cpu_data->cachemiss = mon->miss_ev[mon_idx].last_delta;
-	spin_unlock(&cpu_data->pmu_lock);
+	for_each_cpu(cpu, &cpu_grp->cpus) {
+		unsigned long cachemiss = 0;
+
+		cpu_data = to_cpu_data(cpu_grp, cpu);
+		common_evs = cpu_data->common_evs;
+		if (cpu_grp->num_mons > 0) {
+			mon = &cpu_grp->mons[0];
+			if (mon->is_active && mon->miss_ev &&
+			    cpumask_test_cpu(cpu, &mon->cpus)) {
+				mon_idx = cpu - cpumask_first(&mon->cpus);
+				cachemiss = mon->miss_ev[mon_idx].last_delta;
+			}
+		}
+
+		spin_lock(&cpu_data->pmu_lock);
+		cpu_data->inst = common_evs[INST_IDX].last_delta;
+		cpu_data->cyc = common_evs[CYC_IDX].last_delta;
+		cpu_data->stall = common_evs[STALL_IDX].last_delta;
+		cpu_data->cachemiss = cachemiss;
+		spin_unlock(&cpu_data->pmu_lock);
+	}
 }
 
 static unsigned long get_cnt(struct memlat_hwmon *hw)
@@ -366,7 +382,7 @@ static int memlat_cpuhp_up(unsigned int cpu)
 {
 	int ret = 0;
 	unsigned int i, mon_idx;
-	struct memlat_cpu_grp *cpu_grp;
+	struct memlat_cpu_grp *cpu_grp = NULL, *iter;
 	struct memlat_mon *mon;
 	struct cpu_data *cpu_data;
 	struct event_data *common_evs;
@@ -375,12 +391,14 @@ static int memlat_cpuhp_up(unsigned int cpu)
 	if (!attr)
 		return -ENOMEM;
 
-	list_for_each_entry(cpu_grp, &cpu_grp_list, node) {
-		if (!cpu_grp->initialized)
+	list_for_each_entry(iter, &cpu_grp_list, node) {
+		if (!iter->initialized)
 			continue;
 
-		if (cpumask_test_cpu(cpu, &cpu_grp->cpus))
+		if (cpumask_test_cpu(cpu, &iter->cpus)) {
+			cpu_grp = iter;
 			break;
+		}
 	}
 
 	if (!cpu_grp) {
@@ -432,16 +450,18 @@ static int memlat_cpuhp_down(unsigned int cpu)
 {
 	int ret = 0;
 	unsigned int i, mon_idx;
-	struct memlat_cpu_grp *cpu_grp;
+	struct memlat_cpu_grp *cpu_grp = NULL, *iter;
 	struct memlat_mon *mon;
 	struct cpu_data *cpu_data;
 	struct event_data *common_evs;
 
-	list_for_each_entry(cpu_grp, &cpu_grp_list, node) {
-		if (!cpu_grp->initialized)
+	list_for_each_entry(iter, &cpu_grp_list, node) {
+		if (!iter->initialized)
 			continue;
-		if (cpumask_test_cpu(cpu, &cpu_grp->cpus))
+		if (cpumask_test_cpu(cpu, &iter->cpus)) {
+			cpu_grp = iter;
 			break;
+		}
 	}
 
 	if (!cpu_grp)
