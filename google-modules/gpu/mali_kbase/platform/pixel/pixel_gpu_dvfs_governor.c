@@ -145,6 +145,9 @@ gpu_dvfs_governor_quickstep_use_mcu_util(struct kbase_device *kbdev,
 	int mcu_scale_num = pc->dvfs.tunable.mcu_down_util_scale_num;
 	int mcu_scale_den = pc->dvfs.tunable.mcu_down_util_scale_den;
 
+	if (!mcu_scale_den)
+		mcu_scale_den = 1;
+
 	lockdep_assert_held(&pc->dvfs.lock);
 
 	if ((level > level_max) && (util > tbl[level].util_max ||
@@ -152,8 +155,8 @@ gpu_dvfs_governor_quickstep_use_mcu_util(struct kbase_device *kbdev,
 		/* We need to clock up. */
 		if (level >= step_up &&
 		    ((util > (100 + tbl[level].util_max) / 2) ||
-		     mcu_util > (mcu_scale_num *
-				 (tbl[level].mcu_util_max / mcu_scale_den)))) {
+		     mcu_util > (mcu_scale_num * tbl[level].mcu_util_max) /
+				    mcu_scale_den)) {
 			dev_dbg(kbdev->dev,
 				"DVFS +%d: %d -> %d (util: %d / %d | mcu: %d / %d)\n",
 				step_up, level, level - step_up, util,

@@ -253,6 +253,7 @@ static ssize_t gpu_top_show(struct device *dev, struct device_attribute *attr, c
 	struct kbase_device *kbdev = dev->driver_data;
 	struct pixel_context *pc = kbdev->platform_context;
 	struct gpu_dvfs_metrics_uid_stats *entry = NULL;
+	u64 now;
 	unsigned long flags;
 	unsigned bkt;
 
@@ -261,14 +262,17 @@ static ssize_t gpu_top_show(struct device *dev, struct device_attribute *attr, c
 
 	/* Grab the lock before reading and modifying the entries upon sysfs read. */
 	spin_lock_irqsave(&pc->dvfs.metrics.lock, flags);
+	now = ktime_get_ns();
 	hash_for_each(pc->dvfs.metrics.uid_stats_table, bkt, entry, uid_list_node) {
-		const u64 delta_ns = ktime_get_ns() - entry->timestamp_ns_last;
+		const u64 delta_ns = now - entry->timestamp_ns_last;
                 /* The GPU cycles increase with the top level clock on CSF. */
 		const u64 max_cycles_per_ms = pc->dvfs.table[0].clk[GPU_DVFS_CLK_TOP_LEVEL] / 1000;
 		const u64 max_cycles_since_last_read = (max_cycles_per_ms * delta_ns) / 1000;
 		const u64 dec_precision = 100;
-		const u64 val_cycles_pct =
-                    (entry->gpu_cycles_last * 100 * dec_precision) / max_cycles_since_last_read;
+		const u64 val_cycles_pct = max_cycles_since_last_read ?
+			(entry->gpu_cycles_last * 100 * dec_precision) /
+				max_cycles_since_last_read :
+			0;
 		const u64 val_cycles_pct_int = val_cycles_pct / dec_precision;
 		const u64 val_cycles_pct_dec = val_cycles_pct - val_cycles_pct_int * dec_precision;
 
@@ -277,7 +281,7 @@ static ssize_t gpu_top_show(struct device *dev, struct device_attribute *attr, c
 
 		entry->gpu_cycles_last = 0;
 		entry->gpu_active_ns_last = 0;
-		entry->timestamp_ns_last = ktime_get_ns();
+		entry->timestamp_ns_last = now;
 	}
 	spin_unlock_irqrestore(&pc->dvfs.metrics.lock, flags);
 
@@ -924,6 +928,7 @@ static int gpu_top_h_show(struct seq_file *file, void *data)
 	struct kbase_device *kbdev = file->private;
 	struct pixel_context *pc = kbdev->platform_context;
 	struct gpu_dvfs_metrics_uid_stats *entry = NULL;
+	u64 now;
 	unsigned long flags;
 	unsigned bkt;
 
@@ -938,14 +943,17 @@ static int gpu_top_h_show(struct seq_file *file, void *data)
 
 	/* Grab the lock before reading and modifying the entries upon debugfs read. */
 	spin_lock_irqsave(&pc->dvfs.metrics.lock, flags);
+	now = ktime_get_ns();
 	hash_for_each(pc->dvfs.metrics.uid_stats_table, bkt, entry, uid_list_node) {
-		const u64 delta_ns = ktime_get_ns() - entry->timestamp_ns_last;
+		const u64 delta_ns = now - entry->timestamp_ns_last;
                 /* The GPU cycles increase with the top level clock on CSF. */
 		const u64 max_cycles_per_ms = pc->dvfs.table[0].clk[GPU_DVFS_CLK_TOP_LEVEL] / 1000;
 		const u64 max_cycles_since_last_read = (max_cycles_per_ms * delta_ns) / 1000;
 		const u64 dec_precision = 100;
-		const u64 val_cycles_pct =
-                    (entry->gpu_cycles_last * 100 * dec_precision) / max_cycles_since_last_read;
+		const u64 val_cycles_pct = max_cycles_since_last_read ?
+			(entry->gpu_cycles_last * 100 * dec_precision) /
+				max_cycles_since_last_read :
+			0;
 		const u64 val_cycles_pct_int = val_cycles_pct / dec_precision;
 		const u64 val_cycles_pct_dec = val_cycles_pct - val_cycles_pct_int * dec_precision;
 		const u64 val_nss_pct =
@@ -959,7 +967,7 @@ static int gpu_top_h_show(struct seq_file *file, void *data)
 
 		entry->gpu_cycles_last = 0;
 		entry->gpu_active_ns_last = 0;
-		entry->timestamp_ns_last = ktime_get_ns();
+		entry->timestamp_ns_last = now;
 	}
 	spin_unlock_irqrestore(&pc->dvfs.metrics.lock, flags);
 

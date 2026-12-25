@@ -222,7 +222,7 @@ void slc_dec_refcount(struct slc_data *data)
 	if (pixel_atomic_dec_and_lock_irqsave(&pt->refcount, &pt->lock, &flags)) {
 
 		/* Lazily disable the partition if it's no longer required */
-		if (!partition_required(pt))
+		if (!partition_required(pt) && pt->enabled)
 			queue_disable_worker(data);
 
 		spin_unlock_irqrestore(&pt->lock, flags);
@@ -245,7 +245,7 @@ void slc_update_signal(struct slc_data *data, u64 signal)
 	if (partition_required(pt))
 		/* Enable the partition immediately if it's required */
 		enable_partition(data, pt);
-	else
+	else if (pt->enabled)
 		/* Lazily disable the partition if it's no longer required */
 		queue_disable_worker(data);
 
@@ -262,7 +262,7 @@ void slc_pin(struct slc_data *data, bool pin)
 	pt->pinned = pin;
 	if (pin)
 		enable_partition(data, pt);
-	else if (!partition_required(pt))
+	else if (!partition_required(pt) && pt->enabled)
 		queue_disable_worker(data);
 
 	spin_unlock_irqrestore(&pt->lock, flags);
