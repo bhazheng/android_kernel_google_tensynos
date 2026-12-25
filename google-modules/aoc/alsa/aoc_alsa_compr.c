@@ -24,7 +24,8 @@ static void aoc_compr_reset_handler(aoc_aud_service_event_t evnt, void *cookies)
 {
 	struct aoc_alsa_stream *alsa_stream = (struct aoc_alsa_stream *)cookies;
 
-	if (!alsa_stream || !alsa_stream->cstream) {
+	if (!alsa_stream || !alsa_stream->cstream ||
+	    !alsa_stream->cstream->runtime) {
 		pr_err("%s: no active compress offload stream pointer\n", __func__);
 		return;
 	}
@@ -104,6 +105,10 @@ void aoc_compr_offload_isr(struct aoc_service_dev *dev)
 	 */
 
 	/* Check EOF (n>0), and then flush the buffer for next EOF */
+	if (!alsa_stream->dev_eof) {
+		pr_err("ERR: NULL decoder_eof aoc service pointer\n");
+		return;
+	}
 	n = aoc_ring_bytes_available_to_read(alsa_stream->dev_eof->service, AOC_UP);
 	if (n > 0) {
 		if (!aoc_ring_flush_read_data(alsa_stream->dev_eof->service, AOC_UP, 0))
@@ -136,6 +141,8 @@ void aoc_compr_offload_isr(struct aoc_service_dev *dev)
 	alsa_stream->prev_consumed = consumed;
 
 	/* Update the pcm pointer */
+	if (!alsa_stream->buffer_size)
+		return;
 	if (unlikely(alsa_stream->n_overflow)) {
 		alsa_stream->pos = (consumed + 0x100000000 * alsa_stream->n_overflow -
 				    alsa_stream->hw_ptr_base) %
@@ -210,6 +217,8 @@ static enum hrtimer_restart aoc_compr_hrtimer_irq_handler(struct hrtimer *timer)
 	alsa_stream->prev_consumed = consumed;
 
 	/* Update the pcm pointer */
+	if (!alsa_stream->buffer_size)
+		return HRTIMER_RESTART;
 	if (unlikely(alsa_stream->n_overflow)) {
 		alsa_stream->pos =
 			(consumed + 0x100000000 * alsa_stream->n_overflow -

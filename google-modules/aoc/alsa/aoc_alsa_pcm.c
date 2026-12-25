@@ -71,7 +71,9 @@ static void aoc_pcm_reset_handler(aoc_aud_service_event_t evnt, void *cookies)
 {
 	struct aoc_alsa_stream *alsa_stream = (struct aoc_alsa_stream *)cookies;
 
-	if (!alsa_stream || !alsa_stream->substream) {
+	if (!alsa_stream || !alsa_stream->substream ||
+	    !alsa_stream->substream->runtime ||
+	    !alsa_stream->substream->runtime->status) {
 		pr_err("%s: no active substream pointer\n", __func__);
 		return;
 	}
@@ -137,6 +139,9 @@ void aoc_timer_stop_sync(struct aoc_alsa_stream *alsa_stream)
 bool aoc_pcm_update_pos(struct aoc_alsa_stream *alsa_stream, unsigned long consumed)
 {
 	unsigned long buffer_cnt;
+
+	if (!alsa_stream->buffer_size)
+		return false;
 
 	/* Update the pcm pointer  */
 	if (unlikely(alsa_stream->n_overflow)) {
@@ -437,6 +442,7 @@ static int snd_aoc_pcm_close(struct snd_soc_component *component,
 	int err;
 
 	pr_debug("%s: name %s substream %p", __func__, rtd->dai_link->name, substream);
+	cancel_work_sync(&alsa_stream->free_aoc_service_work);
 	aoc_timer_stop_sync(alsa_stream);
 	atomic_set(&alsa_stream->cancel_work_active, 1);
 	audio_free_isr(alsa_stream->dev);
@@ -485,8 +491,6 @@ static int snd_aoc_pcm_close(struct snd_soc_component *component,
 	* runtime->private_free callback we registered in *_open above
    	*/
 	mutex_unlock(&chip->audio_mutex);
-
-	cancel_work_sync(&alsa_stream->free_aoc_service_work);
 
 	return 0;
 }

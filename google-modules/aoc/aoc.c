@@ -644,6 +644,7 @@ static void aoc_fw_callback(const struct firmware *fw, void *ctx)
 		int rc = gsa_send_aoc_cmd(prvdata->gsa_dev, GSA_AOC_START);
 		if (rc < 0) {
 			dev_err(dev, "GSA: Failed to start AOC: %d\n", rc);
+			enable_power_mode(0, POWERMODE_TYPE_SYSTEM);
 			goto free_fw;
 		}
 	} else {
@@ -2122,9 +2123,9 @@ static int init_chardev(struct aoc_prvdata *prvdata)
 	aoc_major = MAJOR(prvdata->aoc_devt);
 
 	prvdata->_class = class_create(AOC_CHARDEV_NAME);
-	if (!prvdata->_class) {
+	if (IS_ERR(prvdata->_class)) {
 		pr_err("failed to create aoc_class\n");
-		rc = -ENXIO;
+		rc = PTR_ERR(prvdata->_class);
 		goto err_class_create;
 	}
 
@@ -2133,9 +2134,9 @@ static int init_chardev(struct aoc_prvdata *prvdata)
 	prvdata->_device = device_create(prvdata->_class, NULL,
 					 MKDEV(aoc_major, 0),
 					 NULL, AOC_CHARDEV_NAME);
-	if (!prvdata->_device) {
+	if (IS_ERR(prvdata->_device)) {
 		pr_err("failed to create aoc_device\n");
-		rc = -ENXIO;
+		rc = PTR_ERR(prvdata->_device);
 		goto err_device_create;
 	}
 
@@ -2388,8 +2389,10 @@ long aoc_unlocked_ioctl_handle_ion_fd(unsigned int cmd, unsigned long arg)
 		base = phys_heap->base;
 	}
 
-	if (!(is_aoc_dma_buf(prvdata, base)))
+	if (!(is_aoc_dma_buf(prvdata, base))) {
+		dma_buf_put(dmabuf);
 		return ret;
+	}
 
 	dma_buf_put(dmabuf);
 
@@ -2713,17 +2716,11 @@ err_platform_not_null:
 static void aoc_platform_remove(struct platform_device *pdev)
 {
 	struct aoc_prvdata *prvdata;
-	int i;
 
 	pr_debug("platform_remove\n");
 
 	prvdata = platform_get_drvdata(pdev);
 	acpm_ipc_release_channel(pdev->dev.of_node, prvdata->acpm_async_id);
-	for (i = 0; i < prvdata->sensor_power_count; i++) {
-		if (prvdata->sensor_regulator[i]) {
-			regulator_put(prvdata->sensor_regulator[i]);
-		}
-	}
 	sysfs_remove_groups(&pdev->dev.kobj, aoc_groups);
 
 	aoc_cleanup_resources(pdev);
