@@ -943,7 +943,6 @@ extern unsigned int sysctl_sched_uclamp_max_filter_rt;
 static inline bool uclamp_can_ignore_uclamp_min(struct rq *rq,
 						struct task_struct *p)
 {
-	struct cpufreq_policy *policy;
 	struct sched_entity *se;
 	unsigned long runtime;
 
@@ -986,16 +985,7 @@ static inline bool uclamp_can_ignore_uclamp_min(struct rq *rq,
 	if (!runtime)
 		return false;
 
-	/*
-	 * XXX: This can explode if the governor changes in the wrong moment.
-	 * We need to create per cpu variables and access those instead. This
-	 * will be addressed in the future.
-	 */
-	policy = cpufreq_cpu_get_raw(cpu_of(rq));
-	if (!policy)
-		return false;
-
-	if (runtime >= sysctl_sched_uclamp_min_filter_us * 1000)
+	if (runtime >= (u64)sysctl_sched_uclamp_min_filter_us * NSEC_PER_USEC)
 		return false;
 
 	return true;

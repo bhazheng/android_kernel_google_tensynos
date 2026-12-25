@@ -491,7 +491,7 @@ static int vh_sched_init(void)
 
 	// Disable TTWU_QUEUE.
 	sysctl_sched_features &= ~(1UL << __SCHED_FEAT_TTWU_QUEUE);
-	static_key_disable(&sched_feat_keys[__SCHED_FEAT_TTWU_QUEUE]);
+	static_key_disable(&sched_feat_keys[__SCHED_FEAT_TTWU_QUEUE].key_true.key);
 
 	return 0;
 }

@@ -614,7 +614,7 @@ static inline void update_vendor_group_util(u64 now, struct cfs_rq *cfs_rq,
 {
 	int curr_group = -1, se_group = get_utilization_group(task_of(se),
 							      get_vendor_group(task_of(se)));
-	struct sched_entity *curr = rq_of(cfs_rq)->cfs.curr;
+	struct sched_entity *curr = cfs_rq->h_curr;
 	struct sched_avg *sa;
 	unsigned long removed_util, irqflags;
 	u32 divider;
@@ -1256,6 +1256,9 @@ static inline unsigned long em_cpu_energy_pixel_mod(struct em_perf_domain *pd,
 				struct pixel_em_opp *max_opp;
 				struct pixel_em_opp *opp;
 
+				if (unlikely(!cluster->num_opps))
+					return 0;
+
 				max_opp = &cluster->opps[cluster->num_opps - 1];
 
 				freq = map_util_freq_pixel_mod(max_util,
@@ -1268,6 +1271,7 @@ static inline unsigned long em_cpu_energy_pixel_mod(struct em_perf_domain *pd,
 					if (opp->freq >= freq)
 						break;
 				}
+				i = min(i, cluster->num_opps - 1);
 
 				energy = opp->cost * sum_util;
 
@@ -1285,6 +1289,7 @@ static inline unsigned long em_cpu_energy_pixel_mod(struct em_perf_domain *pd,
 						if (opp->freq >= cur_freq)
 							break;
 					}
+					i = min(i, cluster->num_opps - 1);
 
 					if (check_add_overflow(energy, get_wakeup_energy(dst_cpu, i), &energy)) {
 						WARN_ON(1);
@@ -1554,6 +1559,9 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 		pd_least_cpu_importantce = SCHED_CAPACITY_SCALE << 2;
 
 		for_each_cpu_and(i, perf_domain_span(pd), valid_mask ? valid_mask : p->cpus_ptr) {
+			util_min = p_util_min;
+			util_max = p_util_max;
+
 			if (i >= pixel_cpu_num)
 				break;
 
@@ -1607,7 +1615,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 			 * on the ith cpu
 			 */
 			if (get_vendor_task_struct(p)->auto_uclamp_max_flags)
-				util_max = p_util_max = sched_auto_uclamp_max[i];
+				util_max = sched_auto_uclamp_max[i];
 
 			/*
 			 * Skip CPUs that cannot satisfy the capacity request.
@@ -1859,7 +1867,8 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 		cpumask_or(&cm[IDLE_UNPREFERRED], &cm[IDLE_FIT], &cm[IDLE_UNFIT]);
 		cpumask_andnot(&cm[IDLE_UNPREFERRED], &cm[IDLE_UNPREFERRED], preferred_idle_mask);
 		// If there is no fit idle CPU in preferred_idle_mask, ignore it
-		if (task_fits_capacity(p, cpumask_last(preferred_idle_mask)))
+		if (!cpumask_empty(preferred_idle_mask) &&
+		    task_fits_capacity(p, cpumask_last(preferred_idle_mask)))
 			cpumask_and(&cm[IDLE_FIT], &cm[IDLE_FIT], preferred_idle_mask);
 		cpumask_and(&cm[IDLE_UNFIT], &cm[IDLE_UNFIT], preferred_idle_mask);
 	}
@@ -3077,7 +3086,7 @@ void update_thermal_freq_cap(unsigned int cpu)
 		return;
 
 	mutex_lock(&thermal_cap_mutex);
-	WARN_ON(!find_target_cap(thermal_cap[cpu].freq, cpu));
+	WARN_ON(find_target_cap(thermal_cap[cpu].freq, cpu));
 	mutex_unlock(&thermal_cap_mutex);
 }
 EXPORT_SYMBOL_GPL(update_thermal_freq_cap);
@@ -3086,15 +3095,30 @@ void update_task_real_cap(struct task_struct *p)
 {
 	struct vendor_task_struct *vp = get_vendor_task_struct(p);
 	u64 now = sched_clock();
-	u64 dur_ns = now - vp->real_cap_update_ns;
+	u64 dur_ns;
 	unsigned long irqflags;
 
 	raw_spin_lock_irqsave(&vp->lock, irqflags);
+	if (vp->real_cap_update_ns == 0) {
+		vp->real_cap_update_ns = now;
+		vp->real_cap_total_ns = 0;
+		raw_spin_unlock_irqrestore(&vp->lock, irqflags);
+		return;
+	}
+	if (now < vp->real_cap_update_ns) {
+		raw_spin_unlock_irqrestore(&vp->lock, irqflags);
+		return;
+	}
+	dur_ns = now - vp->real_cap_update_ns;
 	if (vp->real_cap_avg) {
 		u64 workload = vp->real_cap_avg * (vp->real_cap_total_ns >> 10)
 			+ (dur_ns >> 10) * capacity_curr_of(task_cpu(p));
+		u64 total_us;
+
 		vp->real_cap_total_ns += dur_ns;
-		vp->real_cap_avg = workload / (vp->real_cap_total_ns >> 10);
+		total_us = vp->real_cap_total_ns >> 10;
+		if (total_us)
+			vp->real_cap_avg = workload / total_us;
 	} else {
 		vp->real_cap_total_ns = dur_ns;
 		vp->real_cap_avg = capacity_curr_of(task_cpu(p));
