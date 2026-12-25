@@ -150,7 +150,7 @@ void __pkvm_unmask_serror(void)
 	if (!smp_load_acquire(&unmask_serror) || !unmask_serror())
 		return;
 
-	write_sysreg(hcr | HCR_AMO, HCR_EL2);
+	write_sysreg(hcr | HCR_EL2_AMO, HCR_EL2);
 	asm volatile("msr daifclr, #4");
 	isb();
 }
@@ -164,7 +164,7 @@ void __pkvm_mask_serror(void)
 
 	mask_serror();
 
-	write_sysreg(hcr & ~HCR_AMO, HCR_EL2);
+	write_sysreg(hcr & ~HCR_EL2_AMO, HCR_EL2);
 	asm volatile("msr daifset, #4");
 	isb();
 }
