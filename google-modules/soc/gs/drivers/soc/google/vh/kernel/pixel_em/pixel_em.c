@@ -152,10 +152,11 @@ static void apply_profile(struct pixel_em_profile *profile)
 	for (cluster_id = 0; cluster_id < profile->num_clusters; cluster_id++) {
 		struct pixel_em_cluster *cluster = &profile->clusters[cluster_id];
 		int cluster_cap = cluster->opps[cluster->num_opps - 1].capacity;
-		int cpu;
+		int cpu, first_cpu;
 		struct cpufreq_policy *policy;
 
-		cpu = cpumask_first(&cluster->cpus);
+		first_cpu = cpumask_first(&cluster->cpus);
+		cpu = first_cpu;
 		policy = cpufreq_cpu_get(cpu);
 		if (policy) {
 			unsigned int cur_freq;
@@ -194,7 +195,8 @@ static void apply_profile(struct pixel_em_profile *profile)
 			pr_err("Could not find cpufreq policy for CPU %d!\n", cpu);
 		}
 
-		update_thermal_freq_cap(cpu);
+		if (first_cpu < nr_cpu_ids)
+			update_thermal_freq_cap(first_cpu);
 	}
 }
 

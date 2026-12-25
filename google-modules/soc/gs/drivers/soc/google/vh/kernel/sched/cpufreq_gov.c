@@ -228,6 +228,7 @@ static inline void sugov_update_response_time_mult(struct sugov_policy *sg_polic
 						   bool reset_defaults)
 {
 	unsigned long mult;
+	unsigned int resp_ms;
 	int cpu;
 
 	if (reset_defaults) {
@@ -244,8 +245,14 @@ static inline void sugov_update_response_time_mult(struct sugov_policy *sg_polic
 		sg_policy->freq_response_time_ms = new_response_time_ms;
 	}
 
+	resp_ms = READ_ONCE(sg_policy->tunables->response_time_ms);
+	if (!resp_ms)
+		resp_ms = sg_policy->freq_response_time_ms;
+	if (!resp_ms)
+		return;
+
 	mult = sg_policy->freq_response_time_ms * SCHED_CAPACITY_SCALE;
-	mult /=	sg_policy->tunables->response_time_ms;
+	mult /= resp_ms;
 
 	if (SCHED_WARN_ON(!mult))
 		mult = SCHED_CAPACITY_SCALE;
@@ -520,8 +527,9 @@ static bool sugov_should_update_freq(struct sugov_policy *sg_policy, u64 time)
 	if (!cpufreq_this_cpu_can_update(sg_policy->policy))
 		return false;
 
-	if (unlikely(sg_policy->limits_changed)) {
-		sg_policy->limits_changed = false;
+	if (unlikely(READ_ONCE(sg_policy->limits_changed))) {
+		WRITE_ONCE(sg_policy->limits_changed, false);
+		smp_mb();
 		sg_policy->need_freq_update = true;
 		return true;
 	}
@@ -552,6 +560,10 @@ static bool sugov_up_down_rate_limit(struct sugov_policy *sg_policy, u64 time,
 	 * Also we are not going to update update_min_rate_limit_ns, so the minimal
 	 * rate limit is still the min(down_rate_delay_ns, up_rate_delay_ns).
 	 */
+	if (next_freq >= sg_policy->next_freq || !sg_policy->next_freq ||
+	    !sg_policy->down_rate_limit_scale_pow)
+		return false;
+
 	comp = sg_policy->down_rate_delay_ns * next_freq;
 	for (i = 0; i < sg_policy->down_rate_limit_scale_pow - 1; i++) {
 		comp = comp / sg_policy->next_freq * next_freq;
@@ -1289,6 +1301,10 @@ void pmu_poll_disable(void)
 
 		while (cpu < pixel_cpu_num) {
 			policy = cpufreq_cpu_get(cpu);
+			if (!policy) {
+				cpu++;
+				continue;
+			}
 			sg_policy = policy->governor_data;
 
 			if (sg_policy)
@@ -1318,7 +1334,6 @@ static void pmu_limit_work(struct kthread_work *work)
 	u64 lcpi = 0, spc = 0;
 	unsigned int next_max_freq;
 	unsigned long inst, cyc, stall, l3_cachemiss, mem_stall;
-	unsigned long cpu_freq;
 	unsigned long flags;
 	bool pmu_throttle = false;
 	bool pmu_checked;
@@ -1329,6 +1344,10 @@ static void pmu_limit_work(struct kthread_work *work)
 
 	while (cpu < pixel_cpu_num) {
 		policy = cpufreq_cpu_get(cpu);
+		if (!policy) {
+			cpu++;
+			continue;
+		}
 		sg_policy = policy->governor_data;
 		next_max_freq = policy->cpuinfo.max_freq;
 		pmu_throttle = false;
@@ -1368,7 +1387,6 @@ static void pmu_limit_work(struct kthread_work *work)
 			}
 
 			cyc = perf_data.perf_ev_last_delta[PERF_CYCLE_IDX];
-			cpu_freq = cyc / perf_data.time_delta_us;
 			l3_cachemiss = perf_data.perf_ev_last_delta[PERF_L3_CACHE_MISS_IDX];
 			inst = perf_data.perf_ev_last_delta[PERF_INST_IDX];
 			mem_stall = perf_data.perf_ev_last_delta[PERF_STALL_BACKEND_MEM_IDX];
@@ -1383,7 +1401,6 @@ static void pmu_limit_work(struct kthread_work *work)
 				goto update_next_max_freq;
 			}
 			mem_stall = stall;
-			cpu_freq = policy->cur;
 #endif
 
 			if (inst == 0 || cyc == 0) {
@@ -1435,7 +1452,9 @@ update_next_max_freq:
 		cpufreq_cpu_put(policy);
 	}
 
+	spin_lock_irqsave(&pmu_poll_enable_lock, flags);
 	pmu_poll_in_progress = false;
+	spin_unlock_irqrestore(&pmu_poll_enable_lock, flags);
 
 	return;
 }
@@ -1590,16 +1609,17 @@ response_time_ms_store(struct gov_attr_set *attr_set, const char *buf, size_t co
 	struct sugov_tunables *tunables = to_sugov_tunables(attr_set);
 	struct sugov_policy *sg_policy;
 	int response_time_ms;
+	unsigned int val;
 
 	if (kstrtoint(buf, 10, &response_time_ms))
 		return -EINVAL;
 
-	tunables->response_time_ms = response_time_ms;
-
 	list_for_each_entry(sg_policy, &attr_set->policy_list, tunables_hook) {
 		if (sg_policy->tunables == tunables) {
-			if (response_time_ms <= 0)
-				tunables->response_time_ms = sg_policy->freq_response_time_ms;
+			val = response_time_ms <= 0 ?
+				sg_policy->freq_response_time_ms :
+				(unsigned int)response_time_ms;
+			WRITE_ONCE(tunables->response_time_ms, val);
 
 			sugov_update_response_time_mult(sg_policy, sugov_em_profile_changed(sg_policy));
 			break;
@@ -2089,7 +2109,8 @@ static void sugov_limits(struct cpufreq_policy *policy)
 		mutex_unlock(&sg_policy->work_lock);
 	}
 
-	sg_policy->limits_changed = true;
+	smp_wmb();
+	WRITE_ONCE(sg_policy->limits_changed, true);
 }
 
 struct cpufreq_governor sched_pixel_gov = {
