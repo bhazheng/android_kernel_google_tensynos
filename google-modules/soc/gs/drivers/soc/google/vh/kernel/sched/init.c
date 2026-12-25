@@ -15,6 +15,7 @@
 #include <trace/hooks/cgroup.h>
 #include <trace/hooks/sched.h>
 #include <trace/hooks/cpufreq.h>
+#include <trace/hooks/topology.h>
 
 #include "sched_priv.h"
 #include "sched_callbacks.h"
