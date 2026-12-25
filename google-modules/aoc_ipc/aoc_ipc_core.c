@@ -563,7 +563,7 @@ bool aoc_ring_flush_read_data(aoc_service *service, aoc_direction dir,
 	struct aoc_ipc_service_header *s;
 
 	s = service;
-	if (!s || !aoc_service_is_ring(service))
+	if (!s || !aoc_service_is_ring(service) || !VALID_DIRECTION(dir))
 		return false;
 
 	r = &s->regions[dir];
@@ -583,7 +583,7 @@ bool aoc_ring_reset_write_pointer(aoc_service *service, aoc_direction dir)
 	u32 sz;
 	u32 wp;
 
-	if (!service || !aoc_service_is_ring(service))
+	if (!service || !aoc_service_is_ring(service) || !VALID_DIRECTION(dir))
 		return false;
 
 	s = service;
@@ -624,6 +624,8 @@ bool aoc_service_read_message(aoc_service *service, void *base,
 	if (!aoc_service_can_read_message(service, dir))
 		return false;
 
+	smp_rmb();
+
 	r = &s->regions[dir];
 	if (aoc_service_is_ring(service)) {
 		u32 bytes_read;
@@ -633,17 +635,20 @@ bool aoc_service_read_message(aoc_service *service, void *base,
 
 		_region_advance_rx(r, bytes_read);
 	} else {
+		u16 len;
+
 		ptr = aoc_service_current_read_pointer(service, base, dir);
 		hdr = (struct aoc_ipc_message_header *)ptr;
 		ptr += sizeof(struct aoc_ipc_message_header);
 
+		len = READ_ONCE(hdr->length);
 		/* Validate length */
-		if (*size < hdr->length)
+		if (len > aoc_service_message_size(service, dir) || *size < len)
 			return false;
 
 		/* TODO: Length should always be little endian */
-		copy_from_buffer(buffer, ptr, hdr->length);
-		*size = hdr->length;
+		copy_from_buffer(buffer, ptr, len);
+		*size = len;
 
 		aoc_service_increment_read_index(service, dir);
 	}

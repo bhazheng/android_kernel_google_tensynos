@@ -168,6 +168,12 @@ static int aocc_demux_kthread(void *data)
 		struct aoc_message_node *node =
 			kmalloc(sizeof(struct aoc_message_node), GFP_KERNEL);
 
+		if (!node) {
+			pr_err_ratelimited("Failed to allocate message node\n");
+			cond_resched();
+			continue;
+		}
+
 		INIT_LIST_HEAD(&node->msg_list);
 
 		/* Attempt to read from the service, and block if we can't. */
@@ -581,11 +587,28 @@ static ssize_t aocc_read(struct file *file, char __user *buf, size_t count,
 	mutex_lock(&private->pending_msg_lock);
 	node = list_first_entry_or_null(&private->pending_aoc_messages,
 					struct aoc_message_node, msg_list);
+	if (node) {
+		list_del(&node->msg_list);
+		atomic_dec(&private->pending_msg_count);
+		if (atomic_read(&private->pending_msg_count) <
+		    aocc_block_channel_threshold && private->is_channel_blocked) {
+			rc = aocc_send_cmd_msg(private->aocc_device_entry->service,
+					       AOCC_CMD_UNBLOCK_CHANNEL, private->channel_index);
+			if (rc >= 0)
+				private->is_channel_blocked = false;
+		}
+	}
 	mutex_unlock(&private->pending_msg_lock);
 
 	if (!node) {
 		pr_err("No messages available.");
 		return retval;
+	}
+
+	if (node->msg_size < sizeof(uint32_t)) {
+		pr_err("Invalid message size %zu bytes", node->msg_size);
+		kfree(node);
+		return -EIO;
 	}
 
 	/* is message too big to fit into read buffer? */
@@ -600,18 +623,6 @@ static ssize_t aocc_read(struct file *file, char __user *buf, size_t count,
 
 	/* copy_to_user returns bytes that couldn't be copied */
 	retval = node->msg_size - retval;
-
-	mutex_lock(&private->pending_msg_lock);
-	list_del(&node->msg_list);
-	atomic_dec(&private->pending_msg_count);
-	if (atomic_read(&private->pending_msg_count) <
-	    aocc_block_channel_threshold && private->is_channel_blocked) {
-		rc = aocc_send_cmd_msg(private->aocc_device_entry->service,
-				       AOCC_CMD_UNBLOCK_CHANNEL, private->channel_index);
-		if (rc >= 0)
-			private->is_channel_blocked = false;
-	}
-	mutex_unlock(&private->pending_msg_lock);
 
 	kfree(node);
 
@@ -737,6 +748,9 @@ static void aocc_sh_mem_doorbell_probe(struct aoc_service_dev *dev)
 	}
 
 	/* Use the first channel device with the shared memory doorbell. */
+	if (list_empty(&aocc_devices_list))
+		return;
+
 	sh_mem_doorbell_channel_device =
 		list_entry(aocc_devices_list.next, struct aocc_device_entry, list);
 
