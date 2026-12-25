@@ -137,7 +137,13 @@ static struct protected_memory_allocation *mali_pma_alloc_page(
 	mali_pma_dev = container_of(pma_dev, struct mali_pma_dev, pma_dev);
 
 	/* Check requested size against the maximum size. */
-	alloc_size = 1 << (PAGE_SHIFT + order);
+	if (order > get_order(MALI_PMA_MAX_ALLOC_SIZE)) {
+		dev_err(mali_pma_dev->dev,
+			"Protected memory allocation order %u too big\n",
+			order);
+		goto out;
+	}
+	alloc_size = 1UL << (PAGE_SHIFT + order);
 	if (alloc_size > MALI_PMA_MAX_ALLOC_SIZE) {
 		dev_err(mali_pma_dev->dev,
 			"Protected memory allocation size %zu too big\n",

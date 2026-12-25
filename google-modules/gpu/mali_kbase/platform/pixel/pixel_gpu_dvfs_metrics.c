@@ -351,8 +351,10 @@ int gpu_dvfs_metrics_init(struct kbase_device *kbdev)
 
 	pc->dvfs.metrics.transtab = kzalloc(sizeof(int) * gpu_dvfs_metrics_transtab_size(pc),
 		GFP_KERNEL);
-	if (pc->dvfs.metrics.transtab == NULL)
+	if (pc->dvfs.metrics.transtab == NULL) {
+		mutex_unlock(&pc->dvfs.lock);
 		return -ENOMEM;
+	}
 
 	pc->dvfs.table[pc->dvfs.level].metrics.entry_count++;
 	pc->dvfs.table[pc->dvfs.level].metrics.time_last_entry =
