@@ -245,6 +245,7 @@ static bool __ip_busy(struct idle_ip *ip)
 	return false;
 }
 
+static int profiling;
 static void cpupm_profile_idle_ip(void);
 
 static bool ip_busy(void)
@@ -254,7 +255,8 @@ static bool ip_busy(void)
 
 	spin_lock_irqsave(&idle_ip_lock, flags);
 
-	cpupm_profile_idle_ip();
+	if (READ_ONCE(profiling))
+		cpupm_profile_idle_ip();
 
 	list_for_each_entry(ip, &ip_list, list) {
 		if (__ip_busy(ip)) {
@@ -271,13 +273,13 @@ static bool ip_busy(void)
 
 static struct idle_ip *find_ip(int index)
 {
-	struct idle_ip *ip = NULL;
+	struct idle_ip *ip;
 
 	list_for_each_entry(ip, &ip_list, list)
 		if (ip->index == index)
-			break;
+			return ip;
 
-	return ip;
+	return NULL;
 }
 
 /*
@@ -413,7 +415,6 @@ static void cpupm_profile_idle_ip(void)
 			ip->busy_count++;
 }
 
-static int profiling;
 static ktime_t profile_time;
 
 static ssize_t profile_show(struct device *dev,
@@ -444,7 +445,7 @@ static ssize_t profile_show(struct device *dev,
 					pm->stat_snapshot[i].entry_count,
 					pm->stat_snapshot[i].cancel_count,
 					pm->stat_snapshot[i].residency_time,
-					pm->stat_snapshot[i].residency_time * 100 / total);
+					total ? pm->stat_snapshot[i].residency_time * 100 / total : 0);
 		}
 		ret += snprintf(buf + ret, PAGE_SIZE - ret, "\n");
 	}
@@ -456,7 +457,7 @@ static ssize_t profile_show(struct device *dev,
 				mode->stat_snapshot.entry_count,
 				mode->stat_snapshot.cancel_count,
 				mode->stat_snapshot.residency_time,
-				mode->stat_snapshot.residency_time * 100 / total);
+				total ? mode->stat_snapshot.residency_time * 100 / total : 0);
 	}
 
 	ret += snprintf(buf + ret, PAGE_SIZE - ret,
@@ -668,8 +669,8 @@ EXPORT_SYMBOL_GPL(disable_power_mode);
 
 static void __enable_power_mode(struct power_mode *mode)
 {
-	atomic_dec(&mode->disable);
-	awake_cpus(&mode->siblings);
+	if (atomic_dec_return(&mode->disable) == 0)
+		awake_cpus(&mode->siblings);
 }
 
 void enable_power_mode(int cpu, int type)
@@ -1221,6 +1222,7 @@ fail:
 	kfree(wm_config->wakeup_masks);
 	kfree(wm_config->eint_wakeup_mask_reg_offset);
 	kfree(wm_config);
+	wm_config = NULL;
 }
 
 static int exynos_cpupm_mode_init(struct platform_device *pdev)
@@ -1329,6 +1331,7 @@ static int exynos_cpuidle_state_init(void)
 			return -ENODEV;
 
 		max = of_count_phandle_with_args(cpu_node, "cpu-idle-states", NULL);
+		of_node_put(cpu_node);
 		if (max > cpuidle_state_max)
 			cpuidle_state_max = max;
 	}
@@ -1353,17 +1356,12 @@ static int extern_idle_ip_init(struct device_node *dn)
 	if (count <= 0 || count > EXTERN_IDLE_IP_MAX)
 		return 0;
 
-	ip = kzalloc(sizeof(*ip), GFP_KERNEL);
-	if (!ip)
-		return -ENOMEM;
-
-	/*
-	 * TODO(b/374084861): this looks strange, seems it only really deals
-	 * with count == 1, as it keeps reusing 'ip' to attach to the global
-	 * ip_list multiple times.
-	 */
 	for (i = 0; i < count; i++) {
 		const char *name;
+
+		ip = kzalloc(sizeof(*ip), GFP_KERNEL);
+		if (!ip)
+			return -ENOMEM;
 
 		of_property_read_string_index(child, "extern-idle-ip", i, &name);
 		ip->name = name;
