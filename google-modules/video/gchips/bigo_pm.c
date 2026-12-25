@@ -48,24 +48,26 @@ static inline u32 bigo_get_total_load(struct bigo_core *core, bool use_bpp)
 
 static inline u32 bigo_get_target_freq(struct bigo_core *core, u32 load)
 {
-	struct bigo_opp *opp;
+	struct bigo_opp *opp, *target = NULL;
 
 	list_for_each_entry(opp, &core->pm.opps, list) {
+		target = opp;
 		if (opp->load_pps >= load)
 			break;
 	}
-	return opp->freq_khz;
+	return target ? target->freq_khz : 0;
 }
 
 static inline struct bigo_bw *bigo_get_target_bw(struct bigo_core *core, u32 load)
 {
-	struct bigo_bw *bw;
+	struct bigo_bw *bw, *target = NULL;
 
 	list_for_each_entry(bw, &core->pm.bw, list) {
+		target = bw;
 		if (bw->load_pps >= load)
 			break;
 	}
-	return bw;
+	return target;
 }
 
 #if IS_ENABLED(CONFIG_SOC_ZUMA)
@@ -103,6 +105,11 @@ static void bigo_get_bw(struct bigo_core *core, struct bts_bw *bw)
 		struct bigo_bw *bandwidth = bigo_get_target_bw(core, load);
 		struct bigo_inst *inst;
 		bool afbc = true;
+
+		if (!bandwidth) {
+			memset(bw, 0, sizeof(*bw));
+			return;
+		}
 
 		/* Use AFBC BW table when all insts are AFBC */
 		list_for_each_entry(inst, &core->instances, list) {
@@ -146,7 +153,7 @@ static inline void update_mif_floor(struct bigo_core *core)
 		list_for_each_entry(inst, &core->instances, list) {
 			if (inst->idle)
 				continue;
-			curr_load = inst->width * inst->height * inst->fps * inst->bpp / 1024;
+			curr_load = (u64)inst->width * inst->height * inst->fps * inst->bpp / 1024;
 			load += curr_load;
 		}
 	}

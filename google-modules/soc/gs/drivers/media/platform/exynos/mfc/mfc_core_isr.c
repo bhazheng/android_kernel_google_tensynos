@@ -581,49 +581,51 @@ static void __mfc_handle_released_buf(struct mfc_core *core, struct mfc_ctx *ctx
 			prev_flag, dec->dynamic_used, released_flag, dec->queued_dpb);
 
 	flag = dec->dynamic_used | released_flag;
-	for (i = __ffs(flag); i < MFC_MAX_DPBS;) {
-		if (dec->dynamic_used & (1UL << i)) {
-			dec->dpb[i].ref = 1;
-			if (dec->dpb[i].mapcnt == 0) {
-				snprintf(core->crash_info, MFC_CRASH_INFO_LEN,
-					"[DPB] %d index is no dpb table\n", i);
-				mfc_ctx_err("%s", core->crash_info);
-				call_dop(core, dump_and_stop_debug_mode, core);
+	if (flag) {
+		for (i = __ffs(flag); i < MFC_MAX_DPBS;) {
+			if (dec->dynamic_used & (1UL << i)) {
+				dec->dpb[i].ref = 1;
+				if (dec->dpb[i].mapcnt == 0) {
+					snprintf(core->crash_info, MFC_CRASH_INFO_LEN,
+						"[DPB] %d index is no dpb table\n", i);
+					mfc_ctx_err("%s", core->crash_info);
+					call_dop(core, dump_and_stop_debug_mode, core);
+				}
 			}
-		}
-		if (released_flag & (1UL << i)) {
-			dec->dpb[i].ref = 0;
-			if (dec->dpb[i].queued && (dec->dpb[i].new_fd != -1)) {
-				dec->ref_buf[dec->refcnt].fd[0] = dec->dpb[i].fd[0];
-				if (dec->refcnt < MFC_MAX_BUFFERS - 1)
-					dec->refcnt++;
-				mfc_debug(3, "[REFINFO] Queued DPB[%d] released fd: %d\n",
-						i, dec->dpb[i].fd[0]);
-				dec->dpb[i].fd[0] = dec->dpb[i].new_fd;
-				dec->dpb[i].new_fd = -1;
-				mfc_debug(3, "[REFINFO] Queued DPB[%d] reuse fd: %d\n",
-						i, dec->dpb[i].fd[0]);
-			} else if (!dec->dpb[i].queued) {
-				dec->ref_buf[dec->refcnt].fd[0] = dec->dpb[i].fd[0];
-				if (dec->refcnt < MFC_MAX_BUFFERS - 1)
-					dec->refcnt++;
-				mfc_debug(3, "[REFINFO] Dqueued DPB[%d] released fd: %d\n",
-						i, dec->dpb[i].fd[0]);
-				/*
-				 * Except queued buffer,
-				 * the released DPB is deleted from dpb_table
-				 */
-				dec->dpb_table_used &= ~(1UL << i);
-				mfc_put_iovmm(ctx, dec->dpb, ctx->dst_fmt->mem_planes, i);
-			} else {
-				mfc_debug(3, "[REFINFO] Queued DPB[%d] reuse fd: %d\n",
-						i, dec->dpb[i].fd[0]);
+			if (released_flag & (1UL << i)) {
+				dec->dpb[i].ref = 0;
+				if (dec->dpb[i].queued && (dec->dpb[i].new_fd != -1)) {
+					dec->ref_buf[dec->refcnt].fd[0] = dec->dpb[i].fd[0];
+					if (dec->refcnt < MFC_MAX_BUFFERS - 1)
+						dec->refcnt++;
+					mfc_debug(3, "[REFINFO] Queued DPB[%d] released fd: %d\n",
+							i, dec->dpb[i].fd[0]);
+					dec->dpb[i].fd[0] = dec->dpb[i].new_fd;
+					dec->dpb[i].new_fd = -1;
+					mfc_debug(3, "[REFINFO] Queued DPB[%d] reuse fd: %d\n",
+							i, dec->dpb[i].fd[0]);
+				} else if (!dec->dpb[i].queued) {
+					dec->ref_buf[dec->refcnt].fd[0] = dec->dpb[i].fd[0];
+					if (dec->refcnt < MFC_MAX_BUFFERS - 1)
+						dec->refcnt++;
+					mfc_debug(3, "[REFINFO] Dqueued DPB[%d] released fd: %d\n",
+							i, dec->dpb[i].fd[0]);
+					/*
+					 * Except queued buffer,
+					 * the released DPB is deleted from dpb_table
+					 */
+					dec->dpb_table_used &= ~(1UL << i);
+					mfc_put_iovmm(ctx, dec->dpb, ctx->dst_fmt->mem_planes, i);
+				} else {
+					mfc_debug(3, "[REFINFO] Queued DPB[%d] reuse fd: %d\n",
+							i, dec->dpb[i].fd[0]);
+				}
 			}
+			flag &= ~(1UL << i);
+			if (flag == 0)
+				break;
+			i = __ffs(flag);
 		}
-		flag &= ~(1UL << i);
-		if (flag == 0)
-			break;
-		i = __ffs(flag);
 	}
 
 	/* The displayed and not referenced buffer must be freed from dpb_table */

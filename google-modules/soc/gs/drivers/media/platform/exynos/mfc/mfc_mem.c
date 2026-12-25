@@ -360,6 +360,7 @@ void mfc_put_iovmm(struct mfc_ctx *ctx, struct dpb_table *dpb, int num_planes, i
 		dpb[index].addr[i] = 0;
 		dpb[index].attach[i] = NULL;
 		dpb[index].dmabufs[i] = NULL;
+		dpb[index].sgt[i] = NULL;
 	}
 
 	dpb[index].new_fd = -1;
@@ -532,6 +533,7 @@ int mfc_iommu_map_firmware(struct mfc_core *core, struct mfc_special_buf *fw_buf
 	struct device_node *node = core->device->of_node;
 	dma_addr_t reserved_base;
 	const __be32 *prop;
+	ssize_t mapped;
 
 	prop = of_get_property(node, "samsung,iommu-reserved-map", NULL);
 	if (!prop) {
@@ -541,16 +543,17 @@ int mfc_iommu_map_firmware(struct mfc_core *core, struct mfc_special_buf *fw_buf
 
 	reserved_base = of_read_number(prop, of_n_addr_cells(node));
 
-	fw_buf->map_size = iommu_map_sg(core->domain, reserved_base,
+	mapped = iommu_map_sg(core->domain, reserved_base,
 			fw_buf->sgt->sgl,
 			fw_buf->sgt->orig_nents,
 			IOMMU_READ|IOMMU_WRITE,
 			GFP_KERNEL);
-	if (!fw_buf->map_size) {
+	if (mapped <= 0) {
 		mfc_core_err("Failed to map iova (err VA: %pad, PA: %pap)\n",
 				&reserved_base, &fw_buf->paddr);
-		return -ENOMEM;
+		return mapped ? (int)mapped : -ENOMEM;
 	}
+	fw_buf->map_size = mapped;
 
 	fw_buf->daddr = reserved_base;
 
