@@ -661,13 +661,15 @@ int dw_pcie_host_init(struct dw_pcie_rp *pp)
 			goto err_remove_edma;
 	}
 
-	/*
-	 * Only fail on timeout error. Other errors indicate the device may
-	 * become available later, so continue without failing.
-	 */
-	ret = dw_pcie_wait_for_link(pci);
-	if (ret == -ETIMEDOUT)
-		goto err_stop_link;
+	if (!pp->use_linkup_irq) {
+		/*
+		 * Only fail on timeout error. Other errors indicate the device may
+		 * become available later, so continue without failing.
+		 */
+		ret = dw_pcie_wait_for_link(pci);
+		if (ret == -ETIMEDOUT)
+			goto err_stop_link;
+	}
 
 	ret = pci_host_probe(bridge);
 	if (ret)
