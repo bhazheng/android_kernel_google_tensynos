@@ -188,14 +188,13 @@ pub trait MiscDevice: Sized + Sync {
     ) -> Result;
 
     /// Seeks this miscdevice.
+    #[optional]
     fn llseek(
         _device: <Self::File as ForeignOwnable>::Borrowed<'_>,
         _file: &LocalFile,
         _offset: Offset,
         _whence: c_int,
-    ) -> Result<Offset> {
-        build_error!(VTABLE_DEFAULT_ERROR)
-    }
+    ) -> Result<Offset>;
 
     /// Read from this miscdevice.
     #[optional]
@@ -243,13 +242,12 @@ pub trait MiscDevice: Sized + Sync {
     );
 
     /// Poll this miscdevice.
+    #[optional]
     fn poll(
         _device: <Self::File as ForeignOwnable>::Borrowed<'_>,
         _file: &File,
         _table: PollTable<'_>,
-    ) -> Result<bindings::__poll_t> {
-        build_error!(VTABLE_DEFAULT_ERROR)
-    }
+    ) -> Result<bindings::__poll_t>;
 }
 
 /// A vtable for the file operations of a Rust miscdevice.
