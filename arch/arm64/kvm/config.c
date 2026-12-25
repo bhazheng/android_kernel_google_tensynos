@@ -1590,40 +1590,6 @@ void kvm_idregs_enforce_dependencies(struct kvm *kvm)
 	} while (again);
 }
 
-static const struct reg_feat_map_desc *idreg_feat_maps[] = {
-	&id_aa64mmfr3_el1_desc,
-};
-
-static bool idreg_apply_deps(struct kvm *kvm, const struct reg_feat_map_desc *r)
-{
-	struct resx resx = {};
-	u64 val;
-
-	for (int i = 0; i < r->bit_feat_map_sz; i++) {
-		if ((r->bit_feat_map[i].flags & CALL_FUNC) &&
-		    !r->bit_feat_map[i].match(kvm))
-			resx.res0 |= reg_feat_map_bits(&r->bit_feat_map[i]);
-	}
-
-	val = kvm->arch.id_regs[r->idreg_idx];
-	kvm->arch.id_regs[r->idreg_idx] &= ~resx.res0;
-	kvm->arch.id_regs[r->idreg_idx] |= resx.res1;
-
-	return val != kvm->arch.id_regs[r->idreg_idx];
-}
-
-void kvm_idregs_enforce_dependencies(struct kvm *kvm)
-{
-	bool again;
-
-	do {
-		again = false;
-
-		for (int i = 0; i < ARRAY_SIZE(idreg_feat_maps); i++)
-			again |= idreg_apply_deps(kvm, idreg_feat_maps[i]);
-	} while (again);
-}
-
 static bool idreg_feat_match(struct kvm *kvm, const struct reg_bits_to_feat_map *map)
 {
 	u64 regval = kvm->arch.id_regs[map->regidx];
