@@ -443,7 +443,7 @@ static int lookup_static_power(struct gpufreq_cooling_device *gpufreq_cdev,
 		}
 	}
 
-	if (volt_index == 0)
+	if (volt_index <= 0)
 		volt_index = 1;
 
 	if (volt_index > gpufreq_cdev->var_volt_size)
@@ -456,7 +456,7 @@ static int lookup_static_power(struct gpufreq_cooling_device *gpufreq_cdev,
 		}
 	}
 
-	if (temp_index == 0)
+	if (temp_index <= 0)
 		temp_index = 1;
 
 	if (temp_index > gpufreq_cdev->var_temp_size)
