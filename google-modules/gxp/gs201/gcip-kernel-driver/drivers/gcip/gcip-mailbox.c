@@ -256,8 +256,8 @@ static void gcip_mailbox_handle_response(struct gcip_mailbox *mailbox, void *res
 	list_for_each_entry_safe (cur, nxt, &mailbox->wait_list, list) {
 		if (!does_response_match_waiter(mailbox, resp, cur->async_resp->resp))
 			continue;
-		cur->async_resp->status = GCIP_MAILBOX_STATUS_OK;
 		memcpy(cur->async_resp->resp, resp, mailbox->resp_elem_size);
+		smp_store_release(&cur->async_resp->status, GCIP_MAILBOX_STATUS_OK);
 		list_del(&cur->list);
 		awaiter = cur->awaiter;
 		if (awaiter) {
@@ -370,7 +370,8 @@ static void *gcip_mailbox_fetch_responses(struct gcip_mailbox *mailbox, u32 *tot
 		}
 		head = gcip_circ_queue_inc(head, count, size, wrap_bit);
 	}
-	INC_RESP_QUEUE_HEAD(total);
+	if (total)
+		INC_RESP_QUEUE_HEAD(total);
 
 	RELEASE_RESP_QUEUE_LOCK();
 
@@ -587,13 +588,13 @@ static void gcip_mailbox_do_consume_responses(struct gcip_mailbox *mailbox, bool
 
 	/* Fetches responses and bumps resp_queue head. */
 	responses = gcip_mailbox_fetch_responses(mailbox, &count, trylock);
-	if (count == 0)
-		return;
 	if (IS_ERR(responses)) {
 		dev_err(mailbox->dev, "GCIP mailbox failed on fetching responses: %ld",
 			PTR_ERR(responses));
 		return;
 	}
+	if (count == 0)
+		return;
 
 	for (i = 0; i < count; i++)
 		gcip_mailbox_handle_response(mailbox, responses + mailbox->resp_elem_size * i);
@@ -632,7 +633,7 @@ int gcip_mailbox_send_cmd(struct gcip_mailbox *mailbox, void *cmd, void *resp,
 		return 0;
 
 	ret = wait_event_timeout(mailbox->wait_list_waitq,
-				 async_resp.status != GCIP_MAILBOX_STATUS_WAITING_RESPONSE,
+				 smp_load_acquire(&async_resp.status) != GCIP_MAILBOX_STATUS_WAITING_RESPONSE,
 				 msecs_to_jiffies(mailbox->timeout));
 	if (!ret) {
 		dev_dbg(mailbox->dev, "event wait timeout");

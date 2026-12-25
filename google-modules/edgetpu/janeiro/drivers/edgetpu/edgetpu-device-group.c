@@ -421,14 +421,15 @@ static inline bool is_finalized_or_errored(struct edgetpu_device_group *group)
 int edgetpu_group_set_eventfd(struct edgetpu_device_group *group, uint event_id,
 			      int eventfd)
 {
-	struct eventfd_ctx *ctx = eventfd_ctx_fdget(eventfd);
+	struct eventfd_ctx *ctx;
 	ulong flags;
-
-	if (IS_ERR(ctx))
-		return PTR_ERR(ctx);
 
 	if (event_id >= EDGETPU_EVENT_COUNT)
 		return -EINVAL;
+
+	ctx = eventfd_ctx_fdget(eventfd);
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 
 	write_lock_irqsave(&group->events.lock, flags);
 	if (group->events.eventfds[event_id])
@@ -1238,6 +1239,11 @@ static struct page **edgetpu_pin_user_pages(struct edgetpu_device_group *group,
 		*preadonly = true;
 		ret = pin_user_pages_fast(host_addr & PAGE_MASK, num_pages,
 					  foll_flags, pages);
+		if (ret == num_pages) {
+			*pnum_pages = num_pages;
+			atomic64_add(num_pages, &current->mm->pinned_vm);
+			return pages;
+		}
 	}
 	if (ret < 0) {
 		etdev_dbg(etdev, "pin_user_pages failed %u:%pK-%u: %d",

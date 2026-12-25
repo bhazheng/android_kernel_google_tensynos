@@ -26,6 +26,8 @@ static void destroy_dmabuf_mapping(struct gxp_mapping *mapping)
 
 	trace_gxp_dmabuf_mapping_destroy_start(device_address, size);
 
+	mutex_destroy(&mapping->vlock);
+	mutex_destroy(&mapping->sync_lock);
 	gcip_iommu_mapping_unmap(mapping->gcip_mapping);
 	kfree(mapping);
 
@@ -77,6 +79,8 @@ struct gxp_mapping *gxp_dmabuf_map(struct gxp_dev *gxp, struct gcip_iommu_reserv
 	mapping->destructor = destroy_dmabuf_mapping;
 	mapping->gxp = gxp;
 	refcount_set(&mapping->refcount, 1);
+	mutex_init(&mapping->sync_lock);
+	mutex_init(&mapping->vlock);
 
 	trace_gxp_dmabuf_mapping_create_end(gcip_mapping->device_address, gcip_mapping->size);
 

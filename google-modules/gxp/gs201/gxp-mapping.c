@@ -147,8 +147,8 @@ int gxp_mapping_sync(struct gxp_mapping *mapping, u32 offset, u32 size,
 {
 	struct gxp_dev *gxp = mapping->gxp;
 	struct scatterlist *sg, *start_sg = NULL, *end_sg = NULL;
-	int nelems = 0, cur_offset = 0, ret = 0, i;
-	u64 start, end;
+	int nelems = 0, ret = 0, i;
+	u64 start, end, cur_offset = 0;
 	unsigned int start_diff = 0, end_diff = 0;
 
 	if (!gxp_mapping_get(mapping))
@@ -205,13 +205,12 @@ int gxp_mapping_sync(struct gxp_mapping *mapping, u32 offset, u32 size,
 		cur_offset += sg->length;
 		end_sg = sg;
 	}
-	end_diff = cur_offset - end;
-
 	/* Make sure a valid starting scatterlist was found for the start */
-	if (!start_sg) {
+	if (!start_sg || end > cur_offset) {
 		ret = -EINVAL;
 		goto out_unlock;
 	}
+	end_diff = cur_offset - end;
 
 	start_sg->offset += start_diff;
 	start_sg->dma_address += start_diff;
