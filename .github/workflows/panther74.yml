@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      ACK: 8dc52ab4d1150ce58b164dbf66c93d85c6cecf4d
+      ACK: dc8b7cdef50fa8632dd7e8f9c7d652fab0088109
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 2G
       RUSTUP_HOME: ${{ github.workspace }}/toolchain/rust/rustup
@@ -240,6 +240,55 @@ jobs:
         if: github.ref_name != 'panther-ack73-compile'
         shell: bash
         run: bash panther74/probe.sh image 2>&1 | tee logs/image.log
+      - name: Emulate dev 7.4 debug Image in QEMU (aarch64 virt)
+        if: github.ref_name != 'panther-ack73-compile'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-arm busybox-static
+          rm -rf qemu-initrd
+          mkdir -p qemu-initrd/{bin,dev,proc,sys,mnt,tmp}
+          cp /bin/busybox qemu-initrd/bin/busybox
+          for cmd in sh mount ls cat grep uname dmesg poweroff sleep head tail; do
+            ln -s busybox "qemu-initrd/bin/$cmd"
+          done
+          cat <<'EOF' > qemu-initrd/init
+          #!/bin/sh
+          export PATH=/bin
+          mount -t proc proc /proc
+          mount -t sysfs sysfs /sys
+          mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+          echo "=== QEMU_USERLAND_START ==="
+          uname -a
+          cat /proc/version
+          cat /proc/cmdline
+          ls -la /dev/binder* /dev/hwbinder* /dev/vndbinder* 2>/dev/null || true
+          echo "=== QEMU_DMESG_HIGHLIGHTS ==="
+          dmesg | grep -Ei 'Linux version|binder|rust|kernelsu|susfs|kfence|panic|oops|bug:|call trace' | head -n 80
+          echo "=== QEMU_BOOT_SUCCESS ==="
+          poweroff -f
+          echo o > /proc/sysrq-trigger
+          sleep 5
+          EOF
+          chmod +x qemu-initrd/init
+          (cd qemu-initrd && find . | cpio -o -H newc | gzip -9 > ../qemu-initramfs.cpio.gz)
+          set +e
+          timeout -k 5 90 qemu-system-aarch64 \
+            -M virt -cpu cortex-a57 -smp 4 -m 2G \
+            -nographic -no-reboot \
+            -kernel linux/out/arch/arm64/boot/Image \
+            -initrd qemu-initramfs.cpio.gz \
+            -append "console=ttyAMA0 earlycon=pl011,0x09000000 rdinit=/init loglevel=7" \
+            2>&1 | tee logs/qemu-boot.log
+          qemu_rc=${PIPESTATUS[0]}
+          set -e
+          {
+            echo "### QEMU aarch64 boot check (exit $qemu_rc)"
+            echo '~~~'
+            grep -E 'Linux version|QEMU_USERLAND_START|QEMU_BOOT_SUCCESS|binder|kfence|Kernel panic|Oops|BUG:' logs/qemu-boot.log | head -n 60 || true
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -Fq "=== QEMU_BOOT_SUCCESS ===" logs/qemu-boot.log
       - name: Collect kernel and compare donor module lists
         if: github.ref_name != 'panther-ack73-compile'
         shell: bash
