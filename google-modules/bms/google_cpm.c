@@ -3515,6 +3515,8 @@ static int gcpm_fcc_callback(struct gvotable_election *el, const char *reason,
 	struct power_supply *cp_psy;
 	int cp_min, ret;
 
+	gcpm->fcc_retries = 0;
+
 	/*
 	 * the current limit is changed, validate it against the min
 	 * NOTE: this is also used to trigger select_work when restarting

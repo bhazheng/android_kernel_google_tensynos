@@ -3763,9 +3763,7 @@ static int hl7132_irq_init(struct hl7132_charger *hl7132,
 	return 0;
 
 fail_gpio:
-	gpio_free(pdata->irq_gpio);
 fail:
-	free_irq(irq, hl7132);
 	client->irq = 0;
 	return ret;
 }
