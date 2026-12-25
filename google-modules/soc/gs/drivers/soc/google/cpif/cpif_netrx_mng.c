@@ -148,6 +148,7 @@ struct cpif_addr_pair *cpif_map_rx_buf(struct cpif_netrx_mng *cm)
 	ret = kzalloc(sizeof(struct cpif_addr_pair), GFP_ATOMIC);
 	if (!ret) {
 		mif_err_limited("failed to kzalloc for addr_pair\n");
+		put_page(page);
 		goto done;
 	}
 
@@ -155,6 +156,7 @@ struct cpif_addr_pair *cpif_map_rx_buf(struct cpif_netrx_mng *cm)
 				     page_size, virt_to_phys(data));
 	if (!cp_addr) {  /* cp_addr cannot be allocated */
 		mif_err_limited("failed to vmap and get cp_addr\n");
+		put_page(page);
 		kfree(ret);
 		ret = NULL;
 		goto done;

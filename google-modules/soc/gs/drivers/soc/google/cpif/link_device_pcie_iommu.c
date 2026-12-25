@@ -86,6 +86,12 @@ void cpif_pcie_iommu_reset(struct pktproc_queue *q)
 		 q->done_ptr, ioc->curr_fore, usage, *q->fore_ptr);
 
 	while (usage--) {
+		if (!ioc->pf_buf[idx]) {
+			if (do_unmap && idx == *q->fore_ptr)
+				do_unmap = false;
+			idx = circ_new_ptr(q->num_desc, idx, 1);
+			continue;
+		}
 		if (do_unmap) {
 			unsigned long src_pa;
 

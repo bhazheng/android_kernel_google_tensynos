@@ -48,6 +48,11 @@ static int pktproc_send_pkt_to_cp(struct pktproc_queue_ul *q, struct sk_buff *sk
 	if (!use_dit)
 #endif
 	{
+		if (skb->len > q->max_packet_size) {
+			mif_err_limited("Invalid skb len:%u max:%u\n",
+					skb->len, q->max_packet_size);
+			return -EINVAL;
+		}
 		target_addr = (void *)(q->q_buff_vbase +
 			(q->done_ptr * q->max_packet_size));
 		skb_copy_from_linear_data(skb, target_addr, skb->len);
@@ -84,7 +89,7 @@ static int pktproc_send_pkt_to_cp(struct pktproc_queue_ul *q, struct sk_buff *sk
 	q->done_ptr = circ_new_ptr(q->num_desc, q->done_ptr, 1);
 
 	/* ensure the done_ptr ordering */
-	smp_mb();
+	smp_wmb();
 
 	return len;
 }
@@ -268,12 +273,15 @@ int pktproc_init_ul(struct pktproc_adaptor_ul *ppa_ul)
 	struct mem_link_device *mld;
 	struct pktproc_info_ul *info;
 
-	mld = container_of(ppa_ul, struct mem_link_device, pktproc_ul);
-
 	if (!ppa_ul) {
 		mif_err("ppa_ul is null\n");
 		return -EPERM;
 	}
+
+	if (!pktproc_check_support_ul(ppa_ul))
+		return 0;
+
+	mld = container_of(ppa_ul, struct mem_link_device, pktproc_ul);
 
 	info = (struct pktproc_info_ul *)ppa_ul->info_vbase;
 
@@ -285,9 +293,6 @@ int pktproc_init_ul(struct pktproc_adaptor_ul *ppa_ul)
 	ppa_ul->cp_quota = info->cp_quota;
 	ppa_ul->end_bit_owner = info->end_bit_owner;
 	mif_info("CP quota set to %d\n", ppa_ul->cp_quota);
-
-	if (!pktproc_check_support_ul(ppa_ul))
-		return 0;
 
 
 	for (i = 0; i < ppa_ul->num_queue; i++) {
@@ -495,6 +500,12 @@ int pktproc_create_ul(struct platform_device *pdev, struct mem_link_device *mld,
 	mif_info("info + desc size:0x%08lx\n",
 			ppa_ul->info_rgn_size + ppa_ul->desc_rgn_size);
 
+	if (!ppa_ul->num_queue) {
+		mif_err("invalid num_queue: 0\n");
+		ret = -EINVAL;
+		goto create_error;
+	}
+
 	buff_size = ppa_ul->buff_rgn_size;
 	buff_size_by_q = buff_size / ppa_ul->num_queue;
 	if (ppa_ul->buff_rgn_cached) {
@@ -552,6 +563,12 @@ int pktproc_create_ul(struct platform_device *pdev, struct mem_link_device *mld,
 			q->max_packet_size = HIPRIO_MAX_PACKET_SIZE;
 		} else {
 			q->max_packet_size = ppa_ul->default_max_packet_size;
+		}
+
+		if (!q->max_packet_size) {
+			mif_err("invalid max_packet_size: 0\n");
+			ret = -EINVAL;
+			goto create_error;
 		}
 
 		q->q_buff_size = buff_size_by_q;
