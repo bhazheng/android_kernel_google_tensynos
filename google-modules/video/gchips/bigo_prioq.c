@@ -74,6 +74,8 @@ void clear_job_from_prioq(struct bigo_core *core, struct bigo_inst *inst)
 			if (inst == curr_inst)
 				list_del(&curr->list);
 		}
+		if (list_empty(&core->prioq.queue[i]))
+			clear_bit(i, &core->prioq.bitmap);
 	}
 	mutex_unlock(&core->prioq.lock);
 }

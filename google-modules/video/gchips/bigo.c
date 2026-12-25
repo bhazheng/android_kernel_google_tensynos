@@ -223,19 +223,24 @@ static void bigo_close(struct kref *ref)
 static int bigo_release(struct inode *inode, struct file *file)
 {
 	struct bigo_inst *inst = file->private_data;
-	struct bigo_core *core = inst->core;
+	struct bigo_core *core;
+	struct task_struct *t = NULL;
 
-	if (!inst || !core)
+	if (!inst || !inst->core)
 		return -EINVAL;
+	core = inst->core;
 
 	mutex_lock(&core->lock);
 	list_del(&inst->list);
-	if (list_empty(&core->instances))
-	{
-		kthread_stop(core->worker_thread);
+	if (list_empty(&core->instances)) {
+		t = core->worker_thread;
+		core->worker_thread = NULL;
 		on_last_inst_close(core);
 	}
 	mutex_unlock(&core->lock);
+
+	if (t)
+		kthread_stop(t);
 
 	kref_put(&inst->refcount, bigo_close);
 	return 0;
@@ -250,6 +255,7 @@ static int bigo_run_job(struct bigo_core *core, struct bigo_job *job)
 	struct bigo_inst* inst;
 
 	inst = container_of(job, struct bigo_inst, job);
+	reinit_completion(&core->frame_done);
 	bigo_bypass_ssmt_pid(core, inst->is_decoder_usage);
 	bigo_push_regs(core, job->regs);
 	bigo_core_enable(core);
@@ -435,6 +441,7 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 #else
 		inst->is_decoder_usage = true;
 #endif
+		reinit_completion(&inst->job_comp);
 		if(enqueue_prioq(core, inst)) {
 			pr_err("Failed enqueue frame\n");
 			rc = -EFAULT;
