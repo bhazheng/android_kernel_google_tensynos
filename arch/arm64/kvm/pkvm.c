@@ -52,9 +52,6 @@
 
 #define PKVM_DEVICE_ASSIGN_COMPAT	"pkvm,device-assignment"
 
-#define CREATE_TRACE_POINTS
-#include "trace_pkvm.h"
-
 DEFINE_STATIC_KEY_FALSE(kvm_protected_mode_initialized);
 
 static phys_addr_t pvmfw_base;
