@@ -2,12 +2,10 @@
 
 CFLAGS += -Wall -O2 -g $(KHDR_INCLUDES)
 
-TEST_GEN_PROGS := fusectl_test
+TEST_GEN_PROGS := fusectl_test test_syncfs
 TEST_GEN_PROGS += write_extend_eof_test
 TEST_GEN_PROGS += fuse_test fuse_daemon
 TEST_GEN_PROGS += fuse_bpf_android_test
-TEST_GEN_FILES := fuse_mnt
-TEST_GEN_FILES += test_bpf.bpf fd_bpf.bpf fd.sh
 
 # fuse_acl_cache_test requires libfuse3; add it only when the library is present.
 ACL_CFLAGS := $(shell pkg-config fuse3 --cflags 2>/dev/null)
@@ -15,8 +13,13 @@ ACL_LDLIBS := $(shell pkg-config fuse3 --libs 2>/dev/null)
 ifneq ($(ACL_CFLAGS),)
 TEST_GEN_PROGS += fuse_acl_cache_test
 endif
+TEST_GEN_PROGS += fuse_symlink_cache_test
+TEST_GEN_PROGS += fuse_readdir_cache_test
+TEST_GEN_PROGS += fuse_readdir_long_name_test
+TEST_GEN_FILES := fuse_mnt
+TEST_GEN_FILES += test_bpf.bpf fd_bpf.bpf fd.sh
 
-EXTRA_CLEAN := *.bpf *.ir
+EXTRA_CLEAN := *.bpf *.ir fuse_common.o
 
 include ../../lib.mk
 
@@ -33,21 +36,28 @@ BPF_FLAGS = -Wall -Werror -O2 -g -emit-llvm \
 
 $(OUTPUT)/write_extend_eof_test: LDLIBS += -lpthread
 
-VAR_CFLAGS := $(shell pkg-config fuse --cflags 2>/dev/null)
+VAR_CFLAGS := $(shell pkg-config fuse3 --cflags 2>/dev/null)
 ifeq ($(VAR_CFLAGS),)
-VAR_CFLAGS := -D_FILE_OFFSET_BITS=64 -I/usr/include/fuse
+VAR_CFLAGS := -D_FILE_OFFSET_BITS=64 -I/usr/include/fuse3
 endif
 
-VAR_LDLIBS := $(shell pkg-config fuse --libs 2>/dev/null)
+VAR_LDLIBS := $(shell pkg-config fuse3 --libs 2>/dev/null)
 ifeq ($(VAR_LDLIBS),)
-VAR_LDLIBS := -lfuse -pthread
+VAR_LDLIBS := -lfuse3 -pthread
 endif
+
+CFLAGS += $(VAR_CFLAGS)
+LDLIBS += $(VAR_LDLIBS)
 
 $(OUTPUT)/fuse_mnt: CFLAGS += $(VAR_CFLAGS)
 $(OUTPUT)/fuse_mnt: LDLIBS += $(VAR_LDLIBS)
 
 $(OUTPUT)/fuse_acl_cache_test: CFLAGS += $(ACL_CFLAGS)
 $(OUTPUT)/fuse_acl_cache_test: LDLIBS += $(ACL_LDLIBS)
+$(OUTPUT)/fuse_acl_cache_test: fuse_common.c fuse_acl_cache_test.c
+$(OUTPUT)/fuse_symlink_cache_test: fuse_common.c fuse_symlink_cache_test.c
+$(OUTPUT)/fuse_readdir_cache_test: fuse_common.c fuse_readdir_cache_test.c
+$(OUTPUT)/fuse_readdir_long_name_test: fuse_common.c fuse_readdir_long_name_test.c
 
 FUSE_BPF_PROGS := $(OUTPUT)/fuse_test $(OUTPUT)/fuse_daemon
 $(FUSE_BPF_PROGS): bpf_loader.c

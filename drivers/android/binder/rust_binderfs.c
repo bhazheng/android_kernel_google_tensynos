@@ -45,13 +45,12 @@
 
 DEFINE_SHOW_ATTRIBUTE(rust_binder_stats);
 DEFINE_SHOW_ATTRIBUTE(rust_binder_state);
-DEFINE_SHOW_ATTRIBUTE(rust_binder_state_hashed);
 DEFINE_SHOW_ATTRIBUTE(rust_binder_transactions);
-DEFINE_SHOW_ATTRIBUTE(rust_binder_transactions_hashed);
+DEFINE_SHOW_ATTRIBUTE(rust_binder_transaction_log);
 DEFINE_SHOW_ATTRIBUTE(rust_binder_proc);
 
 char *rust_binder_devices_param = CONFIG_ANDROID_BINDER_DEVICES;
-module_param_named(rust_devices, rust_binder_devices_param, charp, 0444);
+module_param_named(devices, rust_binder_devices_param, charp, 0444);
 
 extern u32 rust_binder_debug_mask;
 module_param_named(debug_mask, rust_binder_debug_mask, uint, 0644);
@@ -342,7 +341,7 @@ static inline bool is_binderfs_control_device(const struct dentry *dentry)
 	return info->control_dentry == dentry;
 }
 
-static int binderfs_rename(struct mnt_idmap *idmap,
+static int binderfs_rename(const struct mnt_idmap *idmap,
 			   struct inode *old_dir, struct dentry *old_dentry,
 			   struct inode *new_dir, struct dentry *new_dentry,
 			   unsigned int flags)
@@ -401,7 +400,7 @@ static int binderfs_binder_ctl_create(struct super_block *sb)
 	ret = -ENOMEM;
 	inode = new_inode(sb);
 	if (!inode)
-		goto out_device;
+		goto out;
 
 	/* Reserve a new minor number for the new device. */
 	mutex_lock(&binderfs_minors_mutex);
@@ -412,7 +411,7 @@ static int binderfs_binder_ctl_create(struct super_block *sb)
 	mutex_unlock(&binderfs_minors_mutex);
 	if (minor < 0) {
 		ret = minor;
-		goto out_inode;
+		goto out;
 	}
 
 	inode->i_ino = SECOND_INODE;
@@ -428,7 +427,7 @@ static int binderfs_binder_ctl_create(struct super_block *sb)
 
 	dentry = d_alloc_name(root, "binder-control");
 	if (!dentry)
-		goto out_minor;
+		goto out;
 
 	inode->i_private = device;
 	info->control_dentry = dentry;
@@ -437,14 +436,9 @@ static int binderfs_binder_ctl_create(struct super_block *sb)
 
 	return 0;
 
-out_minor:
-	mutex_lock(&binderfs_minors_mutex);
-	ida_free(&binderfs_minors, minor);
-	mutex_unlock(&binderfs_minors_mutex);
-out_inode:
-	iput(inode);
-out_device:
+out:
 	kfree(device);
+	iput(inode);
 
 	return ret;
 }
@@ -611,13 +605,6 @@ static int init_binder_logs(struct super_block *sb)
 		goto out;
 	}
 
-	dentry = rust_binderfs_create_file(binder_logs_root_dir, "state_hashed",
-				      &rust_binder_state_hashed_fops, NULL);
-	if (IS_ERR(dentry)) {
-		ret = PTR_ERR(dentry);
-		goto out;
-	}
-
 	dentry = rust_binderfs_create_file(binder_logs_root_dir, "transactions",
 				      &rust_binder_transactions_fops, NULL);
 	if (IS_ERR(dentry)) {
@@ -626,9 +613,18 @@ static int init_binder_logs(struct super_block *sb)
 	}
 
 	dentry = rust_binderfs_create_file(binder_logs_root_dir,
-				      "transactions_hashed",
-				      &rust_binder_transactions_hashed_fops,
-				      NULL);
+				      "transaction_log",
+				      &rust_binder_transaction_log_fops,
+				      (void *)0);
+	if (IS_ERR(dentry)) {
+		ret = PTR_ERR(dentry);
+		goto out;
+	}
+
+	dentry = rust_binderfs_create_file(binder_logs_root_dir,
+				      "failed_transaction_log",
+				      &rust_binder_transaction_log_fops,
+				      (void *)1);
 	if (IS_ERR(dentry)) {
 		ret = PTR_ERR(dentry);
 		goto out;

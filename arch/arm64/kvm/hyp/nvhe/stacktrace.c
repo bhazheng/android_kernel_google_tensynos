@@ -9,7 +9,6 @@
 #include <asm/memory.h>
 #include <asm/percpu.h>
 #include <asm/stacktrace/nvhe.h>
-
 #include <nvhe/trace/trace.h>
 
 DEFINE_PER_CPU(unsigned long [OVERFLOW_STACK_SIZE/sizeof(long)], overflow_stack)

@@ -131,11 +131,6 @@ bool is_kvm_arm_initialised(void)
 	return kvm_arm_initialised;
 }
 
-int kvm_arch_vcpu_should_kick(struct kvm_vcpu *vcpu)
-{
-	return kvm_vcpu_exiting_guest_mode(vcpu) == IN_GUEST_MODE;
-}
-
 int kvm_vm_ioctl_enable_cap(struct kvm *kvm,
 			    struct kvm_enable_cap *cap)
 {
@@ -313,7 +308,7 @@ int kvm_arch_init_vm(struct kvm *kvm, unsigned long type)
 	return 0;
 
 err_uninit_mmu:
-	kvm_uninit_stage2_mmu(kvm);
+	kvm_free_stage2_pgd(&kvm->arch.mmu);
 	kvm_destroy_nested(kvm);
 err_free_cpumask:
 	free_cpumask_var(kvm->arch.supported_cpus);
@@ -364,7 +359,8 @@ void kvm_arch_destroy_vm(struct kvm *kvm)
 	if (is_protected_kvm_enabled())
 		pkvm_destroy_hyp_vm(kvm);
 
-	kvm_uninit_stage2_mmu(kvm);
+	kvm_free_stage2_pgd(&kvm->arch.mmu);
+	kvm_mmu_free_memory_cache(&kvm->arch.mmu.split_page_cache);
 	kvm_destroy_mpidr_data(kvm);
 
 	kfree(kvm->arch.sysreg_masks);
@@ -706,11 +702,11 @@ static void vcpu_set_pauth_traps(struct kvm_vcpu *vcpu)
 		u64 val;
 
 		val = __vcpu_sys_reg(vcpu, HCR_EL2);
-		val &= (HCR_API | HCR_APK);
-		vcpu->arch.hcr_el2 &= ~(HCR_API | HCR_APK);
+		val &= (HCR_EL2_API | HCR_EL2_APK);
+		vcpu->arch.hcr_el2 &= ~(HCR_EL2_API | HCR_EL2_APK);
 		vcpu->arch.hcr_el2 |= val;
 	} else {
-		vcpu->arch.hcr_el2 |= (HCR_API | HCR_APK);
+		vcpu->arch.hcr_el2 |= (HCR_EL2_API | HCR_EL2_APK);
 	}
 
 	/*
@@ -718,7 +714,7 @@ static void vcpu_set_pauth_traps(struct kvm_vcpu *vcpu)
 	 * to use pauth, as the entry code will reload the guest
 	 * keys in that case.
 	 */
-	if (vcpu->arch.hcr_el2 & (HCR_API | HCR_APK)) {
+	if (vcpu->arch.hcr_el2 & (HCR_EL2_API | HCR_EL2_APK)) {
 		struct kvm_cpu_context *ctxt;
 
 		ctxt = this_cpu_ptr_hyp_sym(kvm_hyp_ctxt);
@@ -792,14 +788,14 @@ static void vcpu_put_mmu(struct kvm_vcpu *vcpu)
 static void vcpu_set_wfx_traps(struct kvm_vcpu *vcpu)
 {
 	if (kvm_vcpu_should_clear_twe(vcpu))
-		vcpu->arch.hcr_el2 &= ~HCR_TWE;
+		vcpu->arch.hcr_el2 &= ~HCR_EL2_TWE;
 	else
-		vcpu->arch.hcr_el2 |= HCR_TWE;
+		vcpu->arch.hcr_el2 |= HCR_EL2_TWE;
 
 	if (kvm_vcpu_should_clear_twi(vcpu))
-		vcpu->arch.hcr_el2 &= ~HCR_TWI;
+		vcpu->arch.hcr_el2 &= ~HCR_EL2_TWI;
 	else
-		vcpu->arch.hcr_el2 |= HCR_TWI;
+		vcpu->arch.hcr_el2 |= HCR_EL2_TWI;
 }
 
 static void vcpu_load_pvtime(struct kvm_vcpu *vcpu)
@@ -1024,7 +1020,7 @@ static bool vcpu_can_run(struct kvm_vcpu *vcpu)
  */
 int kvm_arch_vcpu_runnable(struct kvm_vcpu *v)
 {
-	bool irq_lines = *vcpu_hcr(v) & (HCR_VI | HCR_VF | HCR_VSE);
+	bool irq_lines = *vcpu_hcr(v) & (HCR_EL2_VI | HCR_EL2_VF | HCR_EL2_VSE);
 
 	irq_lines |= (!irqchip_in_kernel(v->kvm) &&
 		      (kvm_timer_should_notify_user(v) ||
@@ -1098,11 +1094,10 @@ out:
 }
 
 /*
- * Handle both the initialisation that is being done when the vcpu is
- * run for the first time, as well as the updates that must be
- * performed each time we get a new thread dealing with this vcpu.
+ * Perform the one-time VM and vCPU initialisation required before the
+ * hardware vCPU state can be loaded.
  */
-int kvm_arch_vcpu_run_pid_change(struct kvm_vcpu *vcpu)
+int kvm_vcpu_first_run_init(struct kvm_vcpu *vcpu)
 {
 	struct kvm *kvm = vcpu->kvm;
 	int ret;
@@ -1177,9 +1172,15 @@ int kvm_arch_vcpu_run_pid_change(struct kvm_vcpu *vcpu)
 
 	mutex_lock(&kvm->arch.config_lock);
 	set_bit(KVM_ARCH_FLAG_HAS_RAN_ONCE, &kvm->arch.flags);
+	vcpu_set_flag(vcpu, VCPU_HAS_RUN_ONCE);
 	mutex_unlock(&kvm->arch.config_lock);
 
 	return ret;
+}
+
+int kvm_arch_vcpu_run_pid_change(struct kvm_vcpu *vcpu)
+{
+	return kvm_vcpu_first_run_init(vcpu);
 }
 
 bool kvm_arch_intc_initialized(struct kvm *kvm)
@@ -1671,9 +1672,9 @@ static int vcpu_interrupt_line(struct kvm_vcpu *vcpu, int number, bool level)
 	unsigned long *hcr;
 
 	if (number == KVM_ARM_IRQ_CPU_IRQ)
-		bit_index = __ffs(HCR_VI);
+		bit_index = __ffs(HCR_EL2_VI);
 	else /* KVM_ARM_IRQ_CPU_FIQ */
-		bit_index = __ffs(HCR_VF);
+		bit_index = __ffs(HCR_EL2_VF);
 
 	hcr = vcpu_hcr(vcpu);
 	if (level)
@@ -2508,12 +2509,12 @@ static void __init cpu_prepare_hyp_mode(int cpu, u32 hyp_va_bits)
 		params->hcr_el2 = HCR_HOST_NVHE_FLAGS;
 
 	if (system_supports_mte())
-		params->hcr_el2 |= HCR_ATA;
+		params->hcr_el2 |= HCR_EL2_ATA;
 	else
-		params->hcr_el2 |= HCR_TID5;
+		params->hcr_el2 |= HCR_EL2_TID5;
 
 	if (cpus_have_final_cap(ARM64_KVM_HVHE))
-		params->hcr_el2 |= HCR_E2H;
+		params->hcr_el2 |= HCR_EL2_E2H;
 	params->vttbr = params->vtcr = 0;
 	/*
 	 * Software mirror of HFGWTR_EL2: ___kvm_hyp_init() writes this over
@@ -2977,6 +2978,10 @@ static void kvm_hyp_init_symbols(void)
 	kvm_nvhe_sym(kvm_arm_vmid_bits) = kvm_arm_vmid_bits;
 	kvm_nvhe_sym(kvm_ipa_limit) = get_kvm_ipa_limit();
 	kvm_nvhe_sym(smccc_trng_available) = smccc_trng_available;
+
+	kvm_nvhe_sym(spectre_v2_state) = arm64_get_spectre_v2_state();
+	kvm_nvhe_sym(spectre_v4_state) = arm64_get_spectre_v4_state();
+	kvm_nvhe_sym(spectre_bhb_state) = arm64_get_spectre_bhb_state();
 
 	kvm_nvhe_sym(spectre_v2_state) = arm64_get_spectre_v2_state();
 	kvm_nvhe_sym(spectre_v4_state) = arm64_get_spectre_v4_state();
@@ -3520,6 +3525,11 @@ static int __init early_kvm_mode_cfg(char *arg)
 	return -EINVAL;
 }
 early_param("kvm-arm.mode", early_kvm_mode_cfg);
+
+void kvm_force_disabled(void)
+{
+	kvm_mode = KVM_MODE_NONE;
+}
 
 static int __init early_kvm_wfx_trap_policy_cfg(char *arg, enum kvm_wfx_trap_policy *p)
 {

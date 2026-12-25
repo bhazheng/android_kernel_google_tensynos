@@ -264,12 +264,12 @@ u64 hyp_pool_free_pages(struct hyp_pool *pool)
  * With @empty_alloc the pool starts without pages, which are attached later,
  * so @nr_pages only sizes the free areas.
  */
-static int __hyp_pool_init(struct hyp_pool *pool, u64 pfn, unsigned int nr_pages,
-			   unsigned int reserved_pages, bool empty_alloc)
+static int __hyp_pool_init(struct hyp_pool *pool, u64 pfn, unsigned long nr_pages,
+			   unsigned long reserved_pages, bool empty_alloc)
 {
 	phys_addr_t phys = hyp_pfn_to_phys(pfn);
 	struct hyp_page *p;
-	int i;
+	unsigned long i;
 
 	hyp_spin_lock_init(&pool->lock);
 	pool->max_order = min(MAX_PAGE_ORDER,
@@ -303,13 +303,13 @@ static int __hyp_pool_init(struct hyp_pool *pool, u64 pfn, unsigned int nr_pages
 	return 0;
 }
 
-int hyp_pool_init(struct hyp_pool *pool, u64 pfn, unsigned int nr_pages,
-		  unsigned int reserved_pages)
+int hyp_pool_init(struct hyp_pool *pool, u64 pfn, unsigned long nr_pages,
+		  unsigned long reserved_pages)
 {
 	return __hyp_pool_init(pool, pfn, nr_pages, reserved_pages, false);
 }
 
-int hyp_pool_init_empty(struct hyp_pool *pool, unsigned int nr_pages)
+int hyp_pool_init_empty(struct hyp_pool *pool, unsigned long nr_pages)
 {
 	return __hyp_pool_init(pool, 0, nr_pages, 0, true);
 }

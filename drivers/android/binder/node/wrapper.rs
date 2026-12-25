@@ -4,11 +4,7 @@
 
 use kernel::{list::ListArc, prelude::*, seq_file::SeqFile, seq_print, sync::UniqueArc};
 
-use crate::{
-    node::{MaybeHashed, Node},
-    thread::Thread,
-    BinderReturnWriter, DArc, DLArc, DTRWrap, DeliverToRead,
-};
+use crate::{node::Node, thread::Thread, BinderReturnWriter, DArc, DLArc, DTRWrap, DeliverToRead};
 
 use core::mem::MaybeUninit;
 
@@ -24,10 +20,8 @@ impl CritIncrWrapper {
     }
 
     pub(super) fn init(self, node: DArc<Node>) -> DLArc<dyn DeliverToRead> {
-        match self.inner.pin_init_with(DTRWrap::new(NodeWrapper { node })) {
-            Ok(initialized) => ListArc::from(initialized) as DLArc<dyn DeliverToRead>,
-            Err(err) => match err {},
-        }
+        let Ok(initialized) = self.inner.pin_init_with(DTRWrap::new(NodeWrapper { node }));
+        ListArc::from(initialized) as DLArc<dyn DeliverToRead>
     }
 }
 
@@ -100,14 +94,14 @@ impl DeliverToRead for NodeWrapper {
     }
 
     #[inline(never)]
-    fn debug_print(&self, m: &SeqFile, prefix: &str, _tprefix: &str, hashed: bool) -> Result {
+    fn debug_print(&self, m: &SeqFile, prefix: &str, _tprefix: &str) -> Result {
         seq_print!(
             m,
-            "{}node work {}: u{} c{}\n",
+            "{}node work {}: u{:016x} c{:016x}\n",
             prefix,
             self.node.debug_id,
-            MaybeHashed(self.node.ptr, hashed),
-            MaybeHashed(self.node.cookie, hashed),
+            self.node.ptr,
+            self.node.cookie,
         );
         Ok(())
     }
