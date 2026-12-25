@@ -32,13 +32,6 @@ ANDROID_KABI_DECLONLY(trace_eval_map);
 DEFINE_SRCU(blk_mq_tags_srcu);
 
 /*
- * Protects tag iteration against the deferred freeing of tags->page_list and
- * flush queues. The callbacks touch neither the tag set nor driver code, so
- * one global instance is enough and freeing a tag set needn't wait for them.
- */
-DEFINE_SRCU(blk_mq_tags_srcu);
-
-/*
  * Recalculate wakeup batch when tag is shared by hctx.
  */
 static void blk_mq_update_wake_batch(struct blk_mq_tags *tags,
