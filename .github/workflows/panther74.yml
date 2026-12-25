@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      ACK: ad70ebfcb51f07d1054230a1bbdbcdb748b9d11c
+      ACK: fa88b9161d3f7eb5e991e6b16613c8b46c0f7608
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 2G
       RUSTUP_HOME: ${{ github.workspace }}/toolchain/rust/rustup
@@ -202,7 +202,9 @@ jobs:
         with:
           path: .ccache
           key: rust-llvm${{ env.LLVM_MAJOR }}-${{ env.ACK }}-${{ github.sha }}
-          restore-keys: rust-llvm${{ env.LLVM_MAJOR }}-${{ env.ACK }}-
+          restore-keys: |
+            rust-llvm${{ env.LLVM_MAJOR }}-${{ env.ACK }}-
+            rust-llvm${{ env.LLVM_MAJOR }}-
       - name: Compile GS201 drivers and ACK changes
         id: compile
         shell: bash
