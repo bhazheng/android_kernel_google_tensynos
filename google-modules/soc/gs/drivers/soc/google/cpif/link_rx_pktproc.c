@@ -881,8 +881,6 @@ static int pktproc_get_pkt_from_sktbuf_mode(struct pktproc_queue *q, struct sk_b
 		if (unlikely(!skb)) {
 			if (nomem) {
 				ret = -ENOMEM;
-				if (buffer_count != 0) /* intermediate seg */
-					q->done_ptr = circ_new_ptr(q->num_desc, q->done_ptr, 1);
 				goto rx_error;
 			} else {
 				ret = -EINVAL;
@@ -1886,6 +1884,10 @@ int pktproc_create(struct platform_device *pdev, struct mem_link_device *mld,
 	mif_info("info + desc size:0x%08x\n", ppa->info_rgn_size + ppa->desc_rgn_size);
 
 	if (!ppa->use_netrx_mng) {
+		if (!ppa->num_queue) {
+			mif_err("invalid num_queue: 0\n");
+			return -EINVAL;
+		}
 		buff_size_by_q = ppa->buff_rgn_size / ppa->num_queue;
 #if IS_ENABLED(CONFIG_LINK_DEVICE_PCIE_IOMMU)
 		mif_info("Rounded down queue size from 0x%08x to 0x%08x\n",
@@ -1963,6 +1965,11 @@ int pktproc_create(struct platform_device *pdev, struct mem_link_device *mld,
 				dma_sync_single_for_device(ppa->dev,
 						q->q_buff_pbase, q->q_buff_size, DMA_FROM_DEVICE);
 #endif
+			if (!ppa->true_packet_size) {
+				mif_err("invalid true_packet_size: 0\n");
+				ret = -EINVAL;
+				goto create_error;
+			}
 			q->num_desc = buff_size_by_q / ppa->true_packet_size;
 			q->q_info_ptr->num_desc = q->num_desc;
 
@@ -1995,6 +2002,11 @@ int pktproc_create(struct platform_device *pdev, struct mem_link_device *mld,
 				q->cp_buff_pbase = ppa->cp_base + ppa->buff_rgn_offset +
 					(i * buff_size_by_q);
 				q->q_buff_size = buff_size_by_q;
+				if (!ppa->true_packet_size) {
+					mif_err("invalid true_packet_size: 0\n");
+					ret = -EINVAL;
+					goto create_error;
+				}
 				q->num_desc = buff_size_by_q / ppa->true_packet_size;
 				q->alloc_rx_buf = pktproc_fill_data_addr_without_bm;
 				q->clear_data_addr = pktproc_clear_data_addr_without_bm;
