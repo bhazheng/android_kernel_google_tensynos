@@ -306,7 +306,7 @@ int histogram_channel_request_ioctl(struct drm_device *dev, void *data, struct d
 	}
 
 	e_node = create_histogram_event_node(&e->base);
-	if (!e_node) {
+	if (IS_ERR(e_node)) {
 		pr_err("failed to allocate histogram_event_node\n");
 		drm_event_cancel_free(dev, &e->base);
 		return -ENOMEM;
@@ -451,7 +451,7 @@ int histogram_event_request_ioctl(struct drm_device *dev, void *data, struct drm
 	}
 
 	e_node = create_histogram_event_node(&e->base);
-	if (!e_node) {
+	if (IS_ERR(e_node)) {
 		pr_err("failed to allocate histogram_event_node\n");
 		drm_event_cancel_free(dev, &e->base);
 		return -ENOMEM;
@@ -584,13 +584,15 @@ int histogram_chan_set_state(struct exynos_dqe *dqe, const enum exynos_histogram
 			     const enum histogram_state hist_state,
 			     histogram_chan_callback hist_cb)
 {
-	struct decon_device *decon = dqe->decon;
-	u32 id = decon->id;
+	struct decon_device *decon;
+	u32 id;
 	struct histogram_chan_state *hist_chan;
 
 	if (!dqe || hist_id >= HISTOGRAM_MAX)
 		return -EINVAL;
 
+	decon = dqe->decon;
+	id = decon->id;
 	hist_chan = &dqe->state.hist_chan[hist_id];
 
 	pr_debug("decon_id=%u, hist_id=%d hist_state=%d, curr_state=%d\n",

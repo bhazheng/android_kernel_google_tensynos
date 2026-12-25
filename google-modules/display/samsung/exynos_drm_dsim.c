@@ -889,7 +889,7 @@ static struct dsim_pll_features *dsim_of_get_pll_features(
 	return pll_features;
 
 read_node_fail:
-	kfree(pll_features);
+	devm_kfree(dsim->dev, pll_features);
 	return NULL;
 }
 
@@ -942,7 +942,7 @@ static struct dsim_pll_params *dsim_of_get_clock_mode(struct dsim_device *dsim)
 			goto err_put_entry;
 
 		if (dsim_of_parse_modes(entry, pll_param) < 0) {
-			kfree(pll_param);
+			devm_kfree(dsim->dev, pll_param);
 			continue;
 		}
 
@@ -1115,6 +1115,7 @@ int dsim_dphy_diag_get_reg(struct dsim_device *dsim,
 		else {
 			pr_err("%s: invalid reg_base %u\n", __func__,
 			       diag->reg_base);
+			ret = -EINVAL;
 			goto out;
 		}
 		vals[ix] = val >> diag->bit_start;
@@ -2668,11 +2669,13 @@ dsim_read_data(struct dsim_device *dsim, const struct mipi_dsi_msg *msg)
 	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_2BYTE:
 	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_2BYTE:
 		WARN_ON(msg->rx_len > 2);
-		rx_buf[1] = (rx_fifo >> 16) & 0xff;
+		if (msg->rx_len >= 2)
+			rx_buf[1] = (rx_fifo >> 16) & 0xff;
 		fallthrough;
 	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_1BYTE:
 	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_1BYTE:
-		rx_buf[0] = (rx_fifo >> 8) & 0xff;
+		if (msg->rx_len >= 1)
+			rx_buf[0] = (rx_fifo >> 8) & 0xff;
 		dsim_debug(dsim, "short packet was received\n");
 		rx_size = msg->rx_len;
 		break;
@@ -2688,9 +2691,13 @@ dsim_read_data(struct dsim_device *dsim, const struct mipi_dsi_msg *msg)
 			rx_fifo = dsim_reg_get_rx_fifo(dsim->id);
 			dsim_debug(dsim, "payload: 0x%x i=%d max=%d\n", rx_fifo,
 					i, rx_max);
-			for (; i < rx_max; i++, rx_fifo >>= 8)
-				rx_buf[i] = rx_fifo & 0xff;
+			for (; i < rx_max; i++, rx_fifo >>= 8) {
+				if (i < msg->rx_len)
+					rx_buf[i] = rx_fifo & 0xff;
+			}
 		}
+		if (rx_size > msg->rx_len)
+			rx_size = msg->rx_len;
 		break;
 	default:
 		dsim_err(dsim, "packet format is invalid.\n");

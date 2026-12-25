@@ -840,7 +840,7 @@ static bool decon_is_win_used(const struct drm_crtc_state *crtc_state, int win_i
 	const struct exynos_drm_crtc_state *exynos_crtc_state = to_exynos_crtc_state(crtc_state);
 	const unsigned long win_mask = exynos_crtc_state->visible_win_mask;
 
-	if (win_id > MAX_WIN_PER_DECON)
+	if (win_id < 0 || win_id >= MAX_WIN_PER_DECON)
 		return false;
 
 	return (BIT(win_id) & win_mask) != 0;
@@ -909,7 +909,7 @@ static void decon_update_plane(struct exynos_drm_crtc *exynos_crtc,
 			    win_id, zpos, crtc_state->plane_mask);
 	}
 
-	if (WARN(win_id < 0 || win_id > MAX_WIN_PER_DECON,
+	if (WARN(win_id < 0 || win_id >= MAX_WIN_PER_DECON,
 		 "couldn't find win id (%d) for zpos=%d plane_mask=0x%x\n",
 		 win_id, zpos, crtc_state->plane_mask))
 		return;
@@ -1047,6 +1047,8 @@ static void decon_wait_earliest_process_time(
 		/* decon just be enabled */
 		te_freq = exynos_drm_mode_te_freq(&new_crtc_state->mode);
 	}
+	if (!te_freq)
+		return;
 	vsync_period_ns = mult_frac(1000, 1000 * 1000, te_freq);
 	/* set 1/4 of vsync period as variance */
 	expected_process_duration_ns = mult_frac(vsync_period_ns, 3, 4);
@@ -2360,6 +2362,10 @@ static int decon_parse_dt(struct decon_device *decon, struct device_node *np)
 		decon->bts.dfs_lv_khz[0] = 400000U; /* 400Mhz */
 		decon_warn(decon, "WARN: DPU DFS Info is not defined in DT.\n");
 	}
+	if (dfs_lv_cnt > BTS_DFS_MAX) {
+		decon_warn(decon, "clamping dfs_lv_cnt %u to %u\n", dfs_lv_cnt, BTS_DFS_MAX);
+		dfs_lv_cnt = BTS_DFS_MAX;
+	}
 	decon->bts.dfs_lv_cnt = dfs_lv_cnt;
 
 	if (!err_flag) {
@@ -2379,7 +2385,15 @@ static int decon_parse_dt(struct decon_device *decon, struct device_node *np)
 		decon_debug(decon, "max_dfs_lv_for_wb(%u)\n", decon->bts.max_dfs_lv_for_wb);
 	}
 
-	decon->dpp_cnt = of_count_phandle_with_args(np, "dpps", NULL);
+	{
+		int dpp_cnt = of_count_phandle_with_args(np, "dpps", NULL);
+
+		if (dpp_cnt < 0 || dpp_cnt > MAX_DPP_CNT || dpp_cnt > ARRAY_SIZE(decon->dpp)) {
+			decon_err(decon, "invalid dpp_cnt %d\n", dpp_cnt);
+			return -EINVAL;
+		}
+		decon->dpp_cnt = dpp_cnt;
+	}
 	for (i = 0; i < decon->dpp_cnt; ++i) {
 		dpp_np = of_parse_phandle(np, "dpps", i);
 		if (!dpp_np) {
@@ -2390,6 +2404,7 @@ static int decon_parse_dt(struct decon_device *decon, struct device_node *np)
 		decon->dpp[i] = of_find_dpp_by_node(dpp_np);
 		if (!decon->dpp[i]) {
 			decon_err(decon, "can't find dpp%d structure\n", i);
+			of_node_put(dpp_np);
 			return -EINVAL;
 		}
 

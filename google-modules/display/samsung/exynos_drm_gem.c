@@ -173,11 +173,8 @@ static int exynos_drm_gem_create(struct drm_device *dev, struct drm_file *filep,
 		exynos_gem_obj->flags |= flags;
 
 		ret = drm_gem_handle_create(filep, obj, gem_handle);
-		if (ret) {
+		if (ret)
 			pr_err("Failed to create a handle of GEM\n");
-			/* drop ref from import */
-			dma_buf_put(dmabuf);
-		}
 
 		/* drop ref from import - handle holds it now */
 		drm_gem_object_put(obj);

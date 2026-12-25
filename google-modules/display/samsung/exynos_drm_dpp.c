@@ -255,9 +255,9 @@ void dpp_dump_buffer(struct drm_printer *p, struct dpp_device *dpp)
 			u64 comp_src = old_fb->modifier & AFBC_FORMAT_MOD_SOURCE_MASK;
 			u64 comp_type;
 
-			if (has_all_bits(DRM_FORMAT_MOD_ARM_AFBC(0), fb->modifier))
+			if (has_all_bits(DRM_FORMAT_MOD_ARM_AFBC(0), old_fb->modifier))
 				comp_type = COMP_TYPE_AFBC;
-			else if (has_all_bits(DRM_FORMAT_MOD_SAMSUNG_SBWC(0), fb->modifier))
+			else if (has_all_bits(DRM_FORMAT_MOD_SAMSUNG_SBWC(0), old_fb->modifier))
 				comp_type = COMP_TYPE_SBWC;
 			else
 				comp_type = COMP_TYPE_NONE;
@@ -1521,7 +1521,7 @@ struct exynos_dma *exynos_cgc_dma_register(struct decon_device *decon)
 		return NULL;
 
 	dma->regs = of_iomap(np, i);
-	if (IS_ERR(dma->regs)) {
+	if (!dma->regs) {
 		pr_err("failed to remap cgc-dma registers\n");
 		return NULL;
 	}
