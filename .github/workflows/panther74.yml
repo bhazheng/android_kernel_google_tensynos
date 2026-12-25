@@ -328,7 +328,7 @@ jobs:
           (cd qemu-initrd && find . | cpio -o -H newc | gzip -9 > ../qemu-initramfs.cpio.gz)
           set +e
           timeout -k 5 90 qemu-system-aarch64 \
-            -M virt -cpu cortex-a57 -smp 4 -m 2G \
+            -M virt,virtualization=on -cpu cortex-a57 -smp 4 -m 2G \
             -nographic -no-reboot \
             -kernel linux/out/arch/arm64/boot/Image \
             -initrd qemu-initramfs.cpio.gz \
