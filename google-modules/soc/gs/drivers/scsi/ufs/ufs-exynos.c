@@ -169,7 +169,7 @@ static void exynos_ufs_get_caps_after_link(struct ufs_hba *hba)
 			__func__, connected_rx_lane, connected_tx_lane);
 
 	/* set variables for CAL */
-	p->connected_tx_lane = (u8)connected_rx_lane;
+	p->connected_tx_lane = (u8)connected_tx_lane;
 	p->connected_rx_lane = (u8)connected_rx_lane;
 	p->max_gear = min_t(u8, max_rx_hs_gear, pmd->gear);
 
@@ -521,6 +521,7 @@ static void exynos_ufs_init_host(struct ufs_hba *hba)
 	do {
 		if (!(hci_readl(&ufs->handle, HCI_SW_RST) & UFS_SW_RST_MASK))
 			goto success;
+		cpu_relax();
 	} while (time_before(jiffies, timeout));
 
 	dev_err(ufs->dev, "timeout host sw-reset\n");
@@ -1185,8 +1186,9 @@ static int exynos_ufs_ioremap(struct exynos_ufs *ufs, struct platform_device *pd
 			break;
 		}
 		*p = devm_ioremap_resource(dev, res);
-		if (!*p) {
-			ret = -ENOMEM;
+		if (IS_ERR(*p)) {
+			ret = PTR_ERR(*p);
+			*p = NULL;
 			break;
 		}
 		dev_info(dev, "%-10s %pK\n", ufs_region_names[i], *p);
@@ -1259,7 +1261,7 @@ static int exynos_ufs_sysfs_mon_store(struct exynos_ufs *ufs, u32 value,
 	if (value & UFS_S_MON_LV1) {
 		/* Trigger HCI error */
 		dev_info(ufs->dev, "Interface error test\n");
-		unipro_writel(handle, ((0x1F < 24) | (0x14 << 18)),
+		unipro_writel(handle, ((0x1F << 24) | (0x14 << 18)),
 			      UNIP_DBG_RX_INFO_CONTROL_DIRECT);
 	} else if (value & UFS_S_MON_LV2) {
 		/* Block all the interrupts */

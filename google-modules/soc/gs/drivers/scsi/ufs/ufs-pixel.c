@@ -795,7 +795,7 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
 	 */
 	if (*asc == 0x29) {
 		sense_buffer[0] = 0x71;
-		*(sense_buffer + 12) = 0;
+		*asc = 0;
 	}
 }
 
@@ -1335,8 +1335,9 @@ static ssize_t _name##_show(struct device *dev,				\
 		val = ufs->req_stats[_type_name].req_max;		\
 		break;							\
 	case REQ_SYSFS_AVG:						\
-		val = div64_u64(ufs->req_stats[_type_name].req_sum,	\
-				ufs->req_stats[_type_name].req_count);	\
+		val = ufs->req_stats[_type_name].req_count ?		\
+			div64_u64(ufs->req_stats[_type_name].req_sum,	\
+				  ufs->req_stats[_type_name].req_count) : 0; \
 		break;							\
 	case REQ_SYSFS_SUM:						\
 		val = ufs->req_stats[_type_name].req_sum;		\
@@ -1918,5 +1919,5 @@ void pixel_exit(struct ufs_hba *hba)
 
 	devm_kfree(ufs->dev, ufs->cmd_log.entry);
 	for (i = 0; i < EVENT_TYPE_MAX; i++)
-		devm_kfree(ufs->dev, ufs->cmd_log.event_str);
+		devm_kfree(ufs->dev, ufs->cmd_log.event_str[i]);
 }
