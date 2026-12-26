@@ -226,6 +226,11 @@ static int kbase_kcpu_jit_allocate_process(struct kbase_kcpu_command_queue *queu
 
 	mutex_lock(&kctx->csf.kcpu_queues.jit_lock);
 
+	if (alloc_info->blocked) {
+		list_del(&queue->jit_blocked);
+		alloc_info->blocked = false;
+	}
+
 	/* Check if all JIT IDs are not in use */
 	for (i = 0; i < count; i++, info++) {
 		/* The JIT ID is still in use so fail the allocation */
@@ -234,11 +239,6 @@ static int kbase_kcpu_jit_allocate_process(struct kbase_kcpu_command_queue *queu
 			ret = -EINVAL;
 			goto fail;
 		}
-	}
-
-	if (alloc_info->blocked) {
-		list_del(&queue->jit_blocked);
-		alloc_info->blocked = false;
 	}
 
 	/* Now start the allocation loop */
@@ -670,6 +670,10 @@ kbase_csf_queue_group_suspend_prepare(struct kbase_kcpu_command_queue *kcpu_queu
 			goto out_clean_pages;
 		}
 		if (pinned_pages != nr_pages) {
+			int i;
+
+			for (i = 0; i < pinned_pages; i++)
+				put_page(sus_buf->pages[i]);
 			ret = -EINVAL;
 			goto out_clean_pages;
 		}
@@ -947,13 +951,16 @@ static void kbase_kcpu_cqs_set_process(struct kbase_device *kbdev,
 				 cqs_set->objs[i].addr);
 			queue->has_error = true;
 		} else {
+			u32 err_val;
+
 			evt[BASEP_EVENT32_ERR_OFFSET / sizeof(u32)] = queue->has_error;
 			/* Set to signaled */
 			evt[BASEP_EVENT32_VAL_OFFSET / sizeof(u32)]++;
+			err_val = evt[BASEP_EVENT32_ERR_OFFSET / sizeof(u32)];
 			kbase_phy_alloc_mapping_put(queue->kctx, mapping);
 
 			KBASE_KTRACE_ADD_CSF_KCPU(kbdev, KCPU_CQS_SET, queue, cqs_set->objs[i].addr,
-						  evt[BASEP_EVENT32_ERR_OFFSET / sizeof(u32)]);
+						  err_val);
 		}
 	}
 
@@ -1689,6 +1696,8 @@ static void kcpu_force_signal_fence(struct kbase_kcpu_command_queue *kcpu_queue)
 				continue;
 
 			fence = kbase_fence_get(&cmd->info.fence);
+			if (!fence)
+				continue;
 
 			dev_info(kctx->kbdev->dev,
 				 "kbase KCPU[%pK] cmd%d fence[%pK] force signaled\n", kcpu_queue,
@@ -1914,6 +1923,8 @@ static int kbase_kcpu_fence_signal_prepare(struct kbase_kcpu_command_queue *kcpu
 	return 0;
 
 fail:
+	if (fd >= 0)
+		put_unused_fd((unsigned int)fd);
 	fput(sync_file->file);
 	kbase_fence_put(current_command->info.fence.fence);
 	current_command->info.fence.fence = NULL;
@@ -2842,6 +2853,7 @@ int kbase_csf_kcpu_queue_new(struct kbase_context *kctx, struct kbase_ioctl_kcpu
 	if (IS_ENABLED(CONFIG_SYNC_FILE)) {
 		metadata = kbase_csf_kcpu_queue_metadata_new(kctx, queue->fence_context);
 		if (!metadata) {
+			mutex_destroy(&queue->lock);
 			vfree(queue);
 			ret = -ENOMEM;
 			goto out;
@@ -2878,6 +2890,7 @@ int kbase_csf_kcpu_queue_halt_timers(struct kbase_device *kbdev)
 {
 	struct kbase_context *kctx;
 
+	mutex_lock(&kbdev->kctx_list_lock);
 	list_for_each_entry(kctx, &kbdev->kctx_list, kctx_list_link) {
 		unsigned long queue_idx;
 		struct kbase_csf_kcpu_queue_context *kcpu_ctx = &kctx->csf.kcpu_queues;
@@ -2915,6 +2928,7 @@ int kbase_csf_kcpu_queue_halt_timers(struct kbase_device *kbdev)
 		}
 		mutex_unlock(&kcpu_ctx->lock);
 	}
+	mutex_unlock(&kbdev->kctx_list_lock);
 	return 0;
 }
 
@@ -2922,6 +2936,7 @@ void kbase_csf_kcpu_queue_resume_timers(struct kbase_device *kbdev)
 {
 	struct kbase_context *kctx;
 
+	mutex_lock(&kbdev->kctx_list_lock);
 	list_for_each_entry(kctx, &kbdev->kctx_list, kctx_list_link) {
 		unsigned long queue_idx;
 		struct kbase_csf_kcpu_queue_context *kcpu_ctx = &kctx->csf.kcpu_queues;
@@ -2954,4 +2969,5 @@ void kbase_csf_kcpu_queue_resume_timers(struct kbase_device *kbdev)
 		}
 		mutex_unlock(&kcpu_ctx->lock);
 	}
+	mutex_unlock(&kbdev->kctx_list_lock);
 }

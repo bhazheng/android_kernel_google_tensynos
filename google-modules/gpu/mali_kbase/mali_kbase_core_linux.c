@@ -1175,15 +1175,15 @@ static int kbase_api_mem_alias(struct kbase_context *kctx, union kbase_ioctl_mem
 		goto exit;
 	}
 
-	ai = vmalloc(sizeof(*ai) * alias->in.nents);
-	if (!ai) {
-		err = -ENOMEM;
+	if (check_mul_overflow(sizeof(*ai), (size_t)alias->in.nents, &copy_size)) {
+		err = -EINVAL;
 		goto exit;
 	}
 
-	if (check_mul_overflow(sizeof(*ai), (size_t)alias->in.nents, &copy_size)) {
-		err = -EINVAL;
-		goto free_alloc;
+	ai = vmalloc(copy_size);
+	if (!ai) {
+		err = -ENOMEM;
+		goto exit;
 	}
 
 	err = copy_from_user(ai, u64_to_user_ptr(alias->in.aliasing_info), copy_size);
@@ -1642,8 +1642,7 @@ static int kbase_ioctl_cs_get_glb_iface(struct kbase_context *kctx,
 		if (check_mul_overflow((size_t)(MIN(max_group_num, param->out.group_num)),
 				       sizeof(*group_data), &copy_size))
 			err = -EINVAL;
-
-		if (copy_to_user(user_groups, group_data, copy_size))
+		else if (copy_to_user(user_groups, group_data, copy_size))
 			err = -EFAULT;
 	}
 
@@ -1654,8 +1653,7 @@ static int kbase_ioctl_cs_get_glb_iface(struct kbase_context *kctx,
 			    (size_t)(MIN(max_total_stream_num, param->out.total_stream_num)),
 			    sizeof(*stream_data), &copy_size))
 			err = -EINVAL;
-
-		if (copy_to_user(user_streams, stream_data, copy_size))
+		else if (copy_to_user(user_streams, stream_data, copy_size))
 			err = -EFAULT;
 	}
 
@@ -2832,7 +2830,7 @@ int kbase_pm_gpu_freq_init(struct kbase_device *kbdev)
 
 	err = kbase_device_populate_max_freq(kbdev);
 	if (unlikely(err < 0))
-		return -1;
+		return err;
 
 	dev_dbg(kbdev->dev, "Lowest frequency identified is %llu kHz", kbdev->lowest_gpu_freq_khz);
 	dev_dbg(kbdev->dev,
@@ -2868,6 +2866,7 @@ static ssize_t pm_poweroff_store(struct device *dev, struct device_attribute *at
 	unsigned int poweroff_shader_ticks, poweroff_gpu_ticks;
 	unsigned long flags;
 	char *buf_tmp;
+	char *cursor;
 	char *token;
 
 	CSTD_UNUSED(attr);
@@ -2877,18 +2876,20 @@ static ssize_t pm_poweroff_store(struct device *dev, struct device_attribute *at
 		return -ENODEV;
 
 	buf_tmp = kstrdup(buf, GFP_KERNEL);
-	if (buf_tmp == NULL)
-		goto error;
+	if (!buf_tmp)
+		return -ENOMEM;
 
-	token = strsep(&buf_tmp, " ");
+	cursor = buf_tmp;
+
+	token = strsep(&cursor, " ");
 	if (token == NULL || kstrtoull(token, 10, &gpu_poweroff_time) < 0)
 		goto error;
 
-	token = strsep(&buf_tmp, " ");
+	token = strsep(&cursor, " ");
 	if (token == NULL || kstrtou32(token, 10, &poweroff_shader_ticks) < 0)
 		goto error;
 
-	token = strsep(&buf_tmp, " ");
+	token = strsep(&cursor, " ");
 	if (token == NULL || kstrtou32(token, 10, &poweroff_gpu_ticks) < 0)
 		goto error;
 	kfree(buf_tmp);
@@ -3188,7 +3189,7 @@ void registers_unmap(struct kbase_device *kbdev)
 
 static bool kbase_is_pm_enabled(const struct device_node *gpu_node)
 {
-	const struct device_node *power_model_node;
+	struct device_node *power_model_node;
 	const void *cooling_cells_node;
 	const void *operating_point_node;
 	bool is_pm_enable = false;
@@ -3197,8 +3198,10 @@ static bool kbase_is_pm_enabled(const struct device_node *gpu_node)
 	if (!power_model_node)
 		power_model_node = of_get_child_by_name(gpu_node, "power_model");
 
-	if (power_model_node)
+	if (power_model_node) {
 		is_pm_enable = true;
+		of_node_put(power_model_node);
+	}
 
 	cooling_cells_node = of_get_property(gpu_node, "#cooling-cells", NULL);
 	if (cooling_cells_node)
@@ -3351,6 +3354,7 @@ int power_control_init(struct kbase_device *kbdev)
 		if (err) {
 			dev_err(kbdev->dev, "Failed to prepare and enable clock (%d)\n", err);
 			clk_put(kbdev->clocks[i]);
+			kbdev->clocks[i] = NULL;
 			break;
 		}
 	}
@@ -3359,6 +3363,7 @@ int power_control_init(struct kbase_device *kbdev)
 		while (i > 0) {
 			clk_disable_unprepare(kbdev->clocks[--i]);
 			clk_put(kbdev->clocks[i]);
+			kbdev->clocks[i] = NULL;
 		}
 		goto clocks_probe_defer;
 	}

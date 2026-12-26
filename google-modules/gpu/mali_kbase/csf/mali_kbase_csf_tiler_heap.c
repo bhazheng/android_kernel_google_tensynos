@@ -755,10 +755,10 @@ int kbase_csf_tiler_heap_init(struct kbase_context *const kctx, u32 const chunk_
 		kbase_gpu_vm_unlock(kctx);
 
 		if (unlikely(!vmap_ptr)) {
+			err = -ENOMEM;
 			dev_err(kctx->kbdev->dev,
 				"Could not vmap buffer descriptor into kernel memory (err %d)\n",
 				err);
-			err = -ENOMEM;
 			goto buf_desc_vmap_failed;
 		}
 	}
@@ -806,8 +806,8 @@ int kbase_csf_tiler_heap_init(struct kbase_context *const kctx, u32 const chunk_
 	list_add(&heap->link, &kctx->csf.tiler_heaps.list);
 
 	KBASE_TLSTREAM_AUX_TILER_HEAP_STATS(kctx->kbdev, kctx->id, heap->heap_id,
-					    PFN_UP(heap->chunk_size * heap->max_chunks),
-					    PFN_UP(heap->chunk_size * heap->chunk_count),
+					    PFN_UP((u64)heap->chunk_size * heap->max_chunks),
+					    PFN_UP((u64)heap->chunk_size * heap->chunk_count),
 					    heap->max_chunks, heap->chunk_size, heap->chunk_count,
 					    heap->target_in_flight, 0);
 
@@ -860,7 +860,7 @@ int kbase_csf_tiler_heap_term(struct kbase_context *const kctx, u64 const heap_g
 	heap = find_tiler_heap(kctx, heap_gpu_va);
 	if (likely(heap)) {
 		chunk_count = heap->chunk_count;
-		heap_size = heap->chunk_size * chunk_count;
+		heap_size = (u64)heap->chunk_size * chunk_count;
 
 		list_del_init(&heap->link);
 	} else {
@@ -1139,6 +1139,7 @@ static bool delete_chunk_physical_pages(struct kbase_csf_tiler_heap *heap, u64 c
 	mutex_lock(&heap->kctx->jit_evict_lock);
 	list_move(&chunk->region->jit_node, &kctx->jit_destroy_head);
 	mutex_unlock(&heap->kctx->jit_evict_lock);
+	schedule_work(&kctx->jit_work);
 
 	list_del(&chunk->link);
 	heap->chunk_count--;
@@ -1412,14 +1413,14 @@ int kbase_csf_tiler_heap_free_chunk(struct kbase_context *kctx, u64 gpu_heap_va,
 			err = -EFAULT;
 			goto unlock;
 		}
+
+		/* Update context tiler heaps memory usage */
+		dev_dbg(heap->kctx->kbdev->dev, "Freed one chunk and %lu pages\n",
+			PFN_UP(heap->chunk_size));
+
+		kctx->running_total_tiler_heap_memory -= PFN_UP(heap->chunk_size) << PAGE_SHIFT;
+		kctx->running_total_tiler_heap_nr_chunks--;
 	}
-
-	/* Update context tiler heaps memory usage */
-	dev_dbg(heap->kctx->kbdev->dev, "Freed one chunk and %lu pages\n",
-		PFN_UP(heap->chunk_size));
-
-	kctx->running_total_tiler_heap_memory -= PFN_UP(heap->chunk_size) << PAGE_SHIFT;
-	kctx->running_total_tiler_heap_nr_chunks--;
 unlock:
 	mutex_unlock(&kctx->csf.tiler_heaps.lock);
 
