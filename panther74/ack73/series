@@ -189,3 +189,13 @@
 0172-wifi-bcmdhd-fix-usable-channel-bounds-advlog-truncat.patch
 0173-soc-google-gxp-edgetpu-fix-GCIP-IOMMU-KCI-fence-race.patch
 0174-soc-google-amplifiers-fix-bbdpl-PAN-write-init-gsc-s.patch
+
+# === Phase 10: Pass-3 Active Pixel 7 Modules Deep Audit & Linux 7.4 Hardening (0175-0182) ===
+0175-gpu-mali-fix-CSF-firmware-bounds-unaligned-delay-kba.patch
+0176-drm-samsung-gs_panel-adapt-DSIM-gs_panel-to-Linux-7..patch
+0177-soc-google-vh-fix-procfs_node-sleep-in-RCU-affinity-.patch
+0178-power-bms-amplifiers-fix-cs40l26-sysfs-slab-corrupti.patch
+0179-wifi-bcmdhd-fix-msgbuf-spinlock-leak-unwinds-OOB-rea.patch
+0180-soc-google-devfreq-cpufreq-fix-gs-devfreq-exynos-acm.patch
+0181-soc-google-cpif-dma-spi-phy-fix-DIT-BTL-USB-PHY-iore.patch
+0182-aoc-input-uwb-fix-AoC-DRAM-ioremap-and-ALSA-control-.patch
