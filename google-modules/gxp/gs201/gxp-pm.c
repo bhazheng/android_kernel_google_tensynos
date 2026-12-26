@@ -1085,8 +1085,8 @@ int gxp_pm_destroy(struct gxp_dev *gxp)
 	if (IS_GXP_TEST && !mgr)
 		return 0;
 
-	debugfs_remove(debugfs_lookup(DEBUGFS_BLK_POWERSTATE, gxp->d_entry));
-	debugfs_remove(debugfs_lookup(DEBUGFS_WAKELOCK, gxp->d_entry));
+	debugfs_lookup_and_remove(DEBUGFS_BLK_POWERSTATE, gxp->d_entry);
+	debugfs_lookup_and_remove(DEBUGFS_WAKELOCK, gxp->d_entry);
 
 	gxp_pm_chip_exit(gxp);
 	gcip_pm_destroy(mgr->pm);

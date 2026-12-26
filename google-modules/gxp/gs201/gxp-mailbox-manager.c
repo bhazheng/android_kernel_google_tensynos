@@ -143,7 +143,7 @@ struct gxp_mailbox_manager *gxp_mailbox_create_manager(struct gxp_dev *gxp,
 void gxp_mailbox_destroy_manager(struct gxp_dev *gxp,
 				 struct gxp_mailbox_manager *mgr)
 {
-	debugfs_remove(debugfs_lookup(DEBUGFS_MAILBOX, gxp->d_entry));
+	debugfs_lookup_and_remove(DEBUGFS_MAILBOX, gxp->d_entry);
 	devm_kfree(gxp->dev, mgr->mailboxes);
 	devm_kfree(gxp->dev, mgr);
 }
