@@ -152,7 +152,6 @@ static int p9221_reg_read_n(struct p9221_charger_data *charger, u16 reg,
 
 	mutex_lock(&charger->io_lock);
 	ret = i2c_transfer(charger->client->adapter, msg, 2);
-	mutex_unlock(&charger->io_lock);
 
 	if (ret < 0) {
 		/*
@@ -161,6 +160,7 @@ static int p9221_reg_read_n(struct p9221_charger_data *charger, u16 reg,
 		 */
 		int nret = (ret == -ENOTCONN) ? -ENODEV : ret;
 
+		mutex_unlock(&charger->io_lock);
 		dev_err(&charger->client->dev,
 			"i2c read error, reg:%x, ret:%d (%d)\n",
 			reg, ret, nret);
@@ -174,18 +174,21 @@ static int p9221_reg_read_n(struct p9221_charger_data *charger, u16 reg,
 		if (!charger->i2c_rxdebug_buf)
 			charger->i2c_rxdebug_buf = kmalloc(buf_size, GFP_KERNEL);
 
-		for (i = 0; len > 0; i++) {
-			const int count = len > I2C_LOG_NUM ? I2C_LOG_NUM : len;
-			const int offset = i * I2C_LOG_NUM;
+		if (charger->i2c_rxdebug_buf) {
+			for (i = 0; len > 0; i++) {
+				const int count = len > I2C_LOG_NUM ? I2C_LOG_NUM : len;
+				const int offset = i * I2C_LOG_NUM;
 
-			p9221_hex_str((u8 *)buf + offset, count,
-				      charger->i2c_rxdebug_buf, buf_size, 0);
-			dev_info(&charger->client->dev,
-				 "i2c read %d bytes from reg %04x, offset: %04x: %s\n",
-				 count, reg, offset, charger->i2c_rxdebug_buf);
-			len -= I2C_LOG_NUM;
+				p9221_hex_str((u8 *)buf + offset, count,
+					      charger->i2c_rxdebug_buf, buf_size, 0);
+				dev_info(&charger->client->dev,
+					 "i2c read %d bytes from reg %04x, offset: %04x: %s\n",
+					 count, reg, offset, charger->i2c_rxdebug_buf);
+				len -= I2C_LOG_NUM;
+			}
 		}
 	}
+	mutex_unlock(&charger->io_lock);
 
 	return (ret == 2) ? 0 : -EIO;
 }
@@ -225,7 +228,6 @@ static int p9221_reg_write_n(struct p9221_charger_data *charger, u16 reg,
 
 	mutex_lock(&charger->io_lock);
 	ret = i2c_master_send(charger->client, data, datalen);
-	mutex_unlock(&charger->io_lock);
 	kfree(data);
 
 	if (ret < datalen) {
@@ -235,6 +237,7 @@ static int p9221_reg_write_n(struct p9221_charger_data *charger, u16 reg,
 		 */
 		int nret = (ret == -ENOTCONN) ? -ENODEV : -EIO;
 
+		mutex_unlock(&charger->io_lock);
 		dev_err(&charger->client->dev,
 			"%s: i2c write error, reg: 0x%x, n: %zd ret: %d (%d)\n",
 			__func__, reg, n, ret, nret);
@@ -248,18 +251,21 @@ static int p9221_reg_write_n(struct p9221_charger_data *charger, u16 reg,
 		if (!charger->i2c_txdebug_buf)
 			charger->i2c_txdebug_buf = kmalloc(buf_size, GFP_KERNEL);
 
-		for (i = 0; len > 0; i++) {
-			const int count = len > I2C_LOG_NUM ? I2C_LOG_NUM : len;
-			const int offset = i * I2C_LOG_NUM;
+		if (charger->i2c_txdebug_buf) {
+			for (i = 0; len > 0; i++) {
+				const int count = len > I2C_LOG_NUM ? I2C_LOG_NUM : len;
+				const int offset = i * I2C_LOG_NUM;
 
-			p9221_hex_str((u8 *)buf + offset, count,
-				      charger->i2c_txdebug_buf, buf_size, 0);
-			dev_info(&charger->client->dev,
-				 "i2c write %d bytes to reg %04x, offset: %04x: %s\n",
-				 count, reg, offset, charger->i2c_txdebug_buf);
-			len -= I2C_LOG_NUM;
+				p9221_hex_str((u8 *)buf + offset, count,
+					      charger->i2c_txdebug_buf, buf_size, 0);
+				dev_info(&charger->client->dev,
+					 "i2c write %d bytes to reg %04x, offset: %04x: %s\n",
+					 count, reg, offset, charger->i2c_txdebug_buf);
+				len -= I2C_LOG_NUM;
+			}
 		}
 	}
+	mutex_unlock(&charger->io_lock);
 
 	return 0;
 }
@@ -427,7 +433,7 @@ static void p9221_write_fod(struct p9221_charger_data *charger)
 	int fod_count = charger->pdata->fod_num;
 	int ret;
 	int retries = 3;
-	int vout_mv;
+	int vout_mv = 0;
 	u32 vout;
 	static char *wlc_mode[] = { "BPP", "BPP_LV", "EPP", "GPP", "EPP_COMP", "EPP_IOP",
 				    "HPP_0", "HPP_1", "HPP_2", "HPP_3",
@@ -451,7 +457,8 @@ static void p9221_write_fod(struct p9221_charger_data *charger)
 		fod = charger->pdata->fod;
 
 	ret = charger->chip_get_vout_max(charger, &vout_mv);
-	if (p9221_is_epp(charger) && charger->pdata->fod_epp_num && vout_mv > 5500) {
+	if (ret == 0 && p9221_is_epp(charger) &&
+	    charger->pdata->fod_epp_num && vout_mv > 5500) {
 		mode = WLC_EPP;
 		if (charger->pdata->fod_fsw)
 			mode = p9221_check_fod_by_fsw(charger);
@@ -479,7 +486,8 @@ static void p9221_write_fod(struct p9221_charger_data *charger)
 		}
 	}
 
-	if (!p9221_is_epp(charger) && charger->pdata->fod_lv_num && vout_mv < 5500) {
+	if (ret == 0 && !p9221_is_epp(charger) &&
+	    charger->pdata->fod_lv_num && vout_mv < 5500) {
 		fod = charger->pdata->fod_lv;
 		fod_count = charger->pdata->fod_lv_num;
 		mode = WLC_BPP_LV;
@@ -7561,6 +7569,8 @@ static int p9221_parse_dt(struct device *dev,
 					 "failed to read google,alignment_frequencies: %d\n",
 					 ret);
 				devm_kfree(dev, pdata->alignment_freq);
+				pdata->alignment_freq = NULL;
+				pdata->nb_alignment_freq = 0;
 			}
 		}
 	}
@@ -8020,7 +8030,7 @@ static bool p9xxx_find_votable(struct p9221_charger_data *charger)
 	return charger->dc_icl_votable != NULL &&
 	       charger->dc_suspend_votable != NULL &&
 	       charger->chg_mode_votable != NULL &&
-	       (charger->pdata->ldo_en_gpio > 0 && charger->wlc_spoof_votable != NULL);
+	       (charger->pdata->ldo_en_gpio <= 0 || charger->wlc_spoof_votable != NULL);
 }
 
 static int p9221_charger_probe(struct i2c_client *client)
@@ -8295,20 +8305,20 @@ static int p9221_charger_probe(struct i2c_client *client)
 				&client->dev, charger->pdata->irq_int, NULL,
 				p9221_irq_thread, charger->pdata->irq_flag,
 				"p9221-irq", charger);
-		if (ret)
+		if (ret) {
 			dev_err(&client->dev, "Failed to request IRQ\n");
+		} else {
+			device_init_wakeup(charger->dev, true);
+			ret = enable_irq_wake(charger->pdata->irq_int);
+			if (ret)
+				dev_err(&client->dev, "Error enabling irq wake ret:%d\n", ret);
+		}
 	}
-
-	device_init_wakeup(charger->dev, true);
-	ret = enable_irq_wake(charger->pdata->irq_int);
-	if (ret)
-		dev_err(&client->dev, "Error enabling irq wake ret:%d\n", ret);
 
 	/*
 	 * We will receive a VRECTON after enabling IRQ if the device is
 	 * if the device is already in-field when the driver is probed.
 	 */
-	device_init_wakeup(charger->dev, true);
 
 	if (gpio_is_valid(charger->pdata->irq_det_gpio)) {
 		ret = devm_request_threaded_irq(&client->dev, charger->pdata->irq_det_int, NULL,
@@ -8387,8 +8397,10 @@ static int p9221_charger_probe(struct i2c_client *client)
 
 	/* can independently read battery capacity */
 	dn = of_parse_phandle(of_node, "idt,fuel-gauge", 0);
-	if (dn)
+	if (dn) {
 		schedule_delayed_work(&charger->soc_work, 0);
+		of_node_put(dn);
+	}
 
 	/*
 	 * Register notifier so we can detect changes on DC_IN
@@ -8422,15 +8434,19 @@ static int p9221_charger_probe(struct i2c_client *client)
 	if (charger->pdata->chip_id == P9412_CHIP_ID ||
 	    charger->pdata->chip_id == P9222_CHIP_ID ||
 	    charger->pdata->chip_id == RA9530_CHIP_ID) {
+		struct device_node *gpio_node;
+
 		p9xxx_gpio_init(charger);
 		charger->gpio.parent = &client->dev;
-		charger->gpio.fwnode = of_fwnode_handle(of_find_node_by_name(of_node_get(client->dev.of_node),
-									     charger->gpio.label));
+		gpio_node = of_find_node_by_name(of_node_get(client->dev.of_node),
+						 charger->gpio.label);
+		charger->gpio.fwnode = of_fwnode_handle(gpio_node);
 		if (!charger->gpio.fwnode)
 			dev_err(&client->dev, "Failed to find %s DT node\n",
 				charger->gpio.label);
 
 		ret = devm_gpiochip_add_data(&client->dev, &charger->gpio, charger);
+		of_node_put(gpio_node);
 		dev_info(&client->dev, "%d GPIOs registered ret:%d\n",
 			 charger->gpio.ngpio, ret);
 
@@ -8455,6 +8471,15 @@ static void p9221_charger_remove(struct i2c_client *client)
 	struct p9221_charger_data *charger = i2c_get_clientdata(client);
 
 	power_supply_unreg_notifier(&charger->nb);
+	if (charger->pdata->irq_int > 0) {
+		disable_irq_wake(charger->pdata->irq_int);
+		devm_free_irq(&client->dev, charger->pdata->irq_int, charger);
+	}
+	if (gpio_is_valid(charger->pdata->irq_det_gpio) &&
+	    charger->pdata->irq_det_int > 0)
+		devm_free_irq(&client->dev, charger->pdata->irq_det_int, charger);
+	device_init_wakeup(charger->dev, false);
+
 	cancel_delayed_work_sync(&charger->dcin_work);
 	cancel_delayed_work_sync(&charger->stop_online_spoof_work);
 	cancel_delayed_work_sync(&charger->change_det_status_work);
@@ -8466,6 +8491,7 @@ static void p9221_charger_remove(struct i2c_client *client)
 	cancel_delayed_work_sync(&charger->align_work);
 	cancel_delayed_work_sync(&charger->rtx_work);
 	cancel_delayed_work_sync(&charger->auth_dc_icl_work);
+	cancel_delayed_work_sync(&charger->soc_work);
 	cancel_delayed_work_sync(&charger->chk_rp_work);
 	cancel_delayed_work_sync(&charger->chk_rtx_ocp_work);
 	cancel_delayed_work_sync(&charger->chk_fod_work);
@@ -8475,22 +8501,41 @@ static void p9221_charger_remove(struct i2c_client *client)
 	cancel_work_sync(&charger->rtx_disable_work);
 	cancel_work_sync(&charger->rtx_reset_work);
 	cancel_delayed_work_sync(&charger->power_mitigation_work);
+	cancel_delayed_work_sync(&charger->notifier_work);
 	alarm_try_to_cancel(&charger->icl_ramp_alarm);
 	alarm_try_to_cancel(&charger->auth_dc_icl_alarm);
 	timer_delete_sync(&charger->vrect_timer);
 	timer_delete_sync(&charger->align_timer);
-	disable_irq_wake(charger->pdata->irq_int);
-	device_init_wakeup(charger->dev, false);
-	cancel_delayed_work_sync(&charger->notifier_work);
+
+	sysfs_remove_group(&charger->dev->kobj, &p9221_attr_group);
+	if (charger->pdata->has_rtx)
+		sysfs_remove_group(&charger->dev->kobj, &rtx_attr_group);
+	debugfs_remove(charger->debug_entry);
+
+	if (charger->dc_psy)
+		power_supply_put(charger->dc_psy);
 	if (!IS_ERR_OR_NULL(charger->batt_psy))
 		power_supply_put(charger->batt_psy);
+	if (charger->pdata->ext_ben_gpio > 0)
+		gpio_free(charger->pdata->ext_ben_gpio);
+	if (charger->wlc_disable_votable)
+		gvotable_destroy_election(charger->wlc_disable_votable);
+	if (charger->tx_icl_votable)
+		gvotable_destroy_election(charger->tx_icl_votable);
+	if (charger->fan_level_votable)
+		gvotable_destroy_election(charger->fan_level_votable);
+
 	mutex_destroy(&charger->io_lock);
+	mutex_destroy(&charger->cmd_lock);
 	mutex_destroy(&charger->stats_lock);
 	mutex_destroy(&charger->chg_features.feat_lock);
 	mutex_destroy(&charger->rtx_lock);
 	mutex_destroy(&charger->rtx_gpio_lock);
 	mutex_destroy(&charger->auth_lock);
 	mutex_destroy(&charger->renego_lock);
+	mutex_destroy(&charger->fod_lock);
+	mutex_destroy(&charger->irq_det_lock);
+	mutex_destroy(&charger->icl_lock);
 	if (charger->log)
 		logbuffer_unregister(charger->log);
 	if (charger->rtx_log)
@@ -8511,7 +8556,7 @@ static void p9221_charger_shutdown(struct i2c_client *client)
 	if (!charger)
 		return;
 
-	if (charger->online) {
+	if (charger->online && charger->pdata->wlc_en > 0) {
 		gpio_direction_output(charger->pdata->wlc_en, charger->pdata->wlc_en_act_low);
 		dev_info(&charger->client->dev, "Disable WLC chip, wlc_en=%d, val=%d\n",
 			 charger->pdata->wlc_en, charger->pdata->wlc_en_act_low);

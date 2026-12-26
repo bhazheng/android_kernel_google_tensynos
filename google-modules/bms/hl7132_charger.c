@@ -231,11 +231,12 @@ static int hl7132_hw_init(struct hl7132_charger *hl7132)
 	if (reg_value != HL7132_CTRL_2_DFT) {
 		dev_err(hl7132->dev, "%s: Failed to perform soft reset\n",
 			__func__);
-		return ret;
+		return -EIO;
 	}
 
 	/* HW integration guide section 4.2.1 - check device ID */
-	if (hl7132_hw_ping(hl7132))
+	ret = hl7132_hw_ping(hl7132);
+	if (ret)
 		return ret;
 
 	/* HW integration guide section 4.2.2 - Set TSBAT_EN_PIN - enable TS
@@ -463,24 +464,30 @@ int hl7132_read_adc(struct hl7132_charger *hl7132, u8 adc_ch)
 	switch (adc_ch) {
 	case ADCCH_VIN:
 		ret = regmap_bulk_read(hl7132->regmap, HL7132_REG_ADC_VIN_0, reg_data, 2);
-		if (ret < 0)
+		if (ret < 0) {
+			conv_adc = ret;
 			goto error;
+		}
 		raw_adc = ((reg_data[0] << 2) | (reg_data[1] & HL7132_BITS_ADC_VIN_LSB));
 		conv_adc = raw_adc * HL7132_VIN_STEP;
 		break;
 
 	case ADCCH_IIN:
 		ret = regmap_bulk_read(hl7132->regmap, HL7132_REG_ADC_IIN_0, reg_data, 2);
-		if (ret < 0)
+		if (ret < 0) {
+			conv_adc = ret;
 			goto error;
+		}
 		raw_adc = ((reg_data[0] << 2) | (reg_data[1] & HL7132_BITS_ADC_IIN_LSB));
 		conv_adc = raw_adc * HL7132_IIN_STEP;
 		break;
 
 	case ADCCH_VBAT:
 		ret = regmap_bulk_read(hl7132->regmap, HL7132_REG_ADC_VBAT_0, reg_data, 2);
-		if (ret < 0)
+		if (ret < 0) {
+			conv_adc = ret;
 			goto error;
+		}
 		raw_adc = ((reg_data[0] << 2) | (reg_data[1] & HL7132_BITS_ADC_VBAT_LSB));
 		conv_adc = raw_adc * HL7132_VBAT_STEP;
 		break;
@@ -489,8 +496,10 @@ int hl7132_read_adc(struct hl7132_charger *hl7132, u8 adc_ch)
 
 	case ADCCH_VTS:
 		ret = regmap_bulk_read(hl7132->regmap, HL7132_REG_ADC_VTS_0, reg_data, 2);
-		if (ret < 0)
+		if (ret < 0) {
+			conv_adc = ret;
 			goto error;
+		}
 
 		raw_adc = ((reg_data[0] << 2) | (reg_data[1] & HL7132_BITS_ADC_VTS_LSB));
 		conv_adc = raw_adc * HL7132_VTS_STEP;
@@ -498,8 +507,10 @@ int hl7132_read_adc(struct hl7132_charger *hl7132, u8 adc_ch)
 
 	case ADCCH_VOUT:
 		ret = regmap_bulk_read(hl7132->regmap, HL7132_REG_ADC_VOUT_0, reg_data, 2);
-		if (ret < 0)
+		if (ret < 0) {
+			conv_adc = ret;
 			goto error;
+		}
 
 		raw_adc = ((reg_data[0] << 2) | (reg_data[1] & HL7132_BITS_ADC_VOUT_LSB));
 		conv_adc = raw_adc * HL7132_VOUT_STEP;
@@ -507,8 +518,10 @@ int hl7132_read_adc(struct hl7132_charger *hl7132, u8 adc_ch)
 
 	case ADCCH_TDIE:
 		ret = regmap_bulk_read(hl7132->regmap, HL7132_REG_ADC_TDIE_0, reg_data, 2);
-		if (ret < 0)
+		if (ret < 0) {
+			conv_adc = ret;
 			goto error;
+		}
 
 		raw_adc = ((reg_data[0] << 2) | (reg_data[1] & HL7132_BITS_ADC_TDIE_LSB));
 		conv_adc = raw_adc * HL7132_TDIE_STEP / HL7132_TDIE_DENOM;
@@ -555,10 +568,10 @@ static int hl7132_set_input_current(struct hl7132_charger *hl7132,
 	/* Set IIN_CFG to one step higher */
 	val = val + 1;
 
-	/* If value goes above max, HW clamps to 3.5A */
+	/* If value goes above max, clamp to 3.5A */
+	if (val > HL7132_IIN_CFG(HL7132_IIN_CFG_MAX))
+		val = HL7132_IIN_CFG(HL7132_IIN_CFG_MAX);
 	iin_cfg = HL7132_IIN_CFG_MIN + val * HL7132_IIN_CFG_STEP;
-	if (iin_cfg > HL7132_IIN_CFG_MAX)
-		iin_cfg = HL7132_IIN_CFG_MAX;
 
 	ret = regmap_update_bits(hl7132->regmap, HL7132_REG_IIN_REG,
 				 HL7132_BITS_IIN_REG_TH, val);
@@ -2737,9 +2750,13 @@ static int hl7132_charge_cvmode(struct hl7132_charger *hl7132)
 	int cvmode;
 	int vin_vol;
 
+	bool done_already;
+
 	dev_dbg(hl7132->dev, "%s: ======START=======\n", __func__);
 
 	mutex_lock(&hl7132->lock);
+
+	done_already = hl7132->charging_state == DC_STATE_CHARGING_DONE;
 
 	if (hl7132->charging_state != DC_STATE_CV_MODE)
 		dev_info(hl7132->dev, "%s: charging_state=%u->%u\n", __func__,
@@ -2777,9 +2794,6 @@ static int hl7132_charge_cvmode(struct hl7132_charger *hl7132)
 
 	switch (cvmode) {
 	case STS_MODE_CHG_DONE: {
-		const bool done_already = hl7132->charging_state ==
-					  DC_STATE_CHARGING_DONE;
-
 		if (!done_already)
 			dev_info(hl7132->dev, "%s: charging_state=%u->%u\n",
 				 __func__, hl7132->charging_state,
@@ -3351,6 +3365,9 @@ static int hl7132_check_apdo_switch(struct hl7132_charger *hl7132)
 	} else if (hl7132->prev_ta_vol != hl7132->ta_vol) {
 		const long power = (hl7132->prev_ta_cur / 1000) * (hl7132->prev_ta_vol / 1000);
 
+		if (hl7132->ta_vol < 1000)
+			return -EINVAL;
+
 		new_ta_cur = (power / (hl7132->ta_vol / 1000)) * 1000;
 		new_ta_max_cur = new_ta_cur;
 		ta_max_vol = hl7132->ta_vol;
@@ -3743,6 +3760,10 @@ static int hl7132_irq_init(struct hl7132_charger *hl7132,
 	int ret, irq;
 
 	irq = gpio_to_irq(pdata->irq_gpio);
+	if (irq < 0) {
+		ret = irq;
+		goto fail;
+	}
 
 	ret = devm_gpio_request_one(hl7132->dev, pdata->irq_gpio, GPIOF_IN,
 				    client->name);
@@ -4074,10 +4095,8 @@ static enum power_supply_property hl7132_mains_properties[] = {
 	POWER_SUPPLY_PROP_CURRENT_NOW,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	POWER_SUPPLY_PROP_STATUS,
-	POWER_SUPPLY_PROP_TEMP,
 	POWER_SUPPLY_PROP_VOLTAGE_MAX,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
-	POWER_SUPPLY_PROP_STATUS,
 };
 
 static int hl7132_mains_is_writeable(struct power_supply *psy,
@@ -4468,7 +4487,7 @@ static int debug_soft_reset_1(void *data, u64 val)
 	if (reg_value != HL7132_CTRL_2_DFT) {
 		dev_err(hl7132->dev, "%s: Failed to perform soft reset\n",
 			__func__);
-		return ret;
+		return -EIO;
 	}
 
 	dev_info(hl7132->dev, "%s: Soft reset complete\n", __func__);
@@ -4506,7 +4525,7 @@ static int debug_soft_reset_2(void *data, u64 val)
 	if (reg_value != HL7132_CTRL_2_DFT) {
 		dev_err(hl7132->dev, "%s: Failed to perform soft reset\n",
 			__func__);
-		return ret;
+		return -EIO;
 	}
 
 	dev_info(hl7132->dev, "%s: Soft reset complete\n", __func__);
@@ -4807,6 +4826,8 @@ static int hl7132_probe(struct i2c_client *client)
 		wakeup_source_register(NULL, "hl7132-charger-monitor");
 	if (!hl7132_chg->monitor_wake_lock) {
 		dev_err(dev, "Failed to register wakeup source\n");
+		destroy_workqueue(hl7132_chg->dc_wq);
+		mutex_destroy(&hl7132_chg->lock);
 		return -ENODEV;
 	}
 
@@ -4889,8 +4910,8 @@ static int hl7132_probe(struct i2c_client *client)
 							      &hl7132_usb_tzd_ops,
 							      NULL);
 		if (IS_ERR(hl7132_chg->usb_tzd)) {
-			hl7132_chg->usb_tzd = NULL;
 			ret = PTR_ERR(hl7132_chg->usb_tzd);
+			hl7132_chg->usb_tzd = NULL;
 			dev_err(dev,
 				"Couldn't register usb connector thermal zone ret=%d\n",
 				ret);
@@ -4922,15 +4943,19 @@ static void hl7132_remove(struct i2c_client *client)
 	/* stop charging if it is active */
 	hl7132_stop_charging(hl7132_chg);
 
+	if (client->irq > 0)
+		devm_free_irq(hl7132_chg->dev, client->irq, hl7132_chg);
+
+	cancel_delayed_work_sync(&hl7132_chg->timer_work);
+	cancel_delayed_work_sync(&hl7132_chg->pps_work);
 	destroy_workqueue(hl7132_chg->dc_wq);
+
+	device_remove_file(hl7132_chg->dev, &dev_attr_sts_ab);
+	device_remove_file(hl7132_chg->dev, &dev_attr_chg_stats);
+	device_remove_file(hl7132_chg->dev, &dev_attr_dump_reg);
 	debugfs_remove(hl7132_chg->debug_root);
 	mutex_destroy(&hl7132_chg->lock);
 	wakeup_source_unregister(hl7132_chg->monitor_wake_lock);
-
-	if (client->irq) {
-		free_irq(client->irq, hl7132_chg);
-		gpio_free(hl7132_chg->pdata->irq_gpio);
-	}
 
 #if IS_ENABLED(CONFIG_THERMAL)
 	if (hl7132_chg->usb_tzd)

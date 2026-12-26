@@ -303,7 +303,7 @@ static ssize_t soft_ocp_cpu1_cap_show(struct device *dev, struct device_attribut
 {
 	struct platform_device *pdev = container_of(dev, struct platform_device, dev);
 	struct bcl_device *bcl_dev = platform_get_drvdata(pdev);
-	return safe_emit_bcl_capacity(buf, bcl_dev->zone[OCP_WARN_CPUCL1]);
+	return safe_emit_bcl_capacity(buf, bcl_dev->zone[SOFT_OCP_WARN_CPUCL1]);
 }
 
 static DEVICE_ATTR_RO(soft_ocp_cpu1_cap);
@@ -662,7 +662,6 @@ static ssize_t enable_mitigation_store(struct device *dev, struct device_attribu
 		return size;
 
 	/* Kernel filesystem serializes sysfs store callbacks */
-	smp_store_release(&bcl_dev->enabled, value);
 	if (value) {
 		bcl_dev->core_conf[SUBSYSTEM_TPU].clkdivstep |= 0x1;
 		bcl_dev->core_conf[SUBSYSTEM_GPU].clkdivstep |= 0x1;
@@ -698,6 +697,7 @@ static ssize_t enable_mitigation_store(struct device *dev, struct device_attribu
 			if (bcl_dev->zone[i] && i != BATOILO)
 				disable_irq(bcl_dev->zone[i]->bcl_irq);
 	}
+	smp_store_release(&bcl_dev->enabled, value);
 	return size;
 }
 
@@ -1031,6 +1031,7 @@ static ssize_t uvlo1_lvl_show(struct device *dev, struct device_attribute *attr,
 	struct platform_device *pdev = container_of(dev, struct platform_device, dev);
 	struct bcl_device *bcl_dev = platform_get_drvdata(pdev);
 	unsigned int uvlo1_lvl;
+	int ret;
 
 	if (!bcl_dev)
 		return -EIO;
@@ -1038,7 +1039,9 @@ static ssize_t uvlo1_lvl_show(struct device *dev, struct device_attribute *attr,
 		return -EIO;
 	if (!bcl_dev->intf_pmic_dev)
 		return -EBUSY;
-	uvlo_reg_read(bcl_dev->intf_pmic_dev, bcl_dev->ifpmic, UVLO1, &uvlo1_lvl);
+	ret = uvlo_reg_read(bcl_dev->intf_pmic_dev, bcl_dev->ifpmic, UVLO1, &uvlo1_lvl);
+	if (ret < 0)
+		return ret;
 	bcl_dev->zone[UVLO1]->bcl_lvl = VD_BATTERY_VOLTAGE - VD_STEP * uvlo1_lvl +
 			VD_LOWER_LIMIT - THERMAL_HYST_LEVEL;
 	return sysfs_emit(buf, "%dmV\n", VD_STEP * uvlo1_lvl + VD_LOWER_LIMIT);
@@ -1090,6 +1093,7 @@ static ssize_t uvlo2_lvl_show(struct device *dev, struct device_attribute *attr,
 	struct platform_device *pdev = container_of(dev, struct platform_device, dev);
 	struct bcl_device *bcl_dev = platform_get_drvdata(pdev);
 	unsigned int uvlo2_lvl;
+	int ret;
 
 	if (!bcl_dev)
 		return -EIO;
@@ -1097,8 +1101,10 @@ static ssize_t uvlo2_lvl_show(struct device *dev, struct device_attribute *attr,
 		return sysfs_emit(buf, "disabled\n");
 	if (!bcl_dev->intf_pmic_dev)
 		return -EBUSY;
-	uvlo_reg_read(bcl_dev->intf_pmic_dev, bcl_dev->ifpmic, UVLO2, &uvlo2_lvl);
-	bcl_dev->zone[UVLO1]->bcl_lvl = VD_BATTERY_VOLTAGE - VD_STEP * uvlo2_lvl +
+	ret = uvlo_reg_read(bcl_dev->intf_pmic_dev, bcl_dev->ifpmic, UVLO2, &uvlo2_lvl);
+	if (ret < 0)
+		return ret;
+	bcl_dev->zone[UVLO2]->bcl_lvl = VD_BATTERY_VOLTAGE - VD_STEP * uvlo2_lvl +
 			VD_LOWER_LIMIT - THERMAL_HYST_LEVEL;
 	return sysfs_emit(buf, "%dmV\n", VD_STEP * uvlo2_lvl + VD_LOWER_LIMIT);
 }
@@ -1211,6 +1217,7 @@ static ssize_t batoilo_lvl_show(struct device *dev, struct device_attribute *att
 	struct platform_device *pdev = container_of(dev, struct platform_device, dev);
 	struct bcl_device *bcl_dev = platform_get_drvdata(pdev);
 	unsigned int batoilo1_lvl, lvl;
+	int ret;
 
 	if (!bcl_dev)
 		return -EIO;
@@ -1218,7 +1225,9 @@ static ssize_t batoilo_lvl_show(struct device *dev, struct device_attribute *att
 		return -EIO;
 	if (!bcl_dev->intf_pmic_dev)
 		return -EBUSY;
-	batoilo_reg_read(bcl_dev->intf_pmic_dev, bcl_dev->ifpmic, BATOILO1, &lvl);
+	ret = batoilo_reg_read(bcl_dev->intf_pmic_dev, bcl_dev->ifpmic, BATOILO1, &lvl);
+	if (ret < 0)
+		return ret;
 	batoilo1_lvl = BO_STEP * lvl + bcl_dev->batt_irq_conf1.batoilo_lower_limit;
 	bcl_dev->zone[BATOILO1]->bcl_lvl = batoilo1_lvl;
 	return sysfs_emit(buf, "%umA\n", batoilo1_lvl);
@@ -1267,6 +1276,7 @@ static ssize_t batoilo2_lvl_show(struct device *dev, struct device_attribute *at
 	struct platform_device *pdev = container_of(dev, struct platform_device, dev);
 	struct bcl_device *bcl_dev = platform_get_drvdata(pdev);
 	unsigned int batoilo2_lvl, lvl;
+	int ret;
 
 	if (!bcl_dev)
 		return -EIO;
@@ -1274,7 +1284,9 @@ static ssize_t batoilo2_lvl_show(struct device *dev, struct device_attribute *at
 		return -EIO;
 	if (!bcl_dev->intf_pmic_dev)
 		return -EBUSY;
-	batoilo_reg_read(bcl_dev->intf_pmic_dev, bcl_dev->ifpmic, BATOILO2, &lvl);
+	ret = batoilo_reg_read(bcl_dev->intf_pmic_dev, bcl_dev->ifpmic, BATOILO2, &lvl);
+	if (ret < 0)
+		return ret;
 	batoilo2_lvl = BO_STEP * lvl + bcl_dev->batt_irq_conf2.batoilo_lower_limit;
 	bcl_dev->zone[BATOILO2]->bcl_lvl = batoilo2_lvl;
 	return sysfs_emit(buf, "%umA\n", batoilo2_lvl);
@@ -1324,13 +1336,16 @@ static ssize_t smpl_lvl_show(struct device *dev, struct device_attribute *attr, 
 	struct bcl_device *bcl_dev = platform_get_drvdata(pdev);
 	u8 value = 0;
 	unsigned int smpl_warn_lvl;
+	int ret;
 
 	if (!bcl_dev)
 		return -EIO;
 	if (!bcl_dev->main_pmic_i2c) {
 		return -EBUSY;
 	}
-	pmic_read(CORE_PMIC_MAIN, bcl_dev, SMPL_WARN_CTRL, &value);
+	ret = pmic_read(CORE_PMIC_MAIN, bcl_dev, SMPL_WARN_CTRL, &value);
+	if (ret < 0)
+		return ret;
 	value >>= SMPL_WARN_SHIFT;
 
 	smpl_warn_lvl = value * 100 + SMPL_LOWER_LIMIT;
@@ -1352,6 +1367,8 @@ static ssize_t smpl_lvl_store(struct device *dev,
 
 	if (!bcl_dev)
 		return -EIO;
+	if (!bcl_dev->zone[SMPL_WARN])
+		return -EIO;
 	if (val < SMPL_LOWER_LIMIT || val > SMPL_UPPER_LIMIT) {
 		dev_err(bcl_dev->device, "SMPL_WARN LEVEL %d outside of range %d - %d mV.", val,
 			SMPL_LOWER_LIMIT, SMPL_UPPER_LIMIT);
@@ -1368,7 +1385,8 @@ static ssize_t smpl_lvl_store(struct device *dev,
 	disable_irq(bcl_dev->zone[SMPL_WARN]->bcl_irq);
 	value &= ~SMPL_WARN_MASK;
 	value |= ((val - SMPL_LOWER_LIMIT) / 100) << SMPL_WARN_SHIFT;
-	if (pmic_write(CORE_PMIC_MAIN, bcl_dev, SMPL_WARN_CTRL, value)) {
+	ret = pmic_write(CORE_PMIC_MAIN, bcl_dev, SMPL_WARN_CTRL, value);
+	if (ret) {
 		dev_err(bcl_dev->device, "i2c write error setting smpl_warn\n");
 		enable_irq(bcl_dev->zone[SMPL_WARN]->bcl_irq);
 		return ret;
@@ -1425,14 +1443,16 @@ static int set_ocp_lvl(struct bcl_device *bcl_dev, u64 val, u8 addr, u8 pmic, u8
 		return -EBUSY;
 	}
 	disable_irq(bcl_dev->zone[id]->bcl_irq);
-	value &= ~(OCP_WARN_MASK) << OCP_WARN_LVL_SHIFT;
+	value &= ~(OCP_WARN_MASK << OCP_WARN_LVL_SHIFT);
 	value |= ((ulimit - val) / step) << OCP_WARN_LVL_SHIFT;
 	ret = pmic_write(pmic, bcl_dev, addr, value);
-	if (!ret)
+	if (!ret) {
 		bcl_dev->zone[id]->bcl_lvl = val - THERMAL_HYST_LEVEL;
-	if (bcl_dev->zone[id]->tz) {
-		bcl_dev->zone[id]->tz->trips[0].trip.temperature = val;
-		thermal_zone_device_update(bcl_dev->zone[id]->tz, THERMAL_EVENT_UNSPECIFIED);
+		if (bcl_dev->zone[id]->tz) {
+			bcl_dev->zone[id]->tz->trips[0].trip.temperature = val;
+			thermal_zone_device_update(bcl_dev->zone[id]->tz,
+						   THERMAL_EVENT_UNSPECIFIED);
+		}
 	}
 	enable_irq(bcl_dev->zone[id]->bcl_irq);
 
@@ -1811,6 +1831,7 @@ static ssize_t clk_div_show(struct bcl_device *bcl_dev, int idx, char *buf)
 	case SUBSYSTEM_GPU:
 	case SUBSYSTEM_AUR:
 		return sysfs_emit(buf, "0x%x\n", bcl_dev->core_conf[idx].clkdivstep);
+	case SUBSYSTEM_CPU0:
 	case SUBSYSTEM_CPU1:
 	case SUBSYSTEM_CPU2:
 		ret = cpu_buff_read(bcl_dev, idx, CPU_BUFF_CLKDIVSTEP, &reg);
@@ -4039,7 +4060,7 @@ static ssize_t mitigation_store(unsigned int *addr[METER_CHANNEL_MAX],
 #endif
 
 	if (!sep_str)
-		goto mitigation_store_exit;
+		return -ENOMEM;
 
 	for (i = 0; i < METER_CHANNEL_MAX; i++) {
 		token = strsep(&sep_str, MITIGATION_INPUT_DELIM);
@@ -4267,9 +4288,11 @@ static ssize_t br_stats_dump_read(struct file *filp,
 	struct platform_device *pdev = container_of(dev, struct platform_device, dev);
 	struct bcl_device *bcl_dev = platform_get_drvdata(pdev);
 
-	if (off > bcl_dev->br_stats_size)
+	if (!bcl_dev->br_stats || !bcl_dev->data_logging_initialized)
 		return 0;
-	if (off + count > bcl_dev->br_stats_size)
+	if (off < 0 || off >= bcl_dev->br_stats_size)
+		return 0;
+	if (count > bcl_dev->br_stats_size - off)
 		count = bcl_dev->br_stats_size - off;
 
 	memcpy(buf, (const void *)bcl_dev->br_stats + off, count);

@@ -703,7 +703,7 @@ EXPORT_SYMBOL_GPL(gs101_force_standby);
 /* b/188488966 */
 static int gs101_frs_to_otg(struct max77759_usecase_data *uc_data)
 {
-	int closed, ret;
+	int closed = 0, ret;
 
 	ret = gs101_ext_mode(uc_data, EXT_MODE_OTG_5_0V);
 	if (ret < 0)
