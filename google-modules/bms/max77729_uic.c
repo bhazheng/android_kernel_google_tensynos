@@ -512,7 +512,7 @@ static void max77729_noautoibus_worker(struct work_struct *work)
 		mod_delayed_work(system_wq, &data->noautoibus_work,
 				 msecs_to_jiffies(BC_CTRL1_DWELL_TIME));
 
-	dev_err(data->dev, "NoAutoIbus WORK ret = %d, nai=%d\n", ret, nai);
+	dev_dbg(data->dev, "NoAutoIbus WORK ret = %d, nai=%d\n", ret, nai);
 }
 
 
@@ -536,8 +536,10 @@ DEFINE_SIMPLE_ATTRIBUTE(max77729_noautoibus_fops, NULL,
 static int dbg_init_fs(struct max77729_uic_data *data)
 {
 	data->de = debugfs_create_dir("max77729_maxq", NULL);
-	if (!data->de)
+	if (IS_ERR_OR_NULL(data->de)) {
+		data->de = NULL;
 		return -EINVAL;
+	}
 
 	debugfs_create_file("noautoibus", 0644, data->de, data,
 				&max77729_noautoibus_fops);
@@ -545,7 +547,7 @@ static int dbg_init_fs(struct max77729_uic_data *data)
 }
 
 #else
-static int dbg_init_fs(struct max77729_chgr_data *data)
+static int dbg_init_fs(struct max77729_uic_data *data)
 {
 	return 0;
 }
@@ -568,7 +570,7 @@ static int max77729_uic_storage_read(gbms_tag_t tag, void *buff, size_t size,
 
 	if (tag < GBMS_TAG_RRS0 || tag > GBMS_TAG_RRS7)
 		return -ENOENT;
-	if ((tag + size - 1) > GBMS_TAG_RRS7)
+	if (!size || size > (GBMS_TAG_RRS7 - tag + 1))
 		return -ERANGE;
 
 	ret = max77729_uic_read(data->regmap, base, buff, size);
@@ -586,7 +588,7 @@ static int max77729_uic_storage_write(gbms_tag_t tag, const void *buff,
 
 	if (tag < GBMS_TAG_RRS0 || tag > GBMS_TAG_RRS7)
 		return -ENOENT;
-	if ((tag + size - 1) > GBMS_TAG_RRS7)
+	if (!size || size > (GBMS_TAG_RRS7 - tag + 1))
 		return -ERANGE;
 
 	ret = max77729_uic_write(data->regmap, base, buff, size);
@@ -624,8 +626,10 @@ static int max77729_uic_probe(struct i2c_client *client)
 	}
 
 	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
-	if (!data)
+	if (!data) {
+		power_supply_put(usb_psy);
 		return -ENOMEM;
+	}
 
 	data->dev = dev;
 	i2c_set_clientdata(client, data);
@@ -643,7 +647,7 @@ static int max77729_uic_probe(struct i2c_client *client)
 	ret = max77729_uic_read(data->regmap, MAX77729_UIC_HW_REV, &hw_rev, 1);
 	if (ret < 0) {
 		dev_err(dev, "device not available\n");
-		return ret;
+		goto exit;
 	}
 
 	init_completion(&data->cmd_done);
@@ -658,9 +662,16 @@ static int max77729_uic_probe(struct i2c_client *client)
 					   "max77729,irq-gpio", 0);
 	if (data->irq_gpio < 0) {
 		dev_err(dev, "failed get irq_gpio\n");
-		return -EINVAL;
+		ret = -EINVAL;
+		goto exit;
 	}
 	client->irq = gpio_to_irq(data->irq_gpio);
+	if (client->irq < 0) {
+		dev_err(dev, "failed to map irq_gpio %d (%d)\n",
+			data->irq_gpio, client->irq);
+		ret = client->irq;
+		goto exit;
+	}
 
 	ret = devm_request_threaded_irq(data->dev, client->irq, NULL,
 					max77729_uic_irq,
@@ -668,8 +679,11 @@ static int max77729_uic_probe(struct i2c_client *client)
 					IRQF_SHARED |
 					IRQF_ONESHOT,
 					"maxq", client);
-	if (ret == 0)
-		enable_irq_wake(client->irq);
+	if (ret < 0) {
+		dev_err(dev, "failed to request irq %d (%d)\n", client->irq, ret);
+		goto exit;
+	}
+	enable_irq_wake(client->irq);
 
 	/* handle pending interrupts, unmask the interesting ones */
 	max77729_uic_irq(-1, client);
@@ -692,7 +706,10 @@ static int max77729_uic_probe(struct i2c_client *client)
 
 	dbg_init_fs(data);
 	data->probe_done = true;
+	return 0;
 exit:
+	power_supply_put(data->usb_psy);
+	data->usb_psy = NULL;
 	return ret;
 }
 
@@ -700,7 +717,18 @@ static void max77729_uic_remove(struct i2c_client *client)
 {
 	struct max77729_uic_data *data = i2c_get_clientdata(client);
 
-	cancel_delayed_work(&data->noautoibus_work);
+	debugfs_remove_recursive(data->de);
+	data->de = NULL;
+	if (client->irq > 0) {
+		disable_irq_wake(client->irq);
+		disable_irq(client->irq);
+	}
+	cancel_delayed_work_sync(&data->noautoibus_work);
+	gbms_storage_offline("max77729uic", false);
+	if (data->usb_psy) {
+		power_supply_put(data->usb_psy);
+		data->usb_psy = NULL;
+	}
 }
 
 static const struct of_device_id max77729_uic_of_match_table[] = {

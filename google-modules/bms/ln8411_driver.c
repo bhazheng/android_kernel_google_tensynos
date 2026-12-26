@@ -4272,11 +4272,12 @@ static int ln8411_hw_init(struct ln8411_charger *ln8411)
 		goto error_done;
 
 	if (ln8411->pdata->irq_gpio >= 0) {
-		ret = ln8411_irq_init(ln8411);
-		if (ret < 0)
-			dev_warn(ln8411->dev, "%s: failed to initialize IRQ: %d\n", __func__, ret);
-		else
-			disable_irq(ln8411->client->irq);
+		ret = regmap_clear_bits(ln8411->regmap, LN8411_INT_MASK,
+					LN8411_VOUT_INSERT_MASK |
+					LN8411_VWPC_INSERT_MASK |
+					LN8411_VUSB_INSERT_MASK);
+		if (ret)
+			dev_warn(ln8411->dev, "%s: failed to mask IRQ: %d\n", __func__, ret);
 	}
 
 	/* Integration guide V1.2 Section 4.2 */
@@ -4436,39 +4437,57 @@ exit_done:
 	return handled ? IRQ_HANDLED : IRQ_NONE;
 }
 
+static void ln8411_irq_gpio_release(void *gpio)
+{
+	gpio_free((unsigned int)(unsigned long)gpio);
+}
+
 static int ln8411_irq_init(struct ln8411_charger *ln8411)
 {
 	const struct ln8411_platform_data *pdata = ln8411->pdata;
+	void *gpio_data;
 	int ret, irq;
 
+	if (!gpio_is_valid(pdata->irq_gpio))
+		return -EINVAL;
+
 	irq = gpio_to_irq(pdata->irq_gpio);
+	if (irq < 0)
+		return irq;
 
 	ret = gpio_request_one(pdata->irq_gpio, GPIOF_IN, ln8411->client->name);
 	if (ret < 0)
-		goto fail;
+		return ret;
 
-	ret = request_threaded_irq(irq, NULL, ln8411_interrupt_handler,
-				   IRQF_TRIGGER_LOW | IRQF_ONESHOT,
-				   ln8411->client->name, ln8411);
+	gpio_data = (void *)(unsigned long)(unsigned int)pdata->irq_gpio;
+	ret = devm_add_action_or_reset(ln8411->dev, ln8411_irq_gpio_release,
+				       gpio_data);
+	if (ret < 0)
+		return ret;
+
+	/* Register after the GPIO action so devres frees the IRQ before the GPIO. */
+	ret = devm_request_threaded_irq(ln8411->dev, irq, NULL,
+					ln8411_interrupt_handler,
+					IRQF_TRIGGER_LOW | IRQF_ONESHOT | IRQF_NO_AUTOEN,
+					ln8411->client->name, ln8411);
 	if (ret < 0)
 		goto fail_gpio;
 
-
 	/* Mask all IRQ for the time being */
-	ret = regmap_clear_bits(ln8411->regmap, LN8411_INT_MASK, LN8411_VOUT_INSERT_MASK |
-			   LN8411_VWPC_INSERT_MASK | LN8411_VUSB_INSERT_MASK);
+	ret = regmap_clear_bits(ln8411->regmap, LN8411_INT_MASK,
+				LN8411_VOUT_INSERT_MASK |
+				LN8411_VWPC_INSERT_MASK |
+				LN8411_VUSB_INSERT_MASK);
 	if (ret)
-		goto fail_write;
+		goto fail_irq;
 
 	ln8411->client->irq = irq;
 	return 0;
 
-fail_write:
-	free_irq(irq, ln8411);
+fail_irq:
+	devm_free_irq(ln8411->dev, irq, ln8411);
 fail_gpio:
-	gpio_free(pdata->irq_gpio);
-fail:
-	ln8411->client->irq = 0;
+	devm_release_action(ln8411->dev, ln8411_irq_gpio_release, gpio_data);
 	return ret;
 }
 
@@ -5409,10 +5428,13 @@ static ssize_t soft_reset_store(struct device *dev, struct device_attribute *att
 {
 	struct ln8411_charger *ln8411 = dev_get_drvdata(dev);
 	int ret;
+
+	mutex_lock(&ln8411->lock);
 	ln8411->hw_init_done = false;
 	ret = ln8411_hw_init(ln8411);
 	if (!ret)
 		ln8411->hw_init_done = true;
+	mutex_unlock(&ln8411->lock);
 
 	return count;
 }
@@ -5427,6 +5449,7 @@ static int ln8411_create_fs_entries(struct ln8411_charger *chip)
 
 	chip->debug_root = debugfs_create_dir("charger-ln8411", NULL);
 	if (IS_ERR_OR_NULL(chip->debug_root)) {
+		chip->debug_root = NULL;
 		dev_err(chip->dev, "Couldn't create debug dir\n");
 		return -ENOENT;
 	}
@@ -5575,7 +5598,12 @@ static int ln8411_probe(struct i2c_client *client)
 		}
 	}
 
-	schedule_delayed_work(&ln8411_charger->init_hw_work, 0);
+	if (pdata->irq_gpio >= 0) {
+		ret = ln8411_irq_init(ln8411_charger);
+		if (ret < 0)
+			dev_warn(dev, "%s: failed to initialize IRQ: %d\n", __func__, ret);
+	}
+
 	mains_cfg.supplied_to = battery;
 	mains_cfg.num_supplicants = ARRAY_SIZE(battery);
 	mains_cfg.drv_data = ln8411_charger;
@@ -5602,6 +5630,9 @@ static int ln8411_probe(struct i2c_client *client)
 	ln8411_charger->gpio.fwnode = of_fwnode_handle(dn);
 
 	ret = devm_gpiochip_add_data(&client->dev, &ln8411_charger->gpio, ln8411_charger);
+	of_node_put(dn);
+	if (ret < 0)
+		ln8411_charger->gpio.fwnode = NULL;
 	dev_info(&client->dev, "%d GPIOs registered ret: %d\n", ln8411_charger->gpio.ngpio, ret);
 #endif
 
@@ -5613,8 +5644,8 @@ static int ln8411_probe(struct i2c_client *client)
 							  &ln8411_usb_tzd_ops,
 							  NULL);
 		if (IS_ERR(ln8411_charger->usb_tzd)) {
-			ln8411_charger->usb_tzd = NULL;
 			ret = PTR_ERR(ln8411_charger->usb_tzd);
+			ln8411_charger->usb_tzd = NULL;
 			dev_err(dev, "Couldn't register usb connector thermal zone ret=%d\n",
 				ret);
 		}
@@ -5623,13 +5654,19 @@ static int ln8411_probe(struct i2c_client *client)
 
 	ln8411_charger->dc_avail = NULL;
 	ln8411_charger->init_done = true;
+	schedule_delayed_work(&ln8411_charger->init_hw_work, 0);
 	dev_info(dev, "ln8411: probe_done\n");
 	return 0;
 
 error:
+	if (ln8411_charger->log) {
+		logbuffer_unregister(ln8411_charger->log);
+		ln8411_charger->log = NULL;
+	}
+	pps_free(&ln8411_charger->pps_data);
 	destroy_workqueue(ln8411_charger->dc_wq);
-	mutex_destroy(&ln8411_charger->lock);
 	wakeup_source_unregister(ln8411_charger->monitor_wake_lock);
+	mutex_destroy(&ln8411_charger->lock);
 	return ret;
 }
 
@@ -5637,24 +5674,36 @@ static void ln8411_remove(struct i2c_client *client)
 {
 	struct ln8411_charger *ln8411_charger = i2c_get_clientdata(client);
 
+	ln8411_charger->init_done = false;
+
+	device_remove_file(ln8411_charger->dev, &dev_attr_soft_reset);
+	device_remove_file(ln8411_charger->dev, &dev_attr_registers_dump);
+	device_remove_file(ln8411_charger->dev, &dev_attr_chg_stats);
+	debugfs_remove_recursive(ln8411_charger->debug_root);
+	ln8411_charger->debug_root = NULL;
+
+	cancel_delayed_work_sync(&ln8411_charger->init_hw_work);
+
 	/* stop charging if it is active */
 	ln8411_stop_charging(ln8411_charger);
 
-	if (client->irq) {
-		free_irq(client->irq, ln8411_charger);
-		gpio_free(ln8411_charger->pdata->irq_gpio);
-	}
+	cancel_delayed_work_sync(&ln8411_charger->pps_work);
+	cancel_delayed_work_sync(&ln8411_charger->timer_work);
 
 	destroy_workqueue(ln8411_charger->dc_wq);
 
 	wakeup_source_unregister(ln8411_charger->monitor_wake_lock);
 
 #if IS_ENABLED(CONFIG_THERMAL)
-	if (ln8411_charger->usb_tzd)
+	if (ln8411_charger->usb_tzd) {
 		thermal_zone_device_unregister(ln8411_charger->usb_tzd);
+		ln8411_charger->usb_tzd = NULL;
+	}
 #endif
-	if (ln8411_charger->log)
+	if (ln8411_charger->log) {
 		logbuffer_unregister(ln8411_charger->log);
+		ln8411_charger->log = NULL;
+	}
 	pps_free(&ln8411_charger->pps_data);
 }
 

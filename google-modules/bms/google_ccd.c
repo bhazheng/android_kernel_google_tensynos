@@ -54,7 +54,7 @@ struct gccd_drv {
 	int current_max;
 	int buck_chg_en;
 	bool ftm_mode; /* factory test, force enable buck charger */
-
+	struct dentry *de;
 };
 
 /* ------------------------------------------------------------------------- */
@@ -67,11 +67,18 @@ static int gccd_set_buck_active(struct gccd_drv *gccd, int enabled)
 {
 	int cc_max, ret;
 
+	mutex_lock(&gccd->gccd_lock);
+	if (!gccd_get_chg_psy(gccd)) {
+		mutex_unlock(&gccd->gccd_lock);
+		return -EAGAIN;
+	}
+
 	/* convert type to boolean */
 	gccd->ftm_mode = !!enabled;
 	cc_max = gccd_get_charge_current_max(gccd);
 	pr_info("%s: charge_current=%d (0)\n", __func__, cc_max);
 	ret = gccd_set_charge_current_max(gccd, cc_max, false);
+	mutex_unlock(&gccd->gccd_lock);
 
 	return ret;
 }
@@ -110,14 +117,14 @@ static int gccd_init_fs(struct gccd_drv *gccd)
 
 static int gccd_init_debugfs(struct gccd_drv *gccd)
 {
-	struct dentry *de = NULL;
-
-	de = debugfs_create_dir("google_ccd", 0);
-	if (IS_ERR_OR_NULL(de))
+	gccd->de = debugfs_create_dir("google_ccd", 0);
+	if (IS_ERR_OR_NULL(gccd->de)) {
+		gccd->de = NULL;
 		return 0;
+	}
 
 	/* buck_active */
-	debugfs_create_file("buck_active", 0600, de, gccd,
+	debugfs_create_file("buck_active", 0600, gccd->de, gccd,
 			    &debug_buck_active_fops);
 
 	return 0;
@@ -328,10 +335,11 @@ static int gccd_psy_get_property(struct power_supply *psy,
 	if (!gccd->init_complete)
 		return -EAGAIN;
 
-	if (!gccd_get_chg_psy(gccd))
-		return -EAGAIN;
-
 	mutex_lock(&gccd->gccd_lock);
+	if (!gccd_get_chg_psy(gccd)) {
+		mutex_unlock(&gccd->gccd_lock);
+		return -EAGAIN;
+	}
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_PRESENT:
@@ -373,10 +381,11 @@ static int gccd_psy_set_property(struct power_supply *psy,
 	if (!gccd->init_complete)
 		return -EAGAIN;
 
-	if (!gccd_get_chg_psy(gccd))
-		return -EAGAIN;
-
 	mutex_lock(&gccd->gccd_lock);
+	if (!gccd_get_chg_psy(gccd)) {
+		mutex_unlock(&gccd->gccd_lock);
+		return -EAGAIN;
+	}
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_CURRENT_MAX: {
@@ -472,10 +481,11 @@ static int gccd_gbms_psy_get_property(struct power_supply *psy,
 	if (!gccd->init_complete)
 		return -EAGAIN;
 
-	if (!gccd_get_chg_psy(gccd))
-		return -EAGAIN;
-
 	mutex_lock(&gccd->gccd_lock);
+	if (!gccd_get_chg_psy(gccd)) {
+		mutex_unlock(&gccd->gccd_lock);
+		return -EAGAIN;
+	}
 
 	switch (psp) {
 	case GBMS_PROP_CHARGE_CHARGER_STATE:
@@ -509,10 +519,11 @@ static int gccd_gbms_psy_set_property(struct power_supply *psy,
 	if (!gccd->init_complete)
 		return -EAGAIN;
 
-	if (!gccd_get_chg_psy(gccd))
-		return -EAGAIN;
-
 	mutex_lock(&gccd->gccd_lock);
+	if (!gccd_get_chg_psy(gccd)) {
+		mutex_unlock(&gccd->gccd_lock);
+		return -EAGAIN;
+	}
 
 	switch (psp) {
 	case GBMS_PROP_CHARGING_ENABLED:
@@ -578,7 +589,12 @@ static void gccd_init_work(struct work_struct *work)
 	struct gccd_drv *gccd = container_of(work, struct gccd_drv,
 					     init_work.work);
 
-	if (!gccd_get_chg_psy(gccd))
+	bool psy_ready;
+
+	mutex_lock(&gccd->gccd_lock);
+	psy_ready = gccd_get_chg_psy(gccd);
+	mutex_unlock(&gccd->gccd_lock);
+	if (!psy_ready)
 		goto retry_init_work;
 
 	if (gccd_gpio_init(gccd->device, gccd) < 0)
@@ -668,13 +684,19 @@ static void google_ccd_remove(struct platform_device *pdev)
 {
 	struct gccd_drv *gccd = platform_get_drvdata(pdev);
 
-	cancel_delayed_work(&gccd->init_work);
+	debugfs_remove_recursive(gccd->de);
+	gccd->de = NULL;
+	cancel_delayed_work_sync(&gccd->init_work);
 
-	if (gccd->main_chg_psy)
+	if (gccd->main_chg_psy) {
 		power_supply_put(gccd->main_chg_psy);
+		gccd->main_chg_psy = NULL;
+	}
 
-	if (gccd->buck_chg_psy)
+	if (gccd->buck_chg_psy) {
 		power_supply_put(gccd->buck_chg_psy);
+		gccd->buck_chg_psy = NULL;
+	}
 }
 
 static const struct of_device_id google_ccd_of_match[] = {

@@ -120,7 +120,8 @@ static int data_read(void *d, u64 *val)
 	int ret;
 
 	ret = max77779_pmic_reg_read(info->regmap, info->addr, &rd_val);
-	*val = rd_val;
+	if (ret == 0)
+		*val = rd_val;
 
 	return ret;
 }
@@ -129,8 +130,12 @@ DEFINE_SIMPLE_ATTRIBUTE(data_fops, data_read, data_write, "%llx\n");
 static int dbg_init_fs(struct max77779_pmic_info *info)
 {
 	info->de = debugfs_create_dir("max77779_pmic", 0);
-	if (!info->de)
-		return -EINVAL;
+	if (IS_ERR_OR_NULL(info->de)) {
+		int err = info->de ? PTR_ERR(info->de) : -EINVAL;
+
+		info->de = NULL;
+		return err;
+	}
 
 	debugfs_create_file("addr", 0600, info->de, info, &addr_fops);
 
@@ -155,7 +160,7 @@ static ssize_t registers_dump_show(struct device *dev, struct device_attribute *
 				   char *buf)
 {
 	struct max77779_pmic_info *info = dev_get_drvdata(dev);
-	static u8 *dump;
+	u8 *dump;
 	int ret = 0, offset = 0, i;
 
 	if (!info->regmap) {
@@ -167,6 +172,7 @@ static ssize_t registers_dump_show(struct device *dev, struct device_attribute *
 
 	dump = kzalloc(MAX77779_PMIC_NUM_REGS * sizeof(u8), GFP_KERNEL);
 	if (!dump) {
+		ret = -ENOMEM;
 		dev_err(dev, "[%s]: Failed to allocate mem ret:%d\n", __func__, ret);
 		goto unlock;
 	}
@@ -191,12 +197,13 @@ static ssize_t registers_dump_show(struct device *dev, struct device_attribute *
 		}
 		offset += ret;
 	}
+	ret = offset;
 
 done:
 	kfree(dump);
 unlock:
 	mutex_unlock(&info->reg_dump_lock);
-	return offset;
+	return ret;
 }
 static DEVICE_ATTR_RO(registers_dump);
 
@@ -255,12 +262,17 @@ int max77779_pmic_init(struct max77779_pmic_info *info)
 		return -ENODEV;
 	}
 
-	mfd_add_devices(info->dev, PLATFORM_DEVID_AUTO, max77779_pmic_devs,
-			ARRAY_SIZE(max77779_pmic_devs), NULL, 0, NULL);
+	mutex_init(&info->reg_dump_lock);
+
+	err = mfd_add_devices(info->dev, PLATFORM_DEVID_AUTO, max77779_pmic_devs,
+			      ARRAY_SIZE(max77779_pmic_devs), NULL, 0, NULL);
+	if (err) {
+		dev_err(info->dev, "Failed to add MFD devices (%d)\n", err);
+		return err;
+	}
 
 	dbg_init_fs(info);
 
-	mutex_init(&info->reg_dump_lock);
 	err = device_create_file(info->dev, &dev_attr_registers_dump);
 	if (err != 0)
 		dev_warn(info->dev, "Failed to create registers_dump, ret=%d\n", err);
@@ -271,7 +283,9 @@ EXPORT_SYMBOL_GPL(max77779_pmic_init);
 
 void max77779_pmic_remove(struct max77779_pmic_info *info)
 {
+	device_remove_file(info->dev, &dev_attr_registers_dump);
 	dbg_remove_fs(info);
+	mfd_remove_devices(info->dev);
 }
 EXPORT_SYMBOL_GPL(max77779_pmic_remove);
 

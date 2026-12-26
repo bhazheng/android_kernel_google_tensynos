@@ -39,7 +39,7 @@ static int max77779_max17x0x_i2c_regmap_init(struct maxfg_regmap *regmap, struct
 
 	map = devm_regmap_init_i2c(clnt, regmap_config);
 	if (IS_ERR(map))
-		return IS_ERR_VALUE(map);
+		return PTR_ERR(map);
 
 	if (tag) {
 		regmap->regtags.max = ARRAY_SIZE(max77779_fg);
@@ -67,17 +67,15 @@ static int max77779_fg_i2c_regmap_init(struct max77779_fg_chip *chip, struct i2c
 	ret = max77779_max17x0x_i2c_regmap_init(&chip->regmap, primary,
 						&max77779_fg_regmap_cfg, true);
 	if (ret < 0) {
-		dev_err(chip->dev, "Failed to re-initialize regmap (%ld)\n",
-			IS_ERR_VALUE(chip->regmap.regmap));
+		dev_err(chip->dev, "Failed to re-initialize regmap (%d)\n", ret);
 		return -EINVAL;
 	}
 
 	ret = max77779_max17x0x_i2c_regmap_init(&chip->regmap_debug, chip->secondary,
 					    	&max77779_fg_debug_regmap_cfg, false);
 	if (ret < 0) {
-		dev_err(chip->dev, "Failed to re-initialize debug regmap (%ld)\n",
-			IS_ERR_VALUE(chip->regmap_debug.regmap));
-		return IS_ERR_VALUE(chip->regmap_debug.regmap);
+		dev_err(chip->dev, "Failed to re-initialize debug regmap (%d)\n", ret);
+		return ret;
 	}
 	return 0;
 }
@@ -103,9 +101,8 @@ static int max77779_fg_i2c_probe(struct i2c_client *client)
 	chip->secondary = i2c_new_ancillary_device(client, "ndbg",
 						   MAX77779_FG_NDGB_ADDRESS);
 	if (IS_ERR(chip->secondary)) {
-		dev_err(dev, "Error setting up ancillary i2c bus(%ld)\n",
-			IS_ERR_VALUE(chip->secondary));
 		ret = PTR_ERR(chip->secondary);
+		dev_err(dev, "Error setting up ancillary i2c bus(%d)\n", ret);
 		goto error;
 	}
 	i2c_set_clientdata(chip->secondary, chip);

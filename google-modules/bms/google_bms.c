@@ -232,9 +232,14 @@ static int gbms_read_cccm_limits(struct gbms_chg_profile *profile,
 		return ret;
 	}
 
+	struct device_node *batt_node;
+
+	batt_node = gbms_batt_id_node(node);
 	profile->volt_nb_limits =
-	    of_property_count_elems_of_size(gbms_batt_id_node(node), "google,chg-cv-limits",
+	    of_property_count_elems_of_size(batt_node, "google,chg-cv-limits",
 					    sizeof(u32));
+	if (batt_node != node)
+		of_node_put(batt_node);
 	/* google,chg-cv-limits does not exist in the child_node */
 	if (profile->volt_nb_limits <= 0)
 		profile->volt_nb_limits =
@@ -250,9 +255,12 @@ static int gbms_read_cccm_limits(struct gbms_chg_profile *profile,
 		       GBMS_CHG_VOLT_NB_LIMITS_MAX);
 		return -EINVAL;
 	}
-	ret = of_property_read_u32_array(gbms_batt_id_node(node), "google,chg-cv-limits",
+	batt_node = gbms_batt_id_node(node);
+	ret = of_property_read_u32_array(batt_node, "google,chg-cv-limits",
 					 (u32 *)profile->volt_limits,
 					 profile->volt_nb_limits);
+	if (batt_node != node)
+		of_node_put(batt_node);
 	/* google,chg-cv-limits does not exist in the child_node */
 	if (ret < 0)
 		ret = of_property_read_u32_array(node, "google,chg-cv-limits",
@@ -359,6 +367,9 @@ int gbms_aacr_fade10(const struct gbms_chg_profile *profile, int cycles)
 		cycle_s = profile->aacr_reference_cycles[idx - 1];
 		fade_s = profile->aacr_reference_fade10[idx - 1];
 	}
+
+	if (cycle_f == cycle_s)
+		return fade_f;
 
 	return (cycles - cycle_s) * (fade_f - fade_s) / (cycle_f - cycle_s) + fade_s;
 }
@@ -683,17 +694,23 @@ int gbms_update_chg_profile_from_aact(struct gbms_chg_profile *profile)
 	u32 temp_size = sizeof(s32) * profile->aact_temp_nb_limits;
 	u32 volt_size = sizeof(s32) * profile->aact_volt_nb_limits;
 
+	if (!profile->aact_cccm_limits || profile->aact_temp_nb_limits <= 1 ||
+	    profile->aact_volt_nb_limits <= 0 || profile->aact_nb_limits <= 0)
+		return -EINVAL;
+
 	cccm_array_size = (profile->aact_temp_nb_limits - 1)
 			  * profile->aact_volt_nb_limits
 			  * profile->aact_nb_limits;
 	mem_size = sizeof(s32) * cccm_array_size;
 
-	profile->cccm_limits = kzalloc(mem_size, GFP_KERNEL);
-	if (!profile->cccm_limits)
+	u32 *limits = kmemdup(profile->aact_cccm_limits, mem_size, GFP_KERNEL);
+	if (!limits)
 		return -ENOMEM;
 
+	kfree(profile->cccm_limits);
+	profile->cccm_limits = limits;
+
 	/* copy aact_profile back to charge_profile */
-	memcpy(profile->cccm_limits, profile->aact_cccm_limits, mem_size);
 	memcpy(profile->temp_limits, profile->aact_temp_limits, temp_size);
 	memcpy(profile->volt_limits, profile->aact_volt_limits, volt_size);
 	profile->temp_nb_limits = profile->aact_temp_nb_limits;
@@ -768,6 +785,9 @@ int gbms_msc_round_fv_uv(const struct gbms_chg_profile *profile,
 
 	if (fv_max != 0 && fv_uv > fv_max)
 		fv_uv = fv_max;
+
+	if (profile->fv_uv_resolution == 0)
+		return fv_uv;
 
 	fv_uv += profile->fv_uv_resolution / 2;
 	result = fv_uv - (fv_uv % profile->fv_uv_resolution);
@@ -973,7 +993,8 @@ int gbms_cycle_count_cstr_bc(char *buf, size_t size,
 
 	for (i = 0; i < bcnt; i++)
 		len += scnprintf(buf + len, size - len, "%d ", ccount[i]);
-	buf[len - 1] = '\n';
+	if (len > 0)
+		buf[len - 1] = '\n';
 
 	return len;
 }
@@ -995,7 +1016,7 @@ int gbms_cycle_count_sscan_bc(u16 *ccount, int bcnt, const char *buff)
 		return -EINVAL;
 
 	for (i = 0; i < bcnt ; i++)
-		if (val[i] >= 0 && val[i] < U16_MAX)
+		if (val[i] >= 0 && val[i] <= U16_MAX)
 			ccount[i] = val[i];
 
 	return 0;
@@ -1083,16 +1104,18 @@ EXPORT_SYMBOL_GPL(gbms_get_property);
 void gbms_logbuffer_prlog(struct logbuffer *log, int level, int debug_no_logbuffer,
 			  int debug_printk_prlog, const char *f, ...)
 {
-	va_list args;
+	va_list args, args2;
 
 	va_start(args, f);
+	va_copy(args2, args);
 
 	if (!debug_no_logbuffer)
 		logbuffer_vlog(log, f, args);
 
 	if (level <= debug_printk_prlog)
-		vprintk(f, args);
+		vprintk(f, args2);
 
+	va_end(args2);
 	va_end(args);
 }
 EXPORT_SYMBOL_GPL(gbms_logbuffer_prlog);
@@ -1101,12 +1124,13 @@ void gbms_logbuffer_devlog(struct logbuffer *log, struct device *dev, int level,
 			  int debug_printk_prlog, const char *f, ...)
 {
 	struct va_format vaf;
-	va_list args;
+	va_list args, args2;
 
 	va_start(args, f);
+	va_copy(args2, args);
 
 	vaf.fmt = f;
-	vaf.va = &args;
+	vaf.va = &args2;
 
 	if (!debug_no_logbuffer)
 		logbuffer_vlog(log, f, args);
@@ -1114,6 +1138,7 @@ void gbms_logbuffer_devlog(struct logbuffer *log, struct device *dev, int level,
 	if (level <= debug_printk_prlog)
 		dev_printk_emit(level, dev, "%s %s: %pV", dev_driver_string(dev), dev_name(dev), &vaf);
 
+	va_end(args2);
 	va_end(args);
 }
 EXPORT_SYMBOL_GPL(gbms_logbuffer_devlog);
@@ -1296,9 +1321,13 @@ void gbms_log_cstr_handler(struct logbuffer *log, char *buf, int len)
 	int i, j = 0;
 	char tmp[LOG_BUFFER_ENTRY_SIZE];
 
-	buf[len] = '\n';
+	if (!log || !buf || len <= 0)
+		return;
+
 	for (i = 0; i <= len; i++) {
-		if (buf[i] == '\n') {
+		char ch = (i == len) ? '\n' : buf[i];
+
+		if (ch == '\n') {
 			tmp[j] = '\0';
 			/* skip first blank line */
 			if (i != 0)
@@ -1310,7 +1339,7 @@ void gbms_log_cstr_handler(struct logbuffer *log, char *buf, int len)
 			i--;
 			j = 0;
 		} else {
-			tmp[j] = buf[i];
+			tmp[j] = ch;
 			j++;
 		}
 	}

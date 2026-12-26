@@ -197,6 +197,7 @@ struct max77779_fwupdate {
 
 	struct wakeup_source *fwupdate_wake_lock;
 	struct mutex status_lock;
+	struct mutex debug_image_lock;
 
 	struct max77779_fwupdate_stats stats;
 
@@ -309,6 +310,7 @@ static int max77779_fwupdate_init(struct max77779_fwupdate *fwu)
 	fwu->debug_image.size = 0;
 
 	mutex_init(&fwu->status_lock);
+	mutex_init(&fwu->debug_image_lock);
 
 	fwu->pmic = max77779_get_dev(fwu->dev, MAX77779_PMIC_OF_NAME);
 	if (!fwu->pmic) {
@@ -340,6 +342,7 @@ static int max77779_fwupdate_init(struct max77779_fwupdate *fwu)
 			return -ENXIO;
 
 		fwu->batt = of_find_device_by_node(dn);
+		of_node_put(dn);
 		if (!fwu->batt)
 			return -EPROBE_DEFER;
 	}
@@ -366,6 +369,10 @@ static int max77779_fwupdate_init(struct max77779_fwupdate *fwu)
 		val = PTR_ERR(fwu->lb);
 		dev_err(dev, "failed to obtain logbuffer, ret=%d\n", val);
 		fwu->lb = NULL;
+		if (fwu->batt) {
+			put_device(&fwu->batt->dev);
+			fwu->batt = NULL;
+		}
 		return val;
 	}
 
@@ -545,7 +552,7 @@ static int max77779_get_firmware_version(struct max77779_fwupdate *fwu,
 					 struct max77779_version_info *ver)
 {
 	int ret;
-	uint8_t major, minor;
+	uint8_t major = 0, minor = 0;
 
 	ret = max77779_external_pmic_reg_read(fwu->pmic, MAX77779_PMIC_RISCV_FW_REV, &major);
 	if (ret) {
@@ -818,6 +825,11 @@ static int max77779_fwl_prepare(struct max77779_fwupdate *fwu,
 
 	dev_info(fwu->dev, "prepare firmware update (image size: %d)\n", size);
 
+	if (size < MAX77779_FW_IMG_SZ_HEADER + 3 * MAX77779_FW_IMG_SZ_PACKET) {
+		dev_err(fwu->dev, "image too small (size: %u)\n", size);
+		return -EINVAL;
+	}
+
 	data_frame_size = MAX77779_GET_DATA_FRAME_SIZE(size);
 	if (data_frame_size % MAX77779_FW_IMG_SZ_PACKET) {
 		dev_err(fwu->dev, "incorrect image size (data section size: %zu)\n",
@@ -999,10 +1011,14 @@ static void max77779_fwl_cleanup(struct max77779_fwupdate *fwu)
 
 	dev_info(fwu->dev, "max77779_fwl_cleanup\n");
 
-	if (fwu->zero_filled_buffer)
+	if (fwu->zero_filled_buffer) {
 		kfree(fwu->zero_filled_buffer);
-	if (fwu->scratch_buffer)
+		fwu->zero_filled_buffer = NULL;
+	}
+	if (fwu->scratch_buffer) {
 		kfree(fwu->scratch_buffer);
+		fwu->scratch_buffer = NULL;
+	}
 
 	ret = max77779_fg_enable_firmware_update(fwu->fg, false);
 	if (ret)
@@ -1076,7 +1092,8 @@ static inline int perform_firmware_update(struct max77779_fwupdate *fwu, const c
 		goto perform_firmware_update_cleanup;
 	}
 
-	if (max77779_fwl_poll_complete(fwu) != 0)
+	ret = max77779_fwl_poll_complete(fwu);
+	if (ret != 0)
 		err_code = FWU_MAX77779_ERR_POST_STATUS_CHECK;
 
 perform_firmware_update_cleanup:
@@ -1108,7 +1125,8 @@ perform_firmware_update_cleanup:
 			     "0x%04X %X %X %X %X %X %X %X %X %llX %X %X",
 			     MONITOR_TAG_FU, FWU_MSG_TYPE_UPDATE_END, FWU_MSG_CATEGORY_MAX77779,
 			     fwu->v_cur.major, fwu->v_cur.minor,
-			     data[MAX77779_OFFSET_VER_MAJOR], data[MAX77779_OFFSET_VER_MINOR],
+			     count > MAX77779_OFFSET_VER_MAJOR ? data[MAX77779_OFFSET_VER_MAJOR] : 0,
+			     count > MAX77779_OFFSET_VER_MINOR ? data[MAX77779_OFFSET_VER_MINOR] : 0,
 			     err_code, fwu->stats.count, ktime_get_real_seconds(),
 			     fwu->stats.success, fwu->stats.fail);
 
@@ -1134,6 +1152,12 @@ static void firmware_update_work(struct work_struct* work)
 	ret = request_firmware(&fw_data, fwu->fw_name, fwu->dev);
 	if (ret) {
 		dev_warn(fwu->dev, "fails on request_firmware %d\n", ret);
+		goto firmware_update_work_cleanup;
+	}
+
+	if (fw_data->size < MAX77779_FW_IMG_SZ_HEADER + 3 * MAX77779_FW_IMG_SZ_PACKET) {
+		dev_err(fwu->dev, "firmware image too small (%zu)\n", fw_data->size);
+		ret = -EINVAL;
 		goto firmware_update_work_cleanup;
 	}
 
@@ -1163,6 +1187,9 @@ static inline bool max77779_can_charge(struct device* chg)
 	struct max77779_chgr_data *data = dev_get_drvdata(chg);
 	int ret;
 	uint8_t chg_detail;
+
+	if (!data)
+		return false;
 
 	ret = max77779_external_chg_reg_read(chg, MAX77779_CHG_DETAILS_00, &chg_detail);
 	if (ret)
@@ -1207,6 +1234,18 @@ static ssize_t trigger_update_firmware(struct device *dev,
 			"(optional)\n");
 		return -EINVAL;
 	}
+
+	if (target_ver < 0 || target_ver > 0xFFFF) {
+		dev_err(fwu->dev, "target_ver %d out of range\n", target_ver);
+		return -EINVAL;
+	}
+
+	mutex_lock(&fwu->status_lock);
+	if (fwu->running_update) {
+		mutex_unlock(&fwu->status_lock);
+		return -EBUSY;
+	}
+	mutex_unlock(&fwu->status_lock);
 
 	if (!bypass_check) {
 		/* check chgin/wcin */
@@ -1333,7 +1372,7 @@ static ssize_t chip_reset_store(struct device *dev, struct device_attribute *att
 	if (!fwu)
 		return -EAGAIN;
 
-	if (kstrtobool(buf, &trigger) && !trigger)
+	if (kstrtobool(buf, &trigger) || !trigger)
 		return -EINVAL;
 
 	mutex_lock(&fwu->status_lock);
@@ -1413,26 +1452,28 @@ static int debug_update_firmware_loading(void *data, u64 val)
 	if (!fwu)
 		return -EAGAIN;
 
+	mutex_lock(&fwu->debug_image_lock);
 	if (val) {
 		if (!fwu->debug_image.data)
 			fwu->debug_image.data = kzalloc(FW_UPDATE_MAXIMUM_PAGE_SIZE, GFP_KERNEL);
 
-		if (!fwu->debug_image.data)
+		if (!fwu->debug_image.data) {
+			mutex_unlock(&fwu->debug_image_lock);
 			return -ENOMEM;
+		}
 
 		fwu->debug_image.size = 0;
 	} else {
-		if (fwu->debug_image.size > 0)
+		if (fwu->debug_image.data && fwu->debug_image.size > 0)
 			ret = perform_firmware_update(fwu, fwu->debug_image.data, fwu->debug_image.size);
 
-		if (fwu->debug_image.data) {
-			kfree(fwu->debug_image.data);
-			fwu->debug_image.data = NULL;
-			fwu->debug_image.size = 0;
-		}
+		kfree(fwu->debug_image.data);
+		fwu->debug_image.data = NULL;
+		fwu->debug_image.size = 0;
 	}
 
 	fwu->can_update = (val != 0);
+	mutex_unlock(&fwu->debug_image_lock);
 
 	return ret;
 }
@@ -1451,11 +1492,16 @@ static ssize_t debug_update_firmware_data(struct file *filp, const char __user *
 	if (!fwu)
 		return -EAGAIN;
 
-	if (!fwu->debug_image.data)
+	mutex_lock(&fwu->debug_image_lock);
+	if (!fwu->debug_image.data || fwu->debug_image.size < 0) {
+		mutex_unlock(&fwu->debug_image_lock);
 		return -EINVAL;
+	}
 
-	if ((FW_UPDATE_MAXIMUM_PAGE_SIZE - fwu->debug_image.size) < count)
+	if ((FW_UPDATE_MAXIMUM_PAGE_SIZE - fwu->debug_image.size) < count) {
+		mutex_unlock(&fwu->debug_image_lock);
 		return -EFBIG;
+	}
 
 	ret = simple_write_to_buffer(fwu->debug_image.data, FW_UPDATE_MAXIMUM_PAGE_SIZE, ppos,
 				     user_buf, count);
@@ -1464,6 +1510,7 @@ static ssize_t debug_update_firmware_data(struct file *filp, const char __user *
 		fwu->debug_image.size += ret;
 	else
 		fwu->debug_image.size = -EINVAL;
+	mutex_unlock(&fwu->debug_image_lock);
 
 	return ret;
 }
@@ -1537,11 +1584,11 @@ static int max77779_fwupdate_probe(struct platform_device *pdev)
 	}
 
 	de = debugfs_create_dir("max77779_fwupdate", 0);
-	if (!de)
+	if (IS_ERR_OR_NULL(de))
 		return 0;
 
-	debugfs_create_file("loading", 0400, de, fwu, &debug_update_firmware_loading_fops);
-	debugfs_create_file("data", 0444, de, fwu, &debug_update_firmware_data_fops);
+	debugfs_create_file("loading", 0200, de, fwu, &debug_update_firmware_loading_fops);
+	debugfs_create_file("data", 0200, de, fwu, &debug_update_firmware_data_fops);
 
 	fwu->de = de;
 
@@ -1562,21 +1609,40 @@ static void max77779_fwupdate_remove(struct platform_device *pdev)
 	if (!fwu)
 		return;
 
+	device_remove_file(fwu->dev, &dev_attr_update_firmware);
+	device_remove_file(fwu->dev, &dev_attr_enable_update);
+	device_remove_file(fwu->dev, &dev_attr_update_status);
+	device_remove_file(fwu->dev, &dev_attr_chip_reset);
+	device_remove_file(fwu->dev, &dev_attr_update_stats);
+
+	if (fwu->de) {
+		debugfs_remove_recursive(fwu->de);
+		fwu->de = NULL;
+	}
+
+	cancel_delayed_work_sync(&fwu->update_work);
+
+	mutex_destroy(&fwu->debug_image_lock);
+	mutex_destroy(&fwu->status_lock);
+
 	if (fwu->lb) {
 		logbuffer_unregister(fwu->lb);
 		fwu->lb = NULL;
 	}
 
-	mutex_destroy(&fwu->status_lock);
-
-	if (fwu->debug_image.data)
-		kfree(fwu->debug_image.data);
-
-	if (fwu->fwupdate_wake_lock)
+	if (fwu->fwupdate_wake_lock) {
 		wakeup_source_unregister(fwu->fwupdate_wake_lock);
+		fwu->fwupdate_wake_lock = NULL;
+	}
 
-	if (fwu->de)
-		debugfs_remove(fwu->de);
+	kfree(fwu->debug_image.data);
+	fwu->debug_image.data = NULL;
+	fwu->debug_image.size = 0;
+
+	if (fwu->batt) {
+		put_device(&fwu->batt->dev);
+		fwu->batt = NULL;
+	}
 }
 
 static const struct of_device_id max77779_fwupdate_of_match[] = {

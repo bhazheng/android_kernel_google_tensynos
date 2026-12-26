@@ -1707,7 +1707,7 @@ static int max77779_dcicl_callback(struct gvotable_election *el,
 
 	/* will trigger a CHARGER_MODE callback */
 	gvotable_cast_bool_vote(data->wlc_spoof_votable, "WLC",
-				suspend && (strcmp(reason, REASON_MDIS) == 0));
+				suspend && reason && (strcmp(reason, REASON_MDIS) == 0));
 
 	ret = max77779_wcin_input_suspend(data, suspend, "DC_ICL");
 	if (ret < 0)
@@ -1978,9 +1978,11 @@ static int max77779_current_check_mode(struct max77779_chgr_data *data)
 /* current is valid only when charger mode is one of the following */
 static bool max77779_current_check_chgin_mode(struct max77779_chgr_data *data)
 {
-	u8 reg;
+	int reg;
 
 	reg = max77779_current_check_mode(data);
+	if (reg < 0)
+		return false;
 
 	return reg == 1 || reg == 4 || reg == 5 || reg == 6 || reg == 7 || reg == 0xc || reg == 0xd;
 }
@@ -1988,9 +1990,11 @@ static bool max77779_current_check_chgin_mode(struct max77779_chgr_data *data)
 /* current is valid only when charger mode is one of the following */
 static bool max77779_current_check_wcin_mode(struct max77779_chgr_data *data)
 {
-	u8 reg;
+	int reg;
 
 	reg = max77779_current_check_mode(data);
+	if (reg < 0)
+		return false;
 
 	return reg == 0x4 || reg == 0x5 || reg == 0xe || reg == 0xf;
 }
@@ -2515,7 +2519,8 @@ static int max77779_psy_set_property(struct power_supply *psy,
 		   && (!mode || mode == MAX77779_CHGR_MODE_BUCK_ON))
 		   || pval->intval != data->cc_max) {
 			ret = max77779_set_charger_current_max_ua(data, pval->intval);
-			data->cc_max = pval->intval;
+			if (ret == 0)
+				data->cc_max = pval->intval;
 			pr_debug("%s: charge_current=%d (%d)\n",
 				 __func__, pval->intval, ret);
 		   }
@@ -2715,6 +2720,8 @@ static int max77779_gbms_psy_get_property(struct power_supply *psy,
 		rc = max77779_get_chg_chgr_state(data, &chg_state);
 		if (rc == 0)
 			pval->int64val = chg_state.v;
+		else
+			ret = rc;
 		break;
 	case GBMS_PROP_INPUT_CURRENT_LIMITED:
 		pval->prop.intval = max77779_is_limited(data);
@@ -3058,7 +3065,7 @@ static ssize_t registers_dump_show(struct device *dev, struct device_attribute *
 				   char *buf)
 {
 	struct max77779_chgr_data *data = dev_get_drvdata(dev);
-	static u8 *dump;
+	u8 *dump;
 	int ret = 0, offset = 0, i;
 
 	if (!data->regmap) {
@@ -3070,6 +3077,7 @@ static ssize_t registers_dump_show(struct device *dev, struct device_attribute *
 
 	dump = kzalloc(MAX77779_CHG_NUM_REGS * sizeof(u8), GFP_KERNEL);
 	if (!dump) {
+		ret = -ENOMEM;
 		dev_err(dev, "[%s]: Failed to allocate mem ret:%d\n", __func__, ret);
 		goto unlock;
 	}
@@ -3094,12 +3102,13 @@ static ssize_t registers_dump_show(struct device *dev, struct device_attribute *
 		}
 		offset += ret;
 	}
+	ret = offset;
 
 done:
 	kfree(dump);
 unlock:
 	mutex_unlock(&data->reg_dump_lock);
-	return offset;
+	return ret;
 }
 static DEVICE_ATTR_RO(registers_dump);
 
@@ -3395,7 +3404,8 @@ static int max77779_setup_votables(struct max77779_chgr_data *data)
 					max77779_mode_callback,
 					data);
 	if (IS_ERR_OR_NULL(data->mode_votable)) {
-		ret = PTR_ERR(data->mode_votable);
+		ret = data->mode_votable ? PTR_ERR(data->mode_votable) : -ENOMEM;
+		data->mode_votable = NULL;
 		dev_err(data->dev, "no mode votable (%d)\n", ret);
 		return ret;
 	}
@@ -3411,9 +3421,10 @@ static int max77779_setup_votables(struct max77779_chgr_data *data)
 					     max77779_dc_suspend_vote_callback,
 					     data);
 	if (IS_ERR_OR_NULL(data->dc_suspend_votable)) {
-		ret = PTR_ERR(data->dc_suspend_votable);
+		ret = data->dc_suspend_votable ? PTR_ERR(data->dc_suspend_votable) : -ENOMEM;
+		data->dc_suspend_votable = NULL;
 		dev_err(data->dev, "no dc_suspend votable (%d)\n", ret);
-		return ret;
+		goto err_mode;
 	}
 
 	gvotable_set_vote2str(data->dc_suspend_votable, gvotable_v2s_int);
@@ -3424,9 +3435,10 @@ static int max77779_setup_votables(struct max77779_chgr_data *data)
 					     max77779_dcicl_callback,
 					     data);
 	if (IS_ERR_OR_NULL(data->dc_icl_votable)) {
-		ret = PTR_ERR(data->dc_icl_votable);
+		ret = data->dc_icl_votable ? PTR_ERR(data->dc_icl_votable) : -ENOMEM;
+		data->dc_icl_votable = NULL;
 		dev_err(data->dev, "no dc_icl votable (%d)\n", ret);
-		return ret;
+		goto err_dc_suspend;
 	}
 
 	gvotable_set_vote2str(data->dc_icl_votable, gvotable_v2s_uint);
@@ -3439,15 +3451,27 @@ static int max77779_setup_votables(struct max77779_chgr_data *data)
 					      max77779_wlc_spoof_callback,
 					      data);
 	if (IS_ERR_OR_NULL(data->wlc_spoof_votable)) {
-		ret = PTR_ERR(data->wlc_spoof_votable);
+		ret = data->wlc_spoof_votable ? PTR_ERR(data->wlc_spoof_votable) : -ENOMEM;
+		data->wlc_spoof_votable = NULL;
 		dev_err(data->dev, "no wlc_spoof votable (%d)\n", ret);
-		return ret;
+		goto err_dc_icl;
 	}
 
 	gvotable_set_vote2str(data->wlc_spoof_votable, gvotable_v2s_int);
 	gvotable_election_set_name(data->wlc_spoof_votable, "WLC_SPOOF");
 
 	return 0;
+
+err_dc_icl:
+	gvotable_destroy_election(data->dc_icl_votable);
+	data->dc_icl_votable = NULL;
+err_dc_suspend:
+	gvotable_destroy_election(data->dc_suspend_votable);
+	data->dc_suspend_votable = NULL;
+err_mode:
+	gvotable_destroy_election(data->mode_votable);
+	data->mode_votable = NULL;
+	return ret;
 }
 
 /* CHG_INT Interrupts */
@@ -3653,6 +3677,9 @@ int max77779_charger_init(struct max77779_chgr_data *data)
 	if (ret == 0)
 		max77779_psy_desc.psy_dsc.name = devm_kstrdup(dev, tmp, GFP_KERNEL);
 
+	/* Init delayed work before registering psy or setting init_complete. */
+	INIT_DELAYED_WORK(&data->mode_rerun_work, max77779_mode_rerun_work);
+
 	chgr_psy_cfg.drv_data = data;
 	chgr_psy_cfg.supplied_to = NULL;
 	chgr_psy_cfg.num_supplicants = 0;
@@ -3742,12 +3769,12 @@ int max77779_charger_init(struct max77779_chgr_data *data)
 	data->gpio.fwnode = of_fwnode_handle(dn);
 
 	ret = devm_gpiochip_add_data(dev, &data->gpio, data);
+	of_node_put(dn);
 	dev_dbg(dev, "%d GPIOs registered ret: %d\n", data->gpio.ngpio, ret);
 #endif
 
 	/* CHARGER_MODE needs this (initialized to -EPROBE_DEFER) */
 	gs201_setup_usecases(&data->uc_data, NULL);
-	INIT_DELAYED_WORK(&data->mode_rerun_work, max77779_mode_rerun_work);
 
 	/* other drivers (ex tcpci) need this. */
 	ret = max77779_setup_votables(data);
@@ -3804,11 +3831,56 @@ EXPORT_SYMBOL_GPL(max77779_charger_init);
 
 void max77779_charger_remove(struct max77779_chgr_data *data)
 {
-	if (data->de)
-		debugfs_remove(data->de);
-	disable_irq_wake(data->irq_int);
+	if (data->irq_int)
+		disable_irq_wake(data->irq_int);
 	device_init_wakeup(data->dev, false);
-	wakeup_source_unregister(data->usecase_wake_lock);
+
+	if (data->de) {
+		debugfs_remove_recursive(data->de);
+		data->de = NULL;
+	}
+	device_remove_file(data->dev, &dev_attr_fship_dtls);
+	device_remove_file(data->dev, &dev_attr_registers_dump);
+
+	cancel_delayed_work_sync(&data->cop_enable_work);
+	cancel_delayed_work_sync(&data->wcin_inlim_work);
+	cancel_delayed_work_sync(&data->mode_rerun_work);
+
+	if (data->wlc_spoof_votable) {
+		gvotable_destroy_election(data->wlc_spoof_votable);
+		data->wlc_spoof_votable = NULL;
+	}
+	if (data->dc_icl_votable) {
+		gvotable_destroy_election(data->dc_icl_votable);
+		data->dc_icl_votable = NULL;
+	}
+	if (data->dc_suspend_votable) {
+		gvotable_destroy_election(data->dc_suspend_votable);
+		data->dc_suspend_votable = NULL;
+	}
+	if (data->mode_votable) {
+		gvotable_destroy_election(data->mode_votable);
+		data->mode_votable = NULL;
+	}
+
+	if (data->domain) {
+		irq_domain_remove(data->domain);
+		data->domain = NULL;
+	}
+
+	if (data->fg_psy) {
+		power_supply_put(data->fg_psy);
+		data->fg_psy = NULL;
+	}
+	if (data->wlc_psy) {
+		power_supply_put(data->wlc_psy);
+		data->wlc_psy = NULL;
+	}
+
+	if (data->usecase_wake_lock) {
+		wakeup_source_unregister(data->usecase_wake_lock);
+		data->usecase_wake_lock = NULL;
+	}
 }
 EXPORT_SYMBOL_GPL(max77779_charger_remove);
 

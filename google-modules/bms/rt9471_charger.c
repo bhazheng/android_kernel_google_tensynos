@@ -179,6 +179,7 @@ struct rt9471_chip {
 	u32 intr_gpio;
 	u32 ceb_gpio;
 	int irq;
+	bool irq_wake_enabled;
 	u8 irq_mask[RT9471_IRQIDX_MAX];
 	struct work_struct init_work;
 	atomic_t vbus_gd;
@@ -1352,6 +1353,8 @@ static int rt9471_register_irq(struct rt9471_chip *chip)
 	ret = enable_irq_wake(chip->irq);
 	if (ret)
 		dev_err(chip->dev, "Error enabling irq wake ret:%d\n", ret);
+	else
+		chip->irq_wake_enabled = true;
 
 	return 0;
 }
@@ -1425,8 +1428,10 @@ static int rt9471_parse_dt(struct rt9471_chip *chip)
 	}
 
 	desc = devm_kzalloc(chip->dev, sizeof(*desc), GFP_KERNEL);
-	if (!desc)
-		return -ENOMEM;
+	if (!desc) {
+		ret = -ENOMEM;
+		goto out_put_np;
+	}
 	memcpy(desc, &rt9471_default_desc, sizeof(*desc));
 
 	if (of_property_read_string(np, "charger_name", &desc->chg_name) < 0)
@@ -1435,19 +1440,21 @@ static int rt9471_parse_dt(struct rt9471_chip *chip)
 
 	ret = of_get_named_gpio(parent_np, "rt,intr_gpio", 0);
 	if (ret < 0)
-		return ret;
+		goto out_put_np;
 	chip->intr_gpio = ret;
 	ret = of_get_named_gpio(parent_np, "rt,ceb_gpio", 0);
 	if (ret < 0)
-		return ret;
+		goto out_put_np;
 	chip->ceb_gpio = ret;
 	dev_info(chip->dev, "%s intr_gpio %u\n", __func__, chip->intr_gpio);
 
 	/* ceb gpio */
 	len = strlen(desc->chg_name);
 	ceb_name = devm_kzalloc(chip->dev, len + 10, GFP_KERNEL);
-	if (!ceb_name)
-		return -ENOMEM;
+	if (!ceb_name) {
+		ret = -ENOMEM;
+		goto out_put_np;
+	}
 	snprintf(ceb_name,  len + 10, "%s-ceb-gpio", desc->chg_name);
 	of_property_read_u32(parent_np, "google,rt-en-value",
 			     &chip->rten_gpio_default);
@@ -1458,7 +1465,7 @@ static int rt9471_parse_dt(struct rt9471_chip *chip)
 	if (ret < 0) {
 		dev_notice(chip->dev, "%s gpio request fail(%d)\n",
 				      __func__, ret);
-		return ret;
+		goto out_put_np;
 	}
 
 	/* Charger parameter */
@@ -1512,10 +1519,13 @@ static int rt9471_parse_dt(struct rt9471_chip *chip)
 			rt9471_irq_unmask(chip, irqnum);
 	}
 
+	of_node_put(np);
 	return 0;
-}
 
-static int rt9471_sw_workaround(struct rt9471_chip *chip)
+out_put_np:
+	of_node_put(np);
+	return ret;
+}
 {
 	int ret;
 	u8 regval;
@@ -1875,7 +1885,7 @@ static int rt9471_psy_get_property(struct power_supply *psy,
 			break;
 		case RT9471_ICSTAT_CHGFAULT:
 		default:
-			val->intval = POWER_SUPPLY_STATUS_UNKNOWN;
+			val->intval = POWER_SUPPLY_CHARGE_TYPE_UNKNOWN;
 			break;
 		}
 		break;
@@ -1897,7 +1907,7 @@ static int rt9471_psy_get_property(struct power_supply *psy,
 			break;
 		case RT9471_ICSTAT_CHGFAULT:
 		default:
-			val->intval = POWER_SUPPLY_STATUS_UNKNOWN;
+			val->intval = POWER_SUPPLY_CHARGE_TYPE_UNKNOWN;
 			break;
 		}
 		break;
@@ -2107,6 +2117,7 @@ static int rt9471_probe(struct i2c_client *client)
 		chip->gpio.fwnode = of_fwnode_handle(dn);
 
 		ret = devm_gpiochip_add_data(chip->dev, &chip->gpio, chip);
+		of_node_put(dn);
 		dev_info(chip->dev, "%d GPIOs registered ret:%d\n",
 			 chip->gpio.ngpio, ret);
 	}
@@ -2120,7 +2131,6 @@ static int rt9471_probe(struct i2c_client *client)
 
 err_init_irq:
 err_register_irq:
-	power_supply_unregister(chip->psy);
 err_psy:
 err_init:
 err_register_rm:
@@ -2129,7 +2139,6 @@ err_nodev:
 	mutex_destroy(&chip->io_lock);
 	mutex_destroy(&chip->bc12_lock);
 	mutex_destroy(&chip->hidden_mode_lock);
-	devm_kfree(chip->dev, chip);
 	return ret;
 }
 
@@ -2147,8 +2156,16 @@ static void rt9471_remove(struct i2c_client *client)
 	struct rt9471_chip *chip = i2c_get_clientdata(client);
 
 	dev_info(chip->dev, "%s\n", __func__);
-	disable_irq(chip->irq);
-	disable_irq_wake(chip->irq);
+	device_remove_file(chip->dev, &dev_attr_registers_dump);
+	if (chip->irq_wake_enabled) {
+		disable_irq_wake(chip->irq);
+		chip->irq_wake_enabled = false;
+	}
+	device_init_wakeup(chip->dev, false);
+	if (chip->irq > 0)
+		disable_irq(chip->irq);
+	cancel_work_sync(&chip->init_work);
+	cancel_delayed_work_sync(&chip->buck_dwork);
 	mutex_destroy(&chip->io_lock);
 	mutex_destroy(&chip->bc12_lock);
 	mutex_destroy(&chip->hidden_mode_lock);

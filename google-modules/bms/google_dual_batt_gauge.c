@@ -111,6 +111,7 @@ struct dual_fg_drv {
 	ktime_t last_update;
 
 	struct seq_soc_drop_wa seq_wa;
+	struct dentry *de;
 };
 
 static int gdbatt_resume_check(struct dual_fg_drv *dual_fg_drv) {
@@ -345,7 +346,8 @@ static void gdbatt_select_cc_max(struct dual_fg_drv *dual_fg_drv)
 {
 	struct gbms_chg_profile *profile = &dual_fg_drv->chg_profile;
 	int base_temp, sec_temp, base_vbatt, sec_vbatt, dual_vbatt;
-	int base_temp_idx, sec_temp_idx, base_vbatt_idx, sec_vbatt_idx, temp_idx, vbatt_idx;
+	int base_temp_idx, sec_temp_idx, base_vbatt_idx, sec_vbatt_idx;
+	int temp_idx = 0, vbatt_idx = 0;
 	int base_cc_max, sec_cc_max, cc_max;
 	struct power_supply *base_psy = dual_fg_drv->first_fg_psy;
 	struct power_supply *sec_psy = dual_fg_drv->second_fg_psy;
@@ -992,7 +994,7 @@ static int gdbatt_init_pack_chg_profile(struct gbms_chg_profile *pack_profile,
 
 static int gdbatt_init_chg_profile(struct dual_fg_drv *dual_fg_drv)
 {
-	struct device_node *node = of_find_node_by_name(NULL, "google,battery");
+	struct device_node *node;
 	struct device_node *dual_fg_node = dual_fg_drv->device->of_node;
 	struct gbms_chg_profile *profile = &dual_fg_drv->chg_profile;
 	int ret = 0;
@@ -1000,9 +1002,15 @@ static int gdbatt_init_chg_profile(struct dual_fg_drv *dual_fg_drv)
 	if (profile->cccm_limits)
 		return 0;
 
-	ret = gbms_init_chg_profile(profile, node);
-	if (ret < 0)
+	node = of_find_node_by_name(NULL, "google,battery");
+	if (!node)
 		return -EINVAL;
+
+	ret = gbms_init_chg_profile(profile, node);
+	if (ret < 0) {
+		ret = -EINVAL;
+		goto out_put_node;
+	}
 
 	ret = of_property_read_u32(node, "google,chg-battery-capacity",
 				   &dual_fg_drv->battery_capacity);
@@ -1023,12 +1031,12 @@ static int gdbatt_init_chg_profile(struct dual_fg_drv *dual_fg_drv)
 	ret = gdbatt_init_pack_chg_profile(&dual_fg_drv->base_profile, dual_fg_node, profile,
 					   dual_fg_drv->base_capacity);
 	if (ret < 0)
-		return ret;
+		goto out_put_node;
 	ret = gdbatt_init_pack_chg_profile(&dual_fg_drv->sec_profile, dual_fg_node, profile,
 					   dual_fg_drv->sec_capacity);
-	if (ret < 0)
-		return ret;
 
+out_put_node:
+	of_node_put(node);
 	return ret;
 }
 
@@ -1084,6 +1092,7 @@ static void google_dual_batt_gauge_init_work(struct work_struct *work)
 			goto retry_init_work;
 		if (err == 0 && val.intval == 0) {
 			dev_info(dual_fg_drv->device, "First battery not PRESENT\n");
+			power_supply_put(first_fg_psy);
 			dual_fg_drv->first_fg_psy_name = NULL;
 			dual_fg_drv->first_fg_psy = NULL;
 		}
@@ -1106,6 +1115,7 @@ static void google_dual_batt_gauge_init_work(struct work_struct *work)
 			goto retry_init_work;
 		if (err == 0 && val.intval == 0) {
 			dev_info(dual_fg_drv->device, "Second battery not PRESENT\n");
+			power_supply_put(second_fg_psy);
 			dual_fg_drv->second_fg_psy_name = NULL;
 			dual_fg_drv->second_fg_psy = NULL;
 		}
@@ -1194,7 +1204,9 @@ static int google_dual_batt_init_sysfs(struct dual_fg_drv *dual_fg_drv)
 	de = debugfs_create_dir("google_dual_batt", 0);
 	if (IS_ERR_OR_NULL(de)) {
 		dev_err(dual_fg_drv->device, "Couldn't create debugfs, (%ld)\n", PTR_ERR(de));
+		dual_fg_drv->de = NULL;
 	} else {
+		dual_fg_drv->de = de;
 		debugfs_create_u32("debug_level", 0644, de, &debug_printk_prlog);
 		debugfs_create_u32("seq_report_soc_type", 0644, de, &wa->report_soc_type);
 		debugfs_create_u32("seq_soc_limit", 0644, de, &wa->seq_fg_soc_limit);
@@ -1265,12 +1277,10 @@ static int google_dual_batt_gauge_probe(struct platform_device *pdev)
 						   &gdbatt_psy_desc.psy_dsc, &psy_cfg);
 	if (IS_ERR(dual_fg_drv->psy)) {
 		ret = PTR_ERR(dual_fg_drv->psy);
-		if (ret == -EPROBE_DEFER)
-			return -EPROBE_DEFER;
-
-		/* TODO: fail with -ENODEV */
 		dev_err(dual_fg_drv->device,
 			"Couldn't register as power supply, ret=%d\n", ret);
+		dual_fg_drv->psy = NULL;
+		return ret;
 	}
 
 	ret = of_property_read_u32(pdev->dev.of_node, "google,cc-balance-ratio",
@@ -1320,6 +1330,45 @@ static int google_dual_batt_gauge_probe(struct platform_device *pdev)
 	return 0;
 }
 
+static void google_dual_batt_teardown(struct dual_fg_drv *dual_fg_drv)
+{
+	if (dual_fg_drv->fg_nb.notifier_call) {
+		power_supply_unreg_notifier(&dual_fg_drv->fg_nb);
+		dual_fg_drv->fg_nb.notifier_call = NULL;
+	}
+	if (dual_fg_drv->psy)
+		device_remove_file(&dual_fg_drv->psy->dev, &dev_attr_dbatt_stats);
+	debugfs_remove_recursive(dual_fg_drv->de);
+	dual_fg_drv->de = NULL;
+
+	cancel_delayed_work_sync(&dual_fg_drv->init_work);
+	cancel_delayed_work_sync(&dual_fg_drv->gdbatt_work);
+
+	if (dual_fg_drv->first_fg_psy) {
+		power_supply_put(dual_fg_drv->first_fg_psy);
+		dual_fg_drv->first_fg_psy = NULL;
+	}
+	if (dual_fg_drv->second_fg_psy) {
+		power_supply_put(dual_fg_drv->second_fg_psy);
+		dual_fg_drv->second_fg_psy = NULL;
+	}
+	if (dual_fg_drv->batt_psy) {
+		power_supply_put(dual_fg_drv->batt_psy);
+		dual_fg_drv->batt_psy = NULL;
+	}
+
+	gbms_free_chg_profile(&dual_fg_drv->chg_profile);
+	kfree(dual_fg_drv->base_profile.cccm_limits);
+	dual_fg_drv->base_profile.cccm_limits = NULL;
+	kfree(dual_fg_drv->sec_profile.cccm_limits);
+	dual_fg_drv->sec_profile.cccm_limits = NULL;
+
+	if (dual_fg_drv->log) {
+		logbuffer_unregister(dual_fg_drv->log);
+		dual_fg_drv->log = NULL;
+	}
+}
+
 static void google_dual_batt_gauge_remove(struct platform_device *pdev)
 {
 	struct dual_fg_drv *dual_fg_drv = platform_get_drvdata(pdev);
@@ -1327,14 +1376,7 @@ static void google_dual_batt_gauge_remove(struct platform_device *pdev)
 	if (!dual_fg_drv)
 		return;
 
-	power_supply_unreg_notifier(&dual_fg_drv->fg_nb);
-	gbms_free_chg_profile(&dual_fg_drv->chg_profile);
-	kfree(dual_fg_drv->base_profile.cccm_limits);
-	kfree(dual_fg_drv->sec_profile.cccm_limits);
-
-	if (dual_fg_drv->log)
-		logbuffer_unregister(dual_fg_drv->log);
-
+	google_dual_batt_teardown(dual_fg_drv);
 }
 
 static void google_dual_batt_gauge_shutdown(struct platform_device *pdev)
@@ -1344,7 +1386,7 @@ static void google_dual_batt_gauge_shutdown(struct platform_device *pdev)
 	if (!dual_fg_drv)
 		return;
 
-	power_supply_unreg_notifier(&dual_fg_drv->fg_nb);
+	google_dual_batt_teardown(dual_fg_drv);
 }
 
 static int __maybe_unused google_dual_batt_pm_suspend(struct device *dev)

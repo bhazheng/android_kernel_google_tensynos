@@ -60,7 +60,7 @@ static inline int gpsy_get_prop(struct power_supply *psy,
 	if (ret < 0) {
 		if (ret != -EAGAIN)
 			pr_err("failed to get %s from '%s', ret=%d\n",
-			       prop_name, psy->desc->name, ret);
+			       prop_name, psy ? psy->desc->name : "(null)", ret);
 		return ret;
 	}
 
@@ -172,7 +172,7 @@ static inline int power_supply_get_prop(struct power_supply *psy,
 	if (ret < 0) {
 		if (ret != -EAGAIN)
 			pr_err("failed to get %s from '%s', ret=%d\n",
-			       prop_name, psy->desc->name, ret);
+			       prop_name, psy ? psy->desc->name : "(null)", ret);
 		return ret;
 	}
 

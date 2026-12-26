@@ -71,6 +71,7 @@ struct dock_drv {
 	int voltage_max;		/* > 10.5V mean Ext1 else > 5V mean Ext2. */
 	int detect_retries;
 	struct wakeup_source *detect_ws;
+	struct dentry *de;
 };
 
 /* ------------------------------------------------------------------------- */
@@ -149,14 +150,14 @@ static int dock_init_fs(struct dock_drv *dock)
 
 static int dock_init_debugfs(struct dock_drv *dock)
 {
-	struct dentry *de = NULL;
-
-	de = debugfs_create_dir("google_dock", 0);
-	if (IS_ERR_OR_NULL(de))
+	dock->de = debugfs_create_dir("google_dock", 0);
+	if (IS_ERR_OR_NULL(dock->de)) {
+		dock->de = NULL;
 		return 0;
+	}
 
 	/* pogo_vout */
-	debugfs_create_file("pogo_vout", 0600, de, dock,
+	debugfs_create_file("pogo_vout", 0600, dock->de, dock,
 			    &debug_pogo_vout_fops);
 
 	return 0;
@@ -169,7 +170,9 @@ static int dock_has_dc_in(struct dock_drv *dock)
 	int ret;
 
 	if (!dock->dc_psy) {
-		dock->dc_psy = power_supply_get_by_name("dc");
+		const char *name = dock->dc_psy_name ? dock->dc_psy_name : "dc";
+
+		dock->dc_psy = power_supply_get_by_name(name);
 		if (!dock->dc_psy)
 			return -EINVAL;
 	}
@@ -330,7 +333,8 @@ static int google_dock_notifier_cb(struct notifier_block *nb,
 	struct power_supply *psy = data;
 	struct dock_drv *dock = container_of(nb, struct dock_drv, nb);
 
-	if (event != PSY_EVENT_PROP_CHANGED)
+	if (event != PSY_EVENT_PROP_CHANGED || !psy || !psy->desc ||
+	    !psy->desc->name)
 		goto out;
 
 	if (dock->dc_psy_name && !strcmp(psy->desc->name, dock->dc_psy_name))
@@ -413,6 +417,8 @@ static int dock_get_property(struct power_supply *psy,
 		break;
 
 	default:
+		if (!dock->dc_psy)
+			return -EAGAIN;
 		ret = power_supply_get_property(dock->dc_psy, psp, val);
 		break;
 	}
@@ -420,7 +426,7 @@ static int dock_get_property(struct power_supply *psy,
 	if (ret)
 		dev_dbg(dock->device, "Couldn't get prop %d, ret=%d\n", psp, ret);
 
-	return 0;
+	return ret;
 }
 
 static int dock_set_property(struct power_supply *psy,
@@ -594,10 +600,8 @@ static int google_dock_probe(struct platform_device *pdev)
 		dev_info(dock->device, "google,dc-psy-name=%s\n", dc_psy_name);
 		dock->dc_psy_name = devm_kstrdup(&pdev->dev,
 						 dc_psy_name, GFP_KERNEL);
-		if (!dock->dc_psy_name) {
-			devm_kfree(&pdev->dev, dock);
+		if (!dock->dc_psy_name)
 			return -ENOMEM;
-		}
 	}
 
 	google_dock_parse_dt(dock->device, dock);
@@ -633,7 +637,8 @@ static int google_dock_probe(struct platform_device *pdev)
 	if (IS_ERR(dock->psy)) {
 		ret = PTR_ERR(dock->psy);
 		dev_err(dock->device, "Couldn't register as power supply, ret=%d\n", ret);
-		devm_kfree(&pdev->dev, dock);
+		wakeup_source_unregister(dock->detect_ws);
+		dock->detect_ws = NULL;
 		return ret;
 	}
 
@@ -652,7 +657,8 @@ static int google_dock_probe(struct platform_device *pdev)
 	ret = power_supply_reg_notifier(&dock->nb);
 	if (ret) {
 		dev_err(dock->device, "Fail to register notifier: %d\n", ret);
-		devm_kfree(&pdev->dev, dock);
+		wakeup_source_unregister(dock->detect_ws);
+		dock->detect_ws = NULL;
 		return ret;
 	}
 
@@ -667,6 +673,28 @@ static int google_dock_probe(struct platform_device *pdev)
 	return 0;
 }
 
+static void google_dock_teardown(struct dock_drv *dock)
+{
+	power_supply_unreg_notifier(&dock->nb);
+	if (dock->psy)
+		device_remove_file(&dock->psy->dev, &dev_attr_is_dock);
+	debugfs_remove_recursive(dock->de);
+	dock->de = NULL;
+	alarm_cancel(&dock->icl_ramp_alarm);
+	cancel_delayed_work_sync(&dock->init_work);
+	cancel_delayed_work_sync(&dock->notifier_work);
+	cancel_delayed_work_sync(&dock->icl_ramp_work);
+	cancel_delayed_work_sync(&dock->detect_work);
+	if (dock->dc_psy) {
+		power_supply_put(dock->dc_psy);
+		dock->dc_psy = NULL;
+	}
+	if (dock->detect_ws) {
+		wakeup_source_unregister(dock->detect_ws);
+		dock->detect_ws = NULL;
+	}
+}
+
 static void google_dock_remove(struct platform_device *pdev)
 {
 	struct dock_drv *dock = platform_get_drvdata(pdev);
@@ -674,13 +702,7 @@ static void google_dock_remove(struct platform_device *pdev)
 	if (!dock)
 		return;
 
-	power_supply_unreg_notifier(&dock->nb);
-	cancel_delayed_work(&dock->init_work);
-	cancel_delayed_work(&dock->notifier_work);
-	cancel_delayed_work(&dock->icl_ramp_work);
-	alarm_try_to_cancel(&dock->icl_ramp_alarm);
-	cancel_delayed_work(&dock->detect_work);
-	wakeup_source_unregister(dock->detect_ws);
+	google_dock_teardown(dock);
 }
 
 static void google_dock_shutdown(struct platform_device *pdev)
@@ -690,7 +712,7 @@ static void google_dock_shutdown(struct platform_device *pdev)
 	if (!dock)
 		return;
 
-	power_supply_unreg_notifier(&dock->nb);
+	google_dock_teardown(dock);
 }
 
 static const struct of_device_id google_dock_of_match[] = {
