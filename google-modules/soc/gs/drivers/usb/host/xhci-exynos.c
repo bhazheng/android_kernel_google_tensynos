@@ -566,6 +566,11 @@ static int xhci_exynos_probe(struct platform_device *pdev)
 
 	xhci = hcd_to_xhci(hcd);
 	xhci_exynos = devm_kzalloc(&pdev->dev, sizeof(struct xhci_hcd_exynos), GFP_KERNEL);
+	if (!xhci_exynos) {
+		ret = -ENOMEM;
+		goto put_hcd;
+	}
+
 	xhci_exynos->dev = &pdev->dev;
 
 	xhci_exynos->hcd = (struct usb_hcd *)platform_get_drvdata(pdev);
