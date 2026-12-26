@@ -335,10 +335,12 @@ static int exynos_cpufreq_target_index(struct cpufreq_policy *policy,
 	int ret = 0;
 
 	ATRACE_BEGIN(__func__);
-	if (!domain || !domain->enabled) {
+	if (!domain) {
 		ret = -EINVAL;
 		goto out;
 	}
+	if (!domain->enabled)
+		goto out;
 
 	target_freq = policy->freq_table[index].frequency;
 

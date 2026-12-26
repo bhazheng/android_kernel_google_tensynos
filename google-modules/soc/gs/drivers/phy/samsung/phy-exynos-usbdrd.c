@@ -1397,7 +1397,7 @@ static int exynos_usbdrd_extcon_register(struct exynos_usbdrd_phy *phy_drd)
 	struct device *dev = phy_drd->dev;
 	int ret = 0;
 
-	if (!of_property_read_bool(dev->of_node, "extcon"))
+	if (!of_property_present(dev->of_node, "extcon"))
 		return -EINVAL;
 
 	phy_drd->edev = extcon_get_edev_by_phandle(dev, 0);

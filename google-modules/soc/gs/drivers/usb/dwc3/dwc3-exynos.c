@@ -827,7 +827,7 @@ static int dwc3_exynos_extcon_register(struct dwc3_exynos *exynos)
 	struct device *dev = exynos->dev;
 	int ret = 0;
 
-	if (!of_property_read_bool(dev->of_node, "extcon"))
+	if (!of_property_present(dev->of_node, "extcon"))
 		return -EINVAL;
 
 	exynos->edev = extcon_get_edev_by_phandle(dev, 0);

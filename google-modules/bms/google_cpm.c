@@ -3739,8 +3739,11 @@ static void gcpm_init_work(struct work_struct *work)
 			/* PPS charging: needs an APDO */
 			ret = pps_init(&gcpm->tcpm_pps_data, gcpm->device,
 				       gcpm->tcpm_psy, "wired-pps");
-			if (ret == 0 && gcpm->debug_entry)
-				pps_init_fs(&gcpm->tcpm_pps_data, gcpm->debug_entry);
+			if (ret == 0 && gcpm->debug_entry) {
+				struct dentry *de = debugfs_create_dir("wired-pps", gcpm->debug_entry);
+				if (!IS_ERR_OR_NULL(de))
+					pps_init_fs(&gcpm->tcpm_pps_data, de);
+			}
 			if (ret < 0) {
 				pr_err("PPS init failure for %s (%d)\n",
 				       name, ret);
@@ -3777,8 +3780,11 @@ static void gcpm_init_work(struct work_struct *work)
 			/* PPS charging: needs an APDO */
 			ret = pps_init(&gcpm->wlc_pps_data, gcpm->device,
 					gcpm->wlc_dc_psy, "wireless-pps");
-			if (ret == 0 && gcpm->debug_entry)
-				pps_init_fs(&gcpm->wlc_pps_data, gcpm->debug_entry);
+			if (ret == 0 && gcpm->debug_entry) {
+				struct dentry *de = debugfs_create_dir("wireless-pps", gcpm->debug_entry);
+				if (!IS_ERR_OR_NULL(de))
+					pps_init_fs(&gcpm->wlc_pps_data, de);
+			}
 			if (ret < 0) {
 				pr_err("PPS init failure for %s (%d)\n",
 				       name, ret);

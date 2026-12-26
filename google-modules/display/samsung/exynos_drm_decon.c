@@ -2204,7 +2204,12 @@ static int decon_parse_dt(struct decon_device *decon, struct device_node *np)
 				ret);
 	}
 
-	decon->config.urgent.dta_en = of_property_read_bool(np, "dta_en");
+	{
+		u32 dta_en = 0;
+
+		decon->config.urgent.dta_en =
+			!of_property_read_u32(np, "dta_en", &dta_en) ? !!dta_en : false;
+	}
 	if (decon->config.urgent.dta_en) {
 		ret = of_property_read_u32(np, "dta_hi_thres",
 				&decon->config.urgent.dta_hi_thres);

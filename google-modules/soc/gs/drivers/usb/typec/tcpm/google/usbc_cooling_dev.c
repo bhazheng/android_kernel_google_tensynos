@@ -381,7 +381,7 @@ static int usb_cdev_extcon_register(struct usb_port_cooling_dev_info *usb_cdev_i
 {
 	int ret;
 
-	if (!of_property_read_bool(usb_cdev_info->dev->of_node, "extcon")) {
+	if (!of_property_present(usb_cdev_info->dev->of_node, "extcon")) {
 		dev_err(usb_cdev_info->dev, "extcon not set\n");
 		return -EINVAL;
 	}

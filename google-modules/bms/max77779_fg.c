@@ -2273,10 +2273,13 @@ static struct device_node *max77779_fg_find_batt_node(struct max77779_fg_chip *c
 		if (ret != 0)
 			continue;
 
-		if (batt_id == batt_id_kohm)
+		if (batt_id == batt_id_kohm) {
+			of_node_put(config_node);
 			return child_node;
+		}
 	}
 
+	of_node_put(config_node);
 	return NULL;
 }
 
@@ -3501,9 +3504,16 @@ static int max77779_fg_init_chip(struct max77779_fg_chip *chip)
 	 * 1. The battery ID cannot be read.
 	 * 2. The battery ID is not in supported specifications.
 	 */
-	if (!chip->batt_id_defer_cnt || !max77779_fg_find_batt_node(chip)) {
-		chip->batt_id = DEFAULT_BATTERY_ID;
-		dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+	{
+		struct device_node *batt_node = chip->batt_id_defer_cnt ?
+			max77779_fg_find_batt_node(chip) : NULL;
+
+		if (!batt_node) {
+			chip->batt_id = DEFAULT_BATTERY_ID;
+			dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+		} else {
+			of_node_put(batt_node);
+		}
 	}
 
 	/* TODO: b/283489811 - fix this */
