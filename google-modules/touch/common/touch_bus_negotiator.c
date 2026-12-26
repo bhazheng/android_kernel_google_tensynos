@@ -361,6 +361,10 @@ int tbn_release_bus(u32 dev_mask)
 	/* Release the bus when the last requested_dev_mask bit releases. */
 	if (tbn_context->requested_dev_mask == dev_mask) {
 		ret = tbn_handshaking(tbn_context, TBN_OPERATION_AP_RELEASE_BUS);
+		if (ret) {
+			mutex_unlock(&tbn_context->dev_mask_mutex);
+			return ret;
+		}
 	} else {
 		dev_dbg(tbn_context->dev,
 			 "%s: Bus is still in use, requested_dev_mask %#x dev_mask %#x.\n",
@@ -434,6 +438,7 @@ void unregister_tbn(u32 *output)
 
 	mutex_lock(&tbn_context->dev_mask_mutex);
 	tbn_context->registered_mask &= ~(*output);
+	tbn_context->requested_dev_mask &= ~(*output);
 	*output = 0;
 	mutex_unlock(&tbn_context->dev_mask_mutex);
 }
@@ -460,7 +465,6 @@ static int tbn_probe(struct platform_device *pdev)
 
 	tbn->dev = dev;
 	tbn->event_resp.lptw_triggered = false;
-	tbn_context = tbn;
 	dev_set_drvdata(tbn->dev, tbn);
 
 	if (of_property_read_u32(np, "tbn,max_devices", &tbn->max_devices))
@@ -558,6 +562,8 @@ static int tbn_probe(struct platform_device *pdev)
 	complete_all(&tbn->bus_requested);
 	complete_all(&tbn->bus_released);
 
+	tbn_context = tbn;
+
 	pr_info("bus negotiator initialized: %pK, mode: %d\n", tbn, tbn->mode);
 
 failed:
@@ -576,17 +582,21 @@ static void tbn_remove(struct platform_device *pdev)
 		return;
 
 	/* The GPIOs and the aoc2ap IRQ are devm-managed; devres frees them. */
+	tbn_context = NULL;
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_TBN_AOC_CHANNEL_MODE)
 	if (tbn->mode == TBN_MODE_AOC_CHANNEL) {
-		if (!IS_ERR(tbn->aoc_channel_task))
+		if (tbn->event_wq) {
+			struct workqueue_struct *wq = tbn->event_wq;
+
+			WRITE_ONCE(tbn->event_wq, NULL);
+			destroy_workqueue(wq);
+		}
+		if (!IS_ERR_OR_NULL(tbn->aoc_channel_task))
 			kthread_stop(tbn->aoc_channel_task);
-		if (tbn->event_wq)
-			destroy_workqueue(tbn->event_wq);
 	}
 #endif
 
 	devm_kfree(dev, tbn);
-	tbn_context = NULL;
 }
 
 static struct of_device_id tbn_of_match_table[] = {

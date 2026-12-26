@@ -38,6 +38,7 @@
 #include <linux/of_gpio.h>
 #include <linux/of_irq.h>
 #include <linux/pinctrl/consumer.h>
+#include <linux/unaligned.h>
 #if defined(CONFIG_FB)
 #include <linux/notifier.h>
 #include <linux/fb.h>
@@ -1541,8 +1542,14 @@ static int fts_get_heatmap(struct fts_ts_data *ts_data) {
          * |-     91     -|-   68*2   -|-   68*2    -|- (B2[1]<<8+B2[2])*2    -|
          */
 
+        int max_compress_wlen = 0;
+
+        if (ts_data->heatmap_raw_size > idx_ms_raw)
+            max_compress_wlen = (ts_data->heatmap_raw_size - idx_ms_raw) / sizeof(u16);
+        max_compress_wlen = min_t(int, max_compress_wlen, mutual_data_size / sizeof(u16));
+
         if (ts_data->compress_heatmap_wlen < 0 ||
-            (ts_data->compress_heatmap_wlen * sizeof(u16)) > mutual_data_size) {
+            ts_data->compress_heatmap_wlen > max_compress_wlen) {
             FTS_DEBUG("Warning : The compressed heatmap size is %d!!",
                 ts_data->compress_heatmap_wlen);
             ts_data->compress_heatmap_wlen = 0;
@@ -1574,18 +1581,20 @@ static int fts_get_heatmap(struct fts_ts_data *ts_data) {
 
         if (ts_data->compress_heatmap_wlen > 0) {
             /* decode the compressed data from heatmap_raw to heatmap_buff. */
-            fts_ptflib_decoder(ts_data,
+            if (fts_ptflib_decoder(ts_data,
                 (u16*)(&ts_data->heatmap_raw[idx_ms_raw]),
                 ts_data->compress_heatmap_wlen,
                 ts_data->heatmap_buff,
-                mutual_data_size / sizeof(u16));
-
-            /* MS: Transform the order from RX->TX. */
-            /* After decoding, the data become to little-endian, but the output of
-             * transpose_raw is big-endian.
-             */
-            transpose_raw(&((u8*)ts_data->heatmap_buff)[0], ts_data->trans_raw,
-                tx, rx, false);
+                mutual_data_size / sizeof(u16)) < 0) {
+                memset(ts_data->trans_raw, 0, ts_data->trans_raw_size);
+            } else {
+                /* MS: Transform the order from RX->TX. */
+                /* After decoding, the data become to little-endian, but the output of
+                 * transpose_raw is big-endian.
+                 */
+                transpose_raw(&((u8*)ts_data->heatmap_buff)[0], ts_data->trans_raw,
+                    tx, rx, false);
+            }
         }
     }
 #if IS_ENABLED(GOOGLE_HEATMAP_DEBUG)
@@ -2499,13 +2508,13 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
         ret = of_property_read_u32(np, "focaltech,key-number", &pdata->key_number);
         if (ret < 0)
             FTS_ERROR("Key number undefined!");
+        if (pdata->key_number > FTS_MAX_KEYS)
+            pdata->key_number = FTS_MAX_KEYS;
 
         ret = of_property_read_u32_array(np, "focaltech,keys",
                                          pdata->keys, pdata->key_number);
         if (ret < 0)
             FTS_ERROR("Keys undefined!");
-        else if (pdata->key_number > FTS_MAX_KEYS)
-            pdata->key_number = FTS_MAX_KEYS;
 
         ret = of_property_read_u32_array(np, "focaltech,key-x-coords",
                                          pdata->key_x_coords,
@@ -2537,11 +2546,11 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
     pdata->offload_id = 0;
     ret = of_property_read_u8_array(np, "focaltech,touch_offload_id",
                                     offload_id, 4);
-    if (ret == -EINVAL) {
+    if (ret) {
         FTS_ERROR("Failed to read focaltech,touch_offload_id with error = %d\n",
             ret);
     } else {
-        pdata->offload_id = *(u32 *)offload_id;
+        pdata->offload_id = get_unaligned_le32(offload_id);
         FTS_DEBUG("Offload device ID = \"%c%c%c%c\" / 0x%08X\n",
             offload_id[0], offload_id[1], offload_id[2], offload_id[3],
             pdata->offload_id);
@@ -2605,7 +2614,6 @@ static void fts_suspend_work(struct work_struct *work)
 
     mutex_lock(&ts_data->device_mutex);
 
-    reinit_completion(&ts_data->bus_resumed);
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
     if (ts_data->power_status == FTS_TS_STATE_SUSPEND) {
         FTS_ERROR("Already suspended.\n");
@@ -2613,6 +2621,7 @@ static void fts_suspend_work(struct work_struct *work)
         return;
     }
 #endif
+    reinit_completion(&ts_data->bus_resumed);
     fts_ts_suspend(ts_data->dev);
 
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
@@ -2631,29 +2640,38 @@ static void fts_resume_work(struct work_struct *work)
 {
     struct fts_ts_data *ts_data = container_of(work, struct fts_ts_data,
                                   resume_work);
+    int ret;
 
     FTS_DEBUG("Entry");
     mutex_lock(&ts_data->device_mutex);
 
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_TBN)
     if (ts_data->tbn_register_mask) {
-        tbn_request_bus(ts_data->tbn_register_mask);
+        ret = tbn_request_bus(ts_data->tbn_register_mask);
+        if (ret) {
+            FTS_ERROR("Failed to request TBN bus, ret=%d.\n", ret);
+            goto out;
+        }
         ts_data->tbn_owner = TBN_AP;
     }
 #endif
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
     if (ts_data->power_status == FTS_TS_STATE_POWER_ON) {
         FTS_ERROR("Already resumed.\n");
-        mutex_unlock(&ts_data->device_mutex);
-        return;
+        goto out;
     }
 #endif
-    fts_ts_resume(ts_data->dev);
+    ret = fts_ts_resume(ts_data->dev);
+    if (ret) {
+        FTS_ERROR("fts_ts_resume failed, ret=%d.\n", ret);
+        goto out;
+    }
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
     ts_data->power_status = FTS_TS_STATE_POWER_ON;
 #endif
     complete_all(&ts_data->bus_resumed);
 
+out:
     mutex_unlock(&ts_data->device_mutex);
 }
 
@@ -2860,8 +2878,10 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
         ret = fts_parse_dt(ts_data->dev, ts_data->pdata);
         if (ret) {
             FTS_ERROR("device-tree parse fail");
-            if (ret == -EPROBE_DEFER)
+            if (ret == -EPROBE_DEFER) {
+                kfree_safe(ts_data->pdata);
                 return ret;
+            }
         }
 
 #if defined(CONFIG_DRM)
@@ -2877,6 +2897,7 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
             memcpy(ts_data->pdata, ts_data->dev->platform_data, pdata_size);
         } else {
             FTS_ERROR("platform_data is null");
+            kfree_safe(ts_data->pdata);
             return -ENODEV;
         }
     }
@@ -3605,11 +3626,14 @@ static int fts_ts_suspend(struct device *dev)
         if (ts_data->bus_refmask == FTS_TS_BUS_REF_BUGREPORT &&
             ktime_ms_delta(ktime_get(), ts_data->bugreport_ktime_start) >
             30 * MSEC_PER_SEC) {
-            fts_ts_set_bus_ref(ts_data, FTS_TS_BUS_REF_BUGREPORT, false);
+#if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
+            mutex_lock(&ts_data->bus_mutex);
+            ts_data->bus_refmask &= ~FTS_TS_BUS_REF_BUGREPORT;
+            mutex_unlock(&ts_data->bus_mutex);
+#endif
             pm_relax(ts_data->dev);
             ts_data->bugreport_ktime_start = 0;
             FTS_DEBUG("Force release FTS_TS_BUS_REF_BUGREPORT reference bit.");
-            return -EBUSY;
         }
 
         /* Disable irq */
@@ -3836,6 +3860,7 @@ static int fts_ts_probe(struct spi_device *spi)
     ret = fts_ts_probe_entry(ts_data);
     if (ret) {
         FTS_ERROR("Touch Screen(SPI BUS) driver probe fail");
+        fts_data = NULL;
         kfree_safe(ts_data);
         return ret;
     }

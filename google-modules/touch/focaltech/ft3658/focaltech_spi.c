@@ -265,7 +265,7 @@ err_write:
         }
     }
 
-    udelay(CS_HIGH_DELAY);
+    usleep_range(CS_HIGH_DELAY, CS_HIGH_DELAY + 50);
     mutex_unlock(&ts_data->bus_lock);
     return ret;
 }
@@ -320,7 +320,7 @@ int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen)
     } else {
         txbuf = ts_data->bus_tx_buf;
         rxbuf = ts_data->bus_rx_buf;
-        memset(txbuf, 0x0, txlen_need);
+        memset(txbuf, 0x0, SPI_HEADER_LENGTH + SPI_DUMMY_BYTE);
         memset(rxbuf, 0x0, SPI_HEADER_LENGTH);
     }
 
@@ -388,7 +388,7 @@ err_read:
         }
     }
 
-    udelay(CS_HIGH_DELAY);
+    usleep_range(CS_HIGH_DELAY, CS_HIGH_DELAY + 50);
     mutex_unlock(&ts_data->bus_lock);
     return ret;
 }
@@ -431,8 +431,8 @@ int fts_spi_transfer_direct(u8 *writebuf, u32 writelen, u8 *readbuf, u32 readlen
     } else {
         txbuf = ts_data->bus_tx_buf;
         rxbuf = ts_data->bus_rx_buf;
-        memset(txbuf, 0x0, SPI_BUF_LENGTH);
-        memset(rxbuf, 0x0, SPI_BUF_LENGTH);
+        memset(txbuf, 0x0, txlen);
+        memset(rxbuf, 0x0, min_t(u32, txlen, SPI_HEADER_LENGTH));
     }
 
     memcpy(txbuf, writebuf, writelen);
@@ -443,7 +443,7 @@ int fts_spi_transfer_direct(u8 *writebuf, u32 writelen, u8 *readbuf, u32 readlen
     }
 
     if (read_cmd) {
-        memcpy(readbuf, rxbuf, txlen);
+        memcpy(readbuf, rxbuf + writelen, readlen);
     }
 
     ret = 0;
@@ -460,7 +460,7 @@ err_spi_dir:
         }
     }
 
-    udelay(CS_HIGH_DELAY);
+    usleep_range(CS_HIGH_DELAY, CS_HIGH_DELAY + 50);
     mutex_unlock(&ts_data->bus_lock);
     return ret;
 }

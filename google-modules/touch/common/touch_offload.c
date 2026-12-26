@@ -167,7 +167,7 @@ static ssize_t touch_offload_read(struct file *file, char __user *user_buffer,
 	}
 
 	/* Transfer the maximum amount of data */
-	copy_size = min((long long)size, context->packed_frame_size - *offset);
+	copy_size = min_t(size_t, size, context->packed_frame_size - *offset);
 	remaining = copy_to_user(user_buffer, context->packed_frame + *offset,
 			      copy_size);
 	if (remaining != 0)
@@ -233,9 +233,11 @@ static int touch_offload_allocate_buffers(struct touch_offload_context *context,
 
 
 	mutex_lock(&context->buffer_lock);
+	kfree(context->prealloc_packed_frame);
 	context->prealloc_packed_frame =
-		devm_kzalloc(context->device, max_packed_frame_size, GFP_KERNEL);
+		kzalloc(max_packed_frame_size, GFP_KERNEL);
 	if (context->prealloc_packed_frame == NULL) {
+		context->prealloc_packed_frame_size = 0;
 		mutex_unlock(&context->buffer_lock);
 		return -ENOMEM;
 	}
@@ -432,6 +434,10 @@ static int touch_offload_free_buffers(struct touch_offload_context *context)
 		       __func__, context->num_buffers, freed);
 
 	/* clean up */
+	kfree(context->prealloc_packed_frame);
+	context->prealloc_packed_frame = NULL;
+	context->prealloc_packed_frame_size = 0;
+	context->packed_frame = NULL;
 	context->num_buffers = 0;
 	context->reserved_frame = NULL;
 	INIT_LIST_HEAD(&context->free_pool);
@@ -486,10 +492,6 @@ static long touch_offload_ioctl(struct file *file, unsigned int ioctl_num,
 
 		/* TODO: stop any active streaming */
 
-		/* Purge any previously-allocated buffers */
-		touch_offload_free_buffers(context);
-
-		memset(&context->config, 0, sizeof(context->config));
 		if ((configure.config.continuous_reporting &&
 		     !context->caps.continuous_reporting) ||
 		    (configure.config.noise_reporting &&
@@ -543,6 +545,10 @@ static long touch_offload_ioctl(struct file *file, unsigned int ioctl_num,
 			err = -EINVAL;
 			return err;
 		}
+
+		/* Purge any previously-allocated buffers */
+		touch_offload_free_buffers(context);
+		memset(&context->config, 0, sizeof(context->config));
 
 		/* Copy sanitized config */
 		memcpy(&context->config, &configure.config,
