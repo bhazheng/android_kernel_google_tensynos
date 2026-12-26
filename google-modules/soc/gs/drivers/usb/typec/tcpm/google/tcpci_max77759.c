@@ -18,6 +18,7 @@
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/spinlock.h>
+#include <linux/unaligned.h>
 #include <linux/usb/pd.h>
 #include <linux/usb/tcpm.h>
 #include <linux/usb/typec.h>
@@ -352,6 +353,7 @@ static ssize_t usb_limit_sink_enable_store(struct device *dev, struct device_att
 	if (kstrtobool(buf, &enable) < 0)
 		return -EINVAL;
 
+	mutex_lock(&chip->icl_proto_el_lock);
 	if (enable) {
 		ret = gvotable_cast_vote(chip->usb_icl_el, LIMIT_SINK_VOTER,
 					 (void *)(long)chip->limit_sink_current, true);
@@ -369,9 +371,11 @@ static ssize_t usb_limit_sink_enable_store(struct device *dev, struct device_att
 	}
 
 	chip->limit_sink_enable = enable;
+	ret = count;
 
 exit:
-	return count;
+	mutex_unlock(&chip->icl_proto_el_lock);
+	return ret;
 }
 static DEVICE_ATTR_RW(usb_limit_sink_enable);
 
@@ -448,6 +452,7 @@ static ssize_t usb_limit_accessory_enable_store(struct device *dev, struct devic
 	if (kstrtobool(buf, &enable) < 0)
 		return -EINVAL;
 
+	mutex_lock(&chip->icl_proto_el_lock);
 	if (enable) {
 		ret = gvotable_cast_vote(chip->usb_icl_el, LIMIT_ACCESSORY_VOTER,
 					 (void *)(long)chip->limit_accessory_current, true);
@@ -465,9 +470,11 @@ static ssize_t usb_limit_accessory_enable_store(struct device *dev, struct devic
 	}
 
 	chip->limit_accessory_enable = enable;
+	ret = count;
 
 exit:
-	return count;
+	mutex_unlock(&chip->icl_proto_el_lock);
+	return ret;
 }
 static DEVICE_ATTR_RW(usb_limit_accessory_enable);
 
@@ -687,19 +694,27 @@ static int process_rx(struct max77759_plat *chip, u16 status)
 	frame_type = rx_buf[TCPC_RECEIVE_BUFFER_FRAME_TYPE_OFFSET];
 
 	if (count == 0 || frame_type != TCPC_RX_BUF_FRAME_TYPE_SOP) {
-		ret = max77759_write16(chip->data.regmap, TCPC_ALERT, TCPC_ALERT_RX_STATUS);
-		dev_err(chip->dev, "%s", count ==  0 ? "error: count is 0" :
+		ret = max77759_write16(chip->data.regmap, TCPC_ALERT,
+				       TCPC_ALERT_RX_STATUS | (status & TCPC_ALERT_RX_BUF_OVF));
+		dev_err(chip->dev, "%s", count == 0 ? "error: count is 0" :
 			"error frame_type is not SOP");
 		if (ret < 0)
 			return -EIO;
+		return 0;
 	}
 
 	/*
 	 * 1. struct pd_message does not have RX_BUF_FRAME_TYPE.
 	 * 2. READABLE_BYTE_COUNT is exclusive of itself.
 	 */
-	if (count > sizeof(struct pd_message) + 1 || count + 1 > TCPC_RECEIVE_BUFFER_LEN) {
+	if (count < 1 + sizeof(msg.header) ||
+	    count > sizeof(struct pd_message) + 1 ||
+	    count + 1 > TCPC_RECEIVE_BUFFER_LEN) {
+		ret = max77759_write16(chip->data.regmap, TCPC_ALERT,
+				       TCPC_ALERT_RX_STATUS | (status & TCPC_ALERT_RX_BUF_OVF));
 		dev_err(chip->dev, "Invalid TCPC_RX_BYTE_CNT %d", count);
+		if (ret < 0)
+			return -EIO;
 		return 0;
 	}
 
@@ -715,12 +730,33 @@ static int process_rx(struct max77759_plat *chip, u16 status)
 		return -EIO;
 	}
 
+	if (count < TCPC_RECEIVE_BUFFER_RX_BYTE_BUF_OFFSET + sizeof(msg.header)) {
+		ret = max77759_write16(chip->data.regmap, TCPC_ALERT,
+				       TCPC_ALERT_RX_STATUS | (status & TCPC_ALERT_RX_BUF_OVF));
+		dev_err(chip->dev, "Short PD message length %u", count);
+		if (ret < 0)
+			return -EIO;
+		return 0;
+	}
+
 	rx_buf_ptr = rx_buf + TCPC_RECEIVE_BUFFER_RX_BYTE_BUF_OFFSET;
-	msg.header = cpu_to_le16(*(u16 *)rx_buf_ptr);
+	msg.header = cpu_to_le16(get_unaligned_le16(rx_buf_ptr));
+	if (pd_header_cnt_le(msg.header) > ARRAY_SIZE(msg.payload) ||
+	    count < TCPC_RECEIVE_BUFFER_RX_BYTE_BUF_OFFSET + sizeof(msg.header) +
+		    pd_header_cnt_le(msg.header) * sizeof(msg.payload[0])) {
+		ret = max77759_write16(chip->data.regmap, TCPC_ALERT,
+				       TCPC_ALERT_RX_STATUS | (status & TCPC_ALERT_RX_BUF_OVF));
+		dev_err(chip->dev, "Invalid PD payload count %u for len %u",
+			pd_header_cnt_le(msg.header), count);
+		if (ret < 0)
+			return -EIO;
+		return 0;
+	}
+
 	rx_buf_ptr = rx_buf_ptr + sizeof(msg.header);
 	for (payload_index = 0; payload_index < pd_header_cnt_le(msg.header); payload_index++,
 	     rx_buf_ptr += sizeof(msg.payload[0]))
-		msg.payload[payload_index] = cpu_to_le32(*(u32 *)rx_buf_ptr);
+		msg.payload[payload_index] = cpu_to_le32(get_unaligned_le32(rx_buf_ptr));
 
 	LOG(LOG_LVL_INFO, chip->log, "%d", __LINE__);
 

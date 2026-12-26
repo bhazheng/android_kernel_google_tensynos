@@ -3447,8 +3447,7 @@ MODULE_DEVICE_TABLE(i2c, max77759_id);
 #if defined CONFIG_PM
 static int max77759_charger_pm_suspend(struct device *dev)
 {
-	struct platform_device *pdev = to_platform_device(dev);
-	struct max77759_chgr_data *data = platform_get_drvdata(pdev);
+	struct max77759_chgr_data *data = dev_get_drvdata(dev);
 
 	pm_runtime_get_sync(data->dev);
 	dev_dbg(dev, "%s\n", __func__);
@@ -3461,8 +3460,7 @@ static int max77759_charger_pm_suspend(struct device *dev)
 
 static int max77759_charger_pm_resume(struct device *dev)
 {
-	struct platform_device *pdev = to_platform_device(dev);
-	struct max77759_chgr_data *data = platform_get_drvdata(pdev);
+	struct max77759_chgr_data *data = dev_get_drvdata(dev);
 
 	pm_runtime_get_sync(data->dev);
 	dev_dbg(dev, "%s\n", __func__);

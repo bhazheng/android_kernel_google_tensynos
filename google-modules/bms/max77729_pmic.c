@@ -890,9 +890,11 @@ static int max77759_gpio_get_direction(struct gpio_chip *chip,
 	}
 
 	if (offset == MAX77759_GPIO5_OFF)
-		return !(val & MAX77759_GPIO5_DIR_MASK);
+		return (val & MAX77759_GPIO5_DIR_MASK) ?
+		       GPIO_LINE_DIRECTION_OUT : GPIO_LINE_DIRECTION_IN;
 
-	return !(val & MAX77759_GPIO6_DIR_MASK);
+	return (val & MAX77759_GPIO6_DIR_MASK) ?
+	       GPIO_LINE_DIRECTION_OUT : GPIO_LINE_DIRECTION_IN;
 }
 
 /* offset is gpionum - 1 */
@@ -1021,11 +1023,13 @@ static int max77759_gpio_direction_output(struct gpio_chip *chip,
 	}
 
 	if (offset == MAX77759_GPIO5_OFF) {
-		new_val = val & ~MAX77759_GPIO5_DIR_MASK;
+		new_val = val & ~(MAX77759_GPIO5_DIR_MASK | MAX77759_GPIO5_VAL_MASK);
 		new_val |= MAX77759_GPIO5_DIR(MAX77759_GPIO_DIR_OUT);
+		new_val |= MAX77759_GPIO5_VAL(!!value);
 	} else { /* MAX77759_GPIO6_OFF */
-		new_val = val & ~MAX77759_GPIO6_DIR_MASK;
+		new_val = val & ~(MAX77759_GPIO6_DIR_MASK | MAX77759_GPIO6_VAL_MASK);
 		new_val |= MAX77759_GPIO6_DIR(MAX77759_GPIO_DIR_OUT);
+		new_val |= MAX77759_GPIO6_VAL(!!value);
 	}
 
 	if (new_val != val) {

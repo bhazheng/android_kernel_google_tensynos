@@ -4768,9 +4768,22 @@ static void google_cpm_remove(struct platform_device *pdev)
 	if (!gcpm)
 		return;
 
+	cancel_delayed_work_sync(&gcpm->init_work);
 	power_supply_unreg_notifier(&gcpm->chg_nb);
+	cancel_delayed_work_sync(&gcpm->pps_work);
+	cancel_delayed_work_sync(&gcpm->select_work);
+	cancel_delayed_work_sync(&gcpm->fcc_retry_work);
+	cancel_delayed_work_sync(&gcpm->cop_warn_work);
 
+	debugfs_remove_recursive(gcpm->debug_entry);
+	gcpm->debug_entry = NULL;
+
+	gvotable_destroy_election(gcpm->dc_chg_avail_votable);
 	gvotable_destroy_election(gcpm->dc_fcc_votable);
+	gvotable_destroy_election(gcpm->cp_votable);
+	gcpm->dc_chg_avail_votable = NULL;
+	gcpm->dc_fcc_votable = NULL;
+	gcpm->cp_votable = NULL;
 
 	for (i = 0; i < gcpm->chg_psy_count; i++) {
 		if (!gcpm->chg_psy_avail[i])
@@ -4798,7 +4811,12 @@ static void google_cpm_shutdown(struct platform_device *pdev)
 	if (!gcpm)
 		return;
 
+	cancel_delayed_work_sync(&gcpm->init_work);
 	power_supply_unreg_notifier(&gcpm->chg_nb);
+	cancel_delayed_work_sync(&gcpm->pps_work);
+	cancel_delayed_work_sync(&gcpm->select_work);
+	cancel_delayed_work_sync(&gcpm->fcc_retry_work);
+	cancel_delayed_work_sync(&gcpm->cop_warn_work);
 }
 
 static int __maybe_unused gcpm_pm_suspend(struct device *dev)

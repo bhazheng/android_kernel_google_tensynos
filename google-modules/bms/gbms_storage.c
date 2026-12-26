@@ -1020,7 +1020,7 @@ void gbms_storage_cleanup_device(struct gbms_storage_device *gdev)
 		cdev_del(&gdev->hcdev);
 	if (gdev->available)
 		device_destroy(gdev->hcclass, gdev->hcmajor);
-	if (gdev->hcclass)
+	if (!IS_ERR_OR_NULL(gdev->hcclass))
 		class_destroy(gdev->hcclass);
 	if (gdev->hcmajor != -1)
 		unregister_chrdev_region(gdev->hcmajor, 1);
@@ -1032,6 +1032,7 @@ static int gbms_storage_device_init(struct gbms_storage_device *gdev,
 				    const char *name)
 {
 	struct device *hcdev;
+	int ret = -ENODEV;
 
 	mutex_init(&gdev->gdev_lock);
 	gdev->hcmajor = -1;
@@ -1041,12 +1042,17 @@ static int gbms_storage_device_init(struct gbms_storage_device *gdev,
 		goto no_gdev;
 	/* ls /sys/class */
 	gdev->hcclass = class_create(name);
-	if (gdev->hcclass == NULL)
+	if (IS_ERR(gdev->hcclass)) {
+		ret = PTR_ERR(gdev->hcclass);
+		gdev->hcclass = NULL;
 		goto no_gdev;
+	}
 	/* ls /dev/ */
 	hcdev = device_create(gdev->hcclass, NULL, gdev->hcmajor, NULL, name);
-	if (hcdev == NULL)
+	if (IS_ERR(hcdev)) {
+		ret = PTR_ERR(hcdev);
 		goto no_gdev;
+	}
 
 	gdev->available = true;
 	cdev_init(&gdev->hcdev, &hdev_fops);
@@ -1058,7 +1064,7 @@ static int gbms_storage_device_init(struct gbms_storage_device *gdev,
 
 no_gdev:
 	gbms_storage_cleanup_device(gdev);
-	return -ENODEV;
+	return ret;
 }
 
 static void ct_dev_show(struct seq_file *s, const u8 *d, size_t count)
