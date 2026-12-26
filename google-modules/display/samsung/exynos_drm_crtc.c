@@ -68,6 +68,10 @@ static void exynos_drm_crtc_atomic_disable(struct drm_crtc *crtc,
 	if (active_state == exynos_crtc->active_state)
 		return;
 
+	/* Drain the vblank timer before DECON releases the TE interrupt. */
+	if (active_state == CRTC_STATE_INACTIVE)
+		drm_crtc_vblank_off(crtc);
+
 	if (exynos_crtc->ops->disable)
 		exynos_crtc->ops->disable(exynos_crtc);
 
@@ -78,9 +82,6 @@ static void exynos_drm_crtc_atomic_disable(struct drm_crtc *crtc,
 
 		crtc->state->event = NULL;
 	}
-
-	if (active_state == CRTC_STATE_INACTIVE)
-		drm_crtc_vblank_off(crtc);
 
 	exynos_crtc->active_state = active_state;
 }

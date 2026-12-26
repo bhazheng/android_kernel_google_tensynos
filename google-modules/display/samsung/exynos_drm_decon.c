@@ -1791,7 +1791,6 @@ static void decon_disable(struct exynos_drm_crtc *crtc)
 			devm_free_irq(decon->dev, decon->irq_te, decon);
 			decon->irq_te = -1;
 			decon->te_gpio = 0;
-			atomic_set(&decon->te_ref, 0);
 		}
 	}
 
