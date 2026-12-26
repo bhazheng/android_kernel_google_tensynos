@@ -145,6 +145,7 @@ edgetpu_ioctl_set_perdie_eventfd(struct edgetpu_client *client,
 {
 	struct edgetpu_dev *etdev = client->etdev;
 	struct edgetpu_event_register eventreg;
+	int ret;
 
 	if (copy_from_user(&eventreg, argp, sizeof(eventreg)))
 		return -EFAULT;
@@ -152,18 +153,22 @@ edgetpu_ioctl_set_perdie_eventfd(struct edgetpu_client *client,
 	if (perdie_event_id_to_num(eventreg.event_id) >=
 	    EDGETPU_NUM_PERDIE_EVENTS)
 		return -EINVAL;
-	client->perdie_events |= 1 << perdie_event_id_to_num(eventreg.event_id);
 
 	switch (eventreg.event_id) {
 	case EDGETPU_PERDIE_EVENT_LOGS_AVAILABLE:
-		return edgetpu_telemetry_set_event(etdev, EDGETPU_TELEMETRY_LOG,
-						   eventreg.eventfd);
+		ret = edgetpu_telemetry_set_event(etdev, EDGETPU_TELEMETRY_LOG,
+						  eventreg.eventfd);
+		break;
 	case EDGETPU_PERDIE_EVENT_TRACES_AVAILABLE:
-		return edgetpu_telemetry_set_event(
+		ret = edgetpu_telemetry_set_event(
 			etdev, EDGETPU_TELEMETRY_TRACE, eventreg.eventfd);
+		break;
 	default:
 		return -EINVAL;
 	}
+	if (!ret)
+		client->perdie_events |= 1 << perdie_event_id_to_num(eventreg.event_id);
+	return ret;
 }
 
 static int edgetpu_ioctl_unset_perdie_eventfd(struct edgetpu_client *client,
@@ -203,8 +208,10 @@ static int edgetpu_ioctl_finalize_group(struct edgetpu_client *client)
 
 	LOCK(client);
 	group = client->group;
-	if (!group || !edgetpu_device_group_is_leader(group, client))
+	if (!group || !edgetpu_device_group_is_leader(group, client)) {
+		ret = -EINVAL;
 		goto out_unlock;
+	}
 
 	/*
 	 * Hold the wakelock since we need to decide whether VII should be

@@ -434,7 +434,7 @@ static ssize_t st21nfc_dev_read(struct file *filp, char __user *buf,
 	struct st21nfc_device *st21nfc_dev = container_of(filp->private_data,
 						       struct st21nfc_device,
 						       st21nfc_device);
-	int ret, idle = 0;
+	int ret, total, idle = 0;
 
 	if (count == 0)
 		return 0;
@@ -453,18 +453,22 @@ static ssize_t st21nfc_dev_read(struct file *filp, char __user *buf,
 		mutex_unlock(&st21nfc_dev->read_mutex);
 		return ret;
 	}
+	total = ret;
 	if (st21nfc_dev->r_state_current == ST21NFC_HEADER) {
 		/* Counting idle index */
 		for (idle = 0;
-		     idle < ret && st21nfc_dev->buffer[idle] == IDLE_CHARACTER;
+		     idle < total && st21nfc_dev->buffer[idle] == IDLE_CHARACTER;
 		     idle++)
 			;
 
 		if (idle > 0 && idle < HEADER_LENGTH) {
-			memmove(st21nfc_dev->buffer,
-				st21nfc_dev->buffer + idle, ret - idle);
+			int remaining = total - idle;
+
+			if (remaining > 0)
+				memmove(st21nfc_dev->buffer,
+					st21nfc_dev->buffer + idle, remaining);
 			ret = i2c_master_recv(st21nfc_dev->client,
-					      st21nfc_dev->buffer + ret - idle,
+					      st21nfc_dev->buffer + remaining,
 					      idle);
 			if (ret < 0) {
 				dev_err(&st21nfc_dev->client->dev,
@@ -472,26 +476,22 @@ static ssize_t st21nfc_dev_read(struct file *filp, char __user *buf,
 				mutex_unlock(&st21nfc_dev->read_mutex);
 				return ret;
 			}
-			ret = count;
+			total = remaining + ret;
 		}
 	}
-	mutex_unlock(&st21nfc_dev->read_mutex);
 
-	if (ret < 0) {
-		dev_err(&st21nfc_dev->client->dev, "i2c_master_recv returned %d\n", ret);
-		return ret;
-	}
-	if (ret > count) {
-		dev_err(&st21nfc_dev->client->dev, "received too many bytes from i2c (%d)\n", ret);
+	if (total > count) {
+		dev_err(&st21nfc_dev->client->dev, "received too many bytes from i2c (%d)\n", total);
+		mutex_unlock(&st21nfc_dev->read_mutex);
 		return -EIO;
 	}
 
 	if (idle < HEADER_LENGTH) {
 		st21nfc_power_stats_filter(st21nfc_dev, st21nfc_dev->buffer,
-					   ret);
+					   total);
 		/* change state only if a payload is detected, i.e. size > 0*/
 		if ((st21nfc_dev->r_state_current == ST21NFC_HEADER) &&
-			(st21nfc_dev->buffer[2] > 0)) {
+		    (total >= 3) && (st21nfc_dev->buffer[2] > 0)) {
 			st21nfc_dev->r_state_current = ST21NFC_PAYLOAD;
 			dev_dbg(&st21nfc_dev->client->dev, "new state = ST21NFC_PAYLOAD\n");
 		} else {
@@ -500,12 +500,14 @@ static ssize_t st21nfc_dev_read(struct file *filp, char __user *buf,
 		}
 	}
 
-	if (copy_to_user(buf, st21nfc_dev->buffer, ret)) {
+	if (copy_to_user(buf, st21nfc_dev->buffer, total)) {
 		dev_warn(&st21nfc_dev->client->dev, "failed to copy to user space\n");
+		mutex_unlock(&st21nfc_dev->read_mutex);
 		return -EFAULT;
 	}
 
-	return ret;
+	mutex_unlock(&st21nfc_dev->read_mutex);
+	return total;
 }
 
 static ssize_t st21nfc_dev_write(struct file *filp, const char __user *buf,
@@ -517,6 +519,9 @@ static ssize_t st21nfc_dev_write(struct file *filp, const char __user *buf,
 	int ret = count;
 
 	dev_dbg(&st21nfc_dev->client->dev, "st21nfc_dev ptr %p\n", st21nfc_dev);
+
+	if (count == 0)
+		return 0;
 
 	if (count > MAX_BUFFER_SIZE)
 		count = MAX_BUFFER_SIZE;

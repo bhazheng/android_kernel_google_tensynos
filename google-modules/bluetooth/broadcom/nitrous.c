@@ -208,7 +208,6 @@ static int nitrous_lpm_runtime_enable(struct nitrous_bt_lpm *lpm)
 	if (unlikely(rc)) {
 		dev_err(lpm->dev, "Unable to request IRQ for bt_host_wake GPIO\n");
 		logbuffer_log(lpm->log, "Unable to request IRQ for bt_host_wake GPIO");
-		lpm->irq_host_wake = rc;
 		return rc;
 	}
 
@@ -359,7 +358,7 @@ static ssize_t nitrous_proc_write(struct file *file, const char *buf,
 		break;
 	case PROC_WAKELOCK:
 		rc = kstrtoint(lbuf, 10, &value); // Convert string to integer
-		if (rc) {
+		if (rc || value < 0) {
 			dev_err(lpm->dev, "Invalid integer input\n");
 			return -EINVAL;
 		}
@@ -390,13 +389,11 @@ static void nitrous_lpm_remove_proc_entries(struct nitrous_bt_lpm *lpm)
 	if (bluetooth_dir == NULL)
 		return;
 	if (sleep_dir) {
+		remove_proc_entry("wakelock_ctrl", sleep_dir);
 		remove_proc_entry("btwrite", sleep_dir);
 		remove_proc_entry("lpm", sleep_dir);
 		remove_proc_entry("btwake", sleep_dir);
 		remove_proc_entry("sleep", bluetooth_dir);
-	}
-	if (lpm->wakelock_ctrl) {
-		remove_proc_entry("wakelock_ctrl", bluetooth_dir);
 	}
 	if (lpm->timesync_state) {
 		remove_proc_entry("timesync", bluetooth_dir);

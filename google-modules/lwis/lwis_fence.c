@@ -326,7 +326,7 @@ struct lwis_fence_fds lwis_fence_legacy_create(struct lwis_device *lwis_dev)
 	fd_or_err = anon_inode_getfd("lwis_fence_file", &fence_file_ops_legacy, new_fence,
 				     O_RDWR | O_CLOEXEC);
 	if (fd_or_err < 0) {
-		kfree(new_fence);
+		dma_fence_put(&new_fence->dma_fence);
 		dev_err(lwis_dev->dev, "Failed to create a new file instance for lwis_fence\n");
 		return (struct lwis_fence_fds){
 			.error = fd_or_err,

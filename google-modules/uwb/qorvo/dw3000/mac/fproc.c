@@ -143,6 +143,9 @@ void mcps802154_fproc_access_done(struct mcps802154_local *local, bool error)
 {
 	struct mcps802154_access *access = local->fproc.access;
 
+	if (!access)
+		return;
+
 	if (access->common_ops->access_done)
 		access->common_ops->access_done(access, error);
 	local->fproc.access = NULL;

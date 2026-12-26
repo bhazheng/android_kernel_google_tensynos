@@ -65,9 +65,12 @@ static void mcps802154_fproc_tx_wack_rx_frame(struct mcps802154_local *local)
 	access->error = llhw_rx_get_frame(local, &skb, &info);
 	if (!access->error) {
 		/* Is it an ack frame? With same seq number? */
-		if (IEEE802154_FC_TYPE(skb->data[0]) ==
+		if (skb && skb->len > IEEE802154_FC_LEN &&
+		    local->fproc.tx_skb &&
+		    local->fproc.tx_skb->len > IEEE802154_FC_LEN &&
+		    IEEE802154_FC_TYPE(skb->data[0]) ==
 				IEEE802154_FC_TYPE_ACK &&
-				skb->data[IEEE802154_FC_LEN] ==
+		    skb->data[IEEE802154_FC_LEN] ==
 				local->fproc.tx_skb->data[IEEE802154_FC_LEN]) {
 			/* Ack frame. */
 			access->ops->tx_return(
@@ -84,6 +87,12 @@ static void mcps802154_fproc_tx_wack_rx_frame(struct mcps802154_local *local)
 		mcps802154_fproc_access_done(local, false);
 		mcps802154_fproc_access_now(local);
 	} else if (access->error && mcps802154_fproc_is_non_recoverable_error(access)) {
+		if (local->fproc.tx_skb) {
+			access->ops->tx_return(
+					access, 0, local->fproc.tx_skb,
+					MCPS802154_ACCESS_TX_RETURN_REASON_FAILURE);
+			local->fproc.tx_skb = NULL;
+		}
 		mcps802154_fproc_broken_handle(local);
 	} else {
 		mcps802154_fproc_access_done(local, false);
@@ -145,6 +154,13 @@ int mcps802154_fproc_tx_handle(struct mcps802154_local *local,
 
 	if (!skb)
 		return -ENOMEM;
+
+	if (skb->len < 1) {
+		access->ops->tx_return(
+			access, 0, skb,
+			MCPS802154_ACCESS_TX_RETURN_REASON_CANCEL);
+		return -EINVAL;
+	}
 
 	ack_req = skb->data[0] & IEEE802154_FC_ACK_REQ;
 	if (ack_req) {

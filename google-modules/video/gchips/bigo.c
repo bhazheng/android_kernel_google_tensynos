@@ -111,13 +111,19 @@ static inline int on_first_instance_open(struct bigo_core *core)
 	if (rc) {
 		pr_info("failed to enable SLC");
 		kthread_stop(core->worker_thread);
+		core->worker_thread = NULL;
 		goto exit;
 	}
 #if IS_ENABLED(CONFIG_PM)
 	rc = pm_runtime_get_sync(core->dev);
-	if (rc) {
+	if (rc < 0) {
 		pr_err("failed to resume: %d\n", rc);
+		pm_runtime_put_noidle(core->dev);
 		kthread_stop(core->worker_thread);
+		core->worker_thread = NULL;
+		bigo_pt_client_disable(core);
+	} else {
+		rc = 0;
 	}
 #endif
 
@@ -225,6 +231,7 @@ static int bigo_release(struct inode *inode, struct file *file)
 	struct bigo_inst *inst = file->private_data;
 	struct bigo_core *core;
 	struct task_struct *t = NULL;
+	bool is_last = false;
 
 	if (!inst || !inst->core)
 		return -EINVAL;
@@ -235,12 +242,14 @@ static int bigo_release(struct inode *inode, struct file *file)
 	if (list_empty(&core->instances)) {
 		t = core->worker_thread;
 		core->worker_thread = NULL;
-		on_last_inst_close(core);
+		is_last = true;
 	}
 	mutex_unlock(&core->lock);
 
 	if (t)
 		kthread_stop(t);
+	if (is_last)
+		on_last_inst_close(core);
 
 	kref_put(&inst->refcount, bigo_close);
 	return 0;
@@ -383,8 +392,6 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 	struct bigo_ioc_mapping mapping;
 	struct bigo_ioc_frmsize frmsize;
 	struct bigo_cache_info cinfo;
-	struct bigo_inst *curr_inst;
-	bool found = false;
 	int rc = 0;
 
 	if (_IOC_TYPE(cmd) != BIGO_IOC_MAGIC) {
@@ -399,21 +406,7 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 		pr_err("No instance or core\n");
 		return -EINVAL;
 	}
-	mutex_lock(&core->lock);
-	list_for_each_entry(curr_inst, &core->instances, list) {
-		if (curr_inst == inst) {
-			found = true;
-			break;
-		}
-	}
-
-	if (!found) {
-		mutex_unlock(&core->lock);
-		pr_err("this instance is invalid");
-		return -EINVAL;
-	}
 	kref_get(&inst->refcount);
-	mutex_unlock(&core->lock);
 	switch (cmd) {
 	case BIGO_IOCX_PROCESS:
 	{
@@ -423,9 +416,11 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 		u32 hbd;
 		u32 bpp;
 
+		mutex_lock(&inst->lock);
 		if (copy_regs_from_user(core, &desc, user_desc, job)) {
 			pr_err("Failed to copy regs from user\n");
 			rc = -EFAULT;
+			mutex_unlock(&inst->lock);
 			break;
 		}
 
@@ -445,6 +440,7 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 		if(enqueue_prioq(core, inst)) {
 			pr_err("Failed enqueue frame\n");
 			rc = -EFAULT;
+			mutex_unlock(&inst->lock);
 			break;
 		}
 
@@ -459,14 +455,17 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 			rc = (ret > 0) ? 0 : ret;
 		}
 
-		if (rc)
+		if (rc) {
+			mutex_unlock(&inst->lock);
 			break;
+		}
 
 		rc = job->status;
 		if(copy_regs_to_user(&desc, job)) {
 			pr_err("Failed to copy regs to user\n");
 			rc = -EFAULT;
 		}
+		mutex_unlock(&inst->lock);
 		break;
 	}
 	case BIGO_IOCX_MAP:
@@ -476,8 +475,10 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 			break;
 		}
 		rc = bigo_map(core, inst, &mapping);
-		if (rc)
+		if (rc) {
 			pr_err("Error mapping: %d\n", mapping.fd);
+			break;
+		}
 		if (copy_to_user(user_desc, &mapping, sizeof(mapping))) {
 			pr_err("Failed to copy to user\n");
 			rc = -EFAULT;

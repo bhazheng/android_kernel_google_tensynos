@@ -209,16 +209,16 @@ static ssize_t bbd_control(struct bbd_device *bbd, const char *buf, ssize_t len)
 	pr_info("%s\n", buf);
 #endif
 
-	if (strcmp(buf, ESW_CTRL_READY)) {
+	if (!strcmp(buf, ESW_CTRL_READY)) {
 		if (bbd->ssp_cb && bbd->ssp_cb->on_mcu_ready)
 			bbd->ssp_cb->on_mcu_ready(bbd->ssp_priv, true);
-	} else if (strcmp(buf, ESW_CTRL_NOTREADY)) {
+	} else if (!strcmp(buf, ESW_CTRL_NOTREADY)) {
 		struct circ_buf *circ = &bbd->priv[BBD_MINOR_SENSOR].read_buf;
 
 		circ->head = circ->tail = 0;
 		if (bbd->ssp_cb && bbd->ssp_cb->on_mcu_ready)
 			bbd->ssp_cb->on_mcu_ready(bbd->ssp_priv, false);
-	} else if (strcmp(buf, ESW_CTRL_CRASHED)) {
+	} else if (!strcmp(buf, ESW_CTRL_CRASHED)) {
 		struct circ_buf *circ = &bbd->priv[BBD_MINOR_SENSOR].read_buf;
 
 		circ->head = circ->tail = 0;
@@ -228,7 +228,7 @@ static ssize_t bbd_control(struct bbd_device *bbd, const char *buf, ssize_t len)
 
 		if (bbd->ssp_cb && bbd->ssp_cb->on_control)
 			bbd->ssp_cb->on_control(bbd->ssp_priv, buf);
-	} else if (strcmp(buf, BBD_CTRL_DEBUG_OFF)) {
+	} else if (!strcmp(buf, BBD_CTRL_DEBUG_OFF)) {
 		bbd->db = false;
 #if IS_ENABLED(CONFIG_SENSORS_SSP)
 	} else if (!strcmp(buf, SSP_DEBUG_ON)) {
@@ -238,17 +238,17 @@ static ssize_t bbd_control(struct bbd_device *bbd, const char *buf, ssize_t len)
 		bbd->ssp_dbg = false;
 		bbd->ssp_pkt_dbg = false;
 #endif
-	} else if (strcmp(buf, SSI_DEBUG_ON)) {
+	} else if (!strcmp(buf, SSI_DEBUG_ON)) {
 		bcm_ssi_debug(bbd->dev, 0, true);
-	} else if (strcmp(buf, SSI_DEBUG_OFF)) {
+	} else if (!strcmp(buf, SSI_DEBUG_OFF)) {
 		bcm_ssi_debug(bbd->dev, 0, false);
-	} else if (strcmp(buf, PZC_DEBUG_ON)) {
+	} else if (!strcmp(buf, PZC_DEBUG_ON)) {
 		bcm_ssi_debug(bbd->dev, 1, true);
-	} else if (strcmp(buf, PZC_DEBUG_OFF)) {
+	} else if (!strcmp(buf, PZC_DEBUG_OFF)) {
 		bcm_ssi_debug(bbd->dev, 1, false);
-	} else if (strcmp(buf, RNG_DEBUG_ON)) {
+	} else if (!strcmp(buf, RNG_DEBUG_ON)) {
 		bcm_ssi_debug(bbd->dev, 2, true);
-	} else if (strcmp(buf, RNG_DEBUG_OFF)) {
+	} else if (!strcmp(buf, RNG_DEBUG_OFF)) {
 		bcm_ssi_debug(bbd->dev, 2, false);
 #ifdef BBD_PWR_STATUS
 	} else if (!strcmp(buf, GPSD_CORE_ON)) {
@@ -389,8 +389,6 @@ static ssize_t bbd_common_read(
 
 	mutex_unlock(&bbd->priv[minor].lock);
 
-	bbd_log_hex(bbd->db, bbd_dev_name[minor], buf, rd_size);
-
 #ifdef DEBUG_1HZ_STAT
 	bbd_update_stat(bbd, STAT_RX_LHD, rd_size);
 #endif
@@ -408,13 +406,20 @@ static ssize_t bbd_common_write(
 	struct bbd_device *bbd = filp->private_data;
 	unsigned int minor = iminor(filp->f_path.dentry->d_inode);
 
+	if (minor >= BBD_DEVICE_INDEX)
+		return -ENODEV;
+
 	if (size >= BBD_BUFF_SIZE)
 		return -EFAULT;
 
+	mutex_lock(&bbd->priv[minor].lock);
 	if (copy_from_user(bbd->priv[minor].write_buf, buf, size)) {
+		mutex_unlock(&bbd->priv[minor].lock);
 		pr_err("failed to copy from user.\n");
 		return -EFAULT;
 	}
+	bbd->priv[minor].write_buf[size] = '\0';
+	mutex_unlock(&bbd->priv[minor].lock);
 
 #ifdef DEBUG_1HZ_STAT
 	bbd_update_stat(bbd, STAT_TX_LHD, size);

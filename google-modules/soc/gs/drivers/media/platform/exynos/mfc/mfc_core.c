@@ -799,6 +799,10 @@ err_wq_meerkat:
 	imgloader_desc_release(&core->mfc_imgloader_desc);
 #endif
 	free_irq(core->irq, core);
+	if (core->votf_base)
+		iounmap(core->votf_base);
+	if (core->hwfc_base)
+		iounmap(core->hwfc_base);
 	if (core->sysreg_base)
 		iounmap(core->sysreg_base);
 	if (core->ssmt0_base)
@@ -836,6 +840,10 @@ static void mfc_core_remove(struct platform_device *pdev)
 	mfc_core_destroy_listable_wq_core(core);
 	mfc_core_run_deinit_hw(core);
 	free_irq(core->irq, core);
+	if (core->votf_base)
+		iounmap(core->votf_base);
+	if (core->hwfc_base)
+		iounmap(core->hwfc_base);
 	if (core->sysreg_base)
 		iounmap(core->sysreg_base);
 	if (core->ssmt0_base)
@@ -930,6 +938,7 @@ static int mfc_core_suspend(struct device *device)
 	ret = mfc_core_run_sleep(core);
 	if (ret) {
 		mfc_core_err("Failed core_run_sleep\n");
+		mfc_core_release_hwlock_dev(core);
 		return -EFAULT;
 	}
 
@@ -990,6 +999,7 @@ static int mfc_core_resume(struct device *device)
 	ret = mfc_core_run_wakeup(core);
 	if (ret) {
 		mfc_core_err("Failed core_run_wakeup\n");
+		mfc_core_release_hwlock_dev(core);
 		return -EFAULT;
 	}
 

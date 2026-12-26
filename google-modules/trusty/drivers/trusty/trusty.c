@@ -9,6 +9,7 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/stat.h>
 #include <linux/string.h>
@@ -733,8 +734,16 @@ static void trusty_init_version(struct trusty_state *s, struct device *dev)
 		goto err_get_size;
 
 	version_str_len = ret;
+	if (version_str_len > SZ_4K) {
+		ret = -EINVAL;
+		goto err_get_size;
+	}
 
 	s->version_str = kmalloc(version_str_len + 1, GFP_KERNEL);
+	if (!s->version_str) {
+		ret = -ENOMEM;
+		goto err_get_size;
+	}
 	for (i = 0; i < version_str_len; i++) {
 		ret = trusty_fast_call32(dev, SMC_FC_GET_VERSION_STR, i, 0, 0);
 		if (ret < 0)

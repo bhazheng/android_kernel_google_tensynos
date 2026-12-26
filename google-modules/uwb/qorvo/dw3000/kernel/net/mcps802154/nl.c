@@ -819,6 +819,10 @@ static int mcps802154_nl_get_calibration(struct sk_buff *skb,
 	}
 
 	calibrations = nla_nest_start(msg, MCPS802154_ATTR_CALIBRATIONS);
+	if (!calibrations) {
+		err = -EMSGSIZE;
+		goto nla_put_failure;
+	}
 	if (info->attrs[MCPS802154_ATTR_CALIBRATIONS]) {
 		int rem;
 
@@ -917,6 +921,10 @@ static int mcps802154_nl_list_calibration(struct sk_buff *skb,
 	}
 
 	calibrations = nla_nest_start(msg, MCPS802154_ATTR_CALIBRATIONS);
+	if (!calibrations) {
+		err = -EMSGSIZE;
+		goto nla_put_failure;
+	}
 	for (entry = list; *entry; entry++) {
 		/* Put the result in the response message. */
 		err = mcps802154_nl_put_calibration(msg, *entry, 0, NULL, true);

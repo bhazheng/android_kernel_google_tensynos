@@ -279,21 +279,28 @@ int gxp_client_acquire_vd_wakelock(struct gxp_client *client,
 		return -EINVAL;
 	}
 
+	if (!client->vd) {
+		dev_err(gxp->dev,
+			"Must allocate a VIRTUAL_DEVICE to acquire VIRTUAL_DEVICE wakelock\n");
+		return -EINVAL;
+	}
+
+	down_write(&gxp->vd_semaphore);
 	if (client->vd->state == GXP_VD_UNAVAILABLE) {
+		up_write(&gxp->vd_semaphore);
 		dev_err(gxp->dev,
 			"Cannot acquire VIRTUAL_DEVICE wakelock on a broken virtual device\n");
 		return -ENODEV;
 	}
 
+	orig_state = client->vd->state;
 	if (!client->has_vd_wakelock) {
-		down_write(&gxp->vd_semaphore);
-		orig_state = client->vd->state;
 		if (client->vd->state == GXP_VD_READY || client->vd->state == GXP_VD_OFF)
 			ret = gxp_vd_run(client->vd);
 		else
 			ret = gxp_vd_resume(client->vd);
-		up_write(&gxp->vd_semaphore);
 	}
+	up_write(&gxp->vd_semaphore);
 
 	if (ret)
 		goto out;

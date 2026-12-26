@@ -139,7 +139,7 @@ int mcps802154_register_llhw(struct mcps802154_llhw *llhw)
 	local->mac_pan_coord = false;
 
 	mutex_lock(&registered_llhw_lock);
-	list_add(&local->registered_entry, &registered_llhw);
+	list_add_tail(&local->registered_entry, &registered_llhw);
 	mutex_unlock(&registered_llhw_lock);
 
 	return 0;

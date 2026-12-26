@@ -12,6 +12,7 @@
 #include <linux/err.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/compiler_types.h>
 #include <linux/uaccess.h>
@@ -357,6 +358,16 @@ static int construct_io_entry(struct lwis_client *client, struct lwis_io_entry *
 				goto error_free_buf;
 			}
 
+			if (k_entries[i].write_to_buffer.size_in_bytes > SZ_16M) {
+				dev_err(lwis_dev->dev,
+					"PDMA buffer size %zu exceeds limit\n",
+					(size_t)k_entries[i].write_to_buffer.size_in_bytes);
+				dma_buf_put(dma_buffer);
+				ret = -EINVAL;
+				kfree(sys_map);
+				goto error_free_buf;
+			}
+
 			k_bytes_from_userspace =
 				kmalloc(k_entries[i].write_to_buffer.size_in_bytes, GFP_KERNEL);
 			if (!k_bytes_from_userspace) {
@@ -379,7 +390,7 @@ static int construct_io_entry(struct lwis_client *client, struct lwis_io_entry *
 			}
 			k_entries[i].write_to_buffer.bytes = k_bytes_from_userspace;
 
-			if (dma_buf_vmap(dma_buffer, sys_map) < 0) {
+			if (dma_buf_vmap_unlocked(dma_buffer, sys_map) < 0) {
 				dev_err(lwis_dev->dev, "PDMA buffer IO failed because vmap failed");
 				dma_buf_put(dma_buffer);
 				ret = -EFAULT;
@@ -391,7 +402,7 @@ static int construct_io_entry(struct lwis_client *client, struct lwis_io_entry *
 			if (dma_buf_begin_cpu_access(dma_buffer, DMA_BIDIRECTIONAL) < 0) {
 				dev_err(lwis_dev->dev,
 					"PDMA buffer IO failed because CPU cannot have access to the buffer");
-				dma_buf_vunmap(dma_buffer, sys_map);
+				dma_buf_vunmap_unlocked(dma_buffer, sys_map);
 				dma_buf_put(dma_buffer);
 				ret = -EFAULT;
 				kfree(sys_map);
@@ -403,7 +414,7 @@ static int construct_io_entry(struct lwis_client *client, struct lwis_io_entry *
 
 			if (!k_entries[i].write_to_buffer.buffer) {
 				dma_buf_end_cpu_access(dma_buffer, DMA_BIDIRECTIONAL);
-				dma_buf_vunmap(dma_buffer, sys_map);
+				dma_buf_vunmap_unlocked(dma_buffer, sys_map);
 				dma_buf_put(dma_buffer);
 				ret = -EFAULT;
 				kfree(sys_map);
@@ -1477,7 +1488,7 @@ static int cmd_transaction_submit(struct lwis_client *client, struct lwis_cmd_pk
 		dev_err(lwis_dev->dev, "Invalid trigger condition node count %lu\n",
 			k_transaction->info.trigger_condition.num_nodes);
 		ret = -EINVAL;
-		goto err_free_cmd;
+		goto err_free_transaction;
 	}
 
 	if (k_transaction->info.trigger_condition.num_nodes > LWIS_TRIGGER_NODES_MAX_NUM) {
@@ -1486,7 +1497,7 @@ static int cmd_transaction_submit(struct lwis_client *client, struct lwis_cmd_pk
 			k_transaction->info.trigger_condition.num_nodes,
 			LWIS_TRIGGER_NODES_MAX_NUM);
 		ret = -EINVAL;
-		goto err_free_cmd;
+		goto err_free_transaction;
 	}
 
 	ret = construct_io_entry(client, k_transaction->info.io_entries,
@@ -1494,7 +1505,7 @@ static int cmd_transaction_submit(struct lwis_client *client, struct lwis_cmd_pk
 				 &k_transaction->info.io_entries);
 	if (ret) {
 		dev_err(lwis_dev->dev, "Failed to prepare lwis io entries for transaction\n");
-		goto err_free_cmd;
+		goto err_free_transaction;
 	}
 
 	k_transaction->legacy_lwis_fence = (header->cmd_id == LWIS_CMD_ID_TRANSACTION_SUBMIT_V5 ||
@@ -1541,6 +1552,9 @@ static int cmd_transaction_submit(struct lwis_client *client, struct lwis_cmd_pk
 
 	kfree(cmd);
 	return 0;
+
+err_free_transaction:
+	kfree(k_transaction);
 
 err_free_cmd:
 	kfree(cmd);
@@ -1618,6 +1632,14 @@ static int construct_periodic_io_from_cmd(struct lwis_client *client,
 
 	memcpy(&k_periodic_io->info, &k_info.info, sizeof(k_periodic_io->info));
 
+	if (k_periodic_io->info.batch_size <= 0 || k_periodic_io->info.period_ns <= 0) {
+		dev_err(lwis_dev->dev,
+			"Invalid periodic io params: batch_size=%d period_ns=%lld\n",
+			k_periodic_io->info.batch_size, k_periodic_io->info.period_ns);
+		ret = -EINVAL;
+		goto error_free_periodic_io;
+	}
+
 	ret = construct_io_entry(client, k_periodic_io->info.io_entries,
 				 k_periodic_io->info.num_io_entries,
 				 &k_periodic_io->info.io_entries);
@@ -1665,7 +1687,7 @@ static int cmd_periodic_io_submit(struct lwis_client *client, struct lwis_cmd_pk
 	if (ret) {
 		k_periodic_io_info.info.id = LWIS_ID_INVALID;
 		lwis_periodic_io_free(lwis_dev, k_periodic_io);
-		goto err_exit;
+		goto err_unlock;
 	}
 
 	mutex_unlock(&client->lock);
@@ -1675,8 +1697,9 @@ static int cmd_periodic_io_submit(struct lwis_client *client, struct lwis_cmd_pk
 	return copy_pkt_to_user(lwis_dev, u_msg, (void *)&k_periodic_io_info,
 				sizeof(k_periodic_io_info));
 
-err_exit:
+err_unlock:
 	mutex_unlock(&client->lock);
+err_exit:
 	header->ret_code = ret;
 	return copy_pkt_to_user(lwis_dev, u_msg, (void *)header, sizeof(*header));
 }

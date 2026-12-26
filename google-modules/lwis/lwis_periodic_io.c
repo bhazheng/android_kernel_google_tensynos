@@ -172,6 +172,9 @@ static int process_io_entries(struct lwis_client *client,
 	const int reg_value_bytewidth = lwis_dev->native_value_bitwidth / 8;
 	unsigned long flags;
 
+	if (info->batch_size <= 0)
+		return -EINVAL;
+
 	read_buf = (uint8_t *)resp + sizeof(struct lwis_periodic_io_response_header) +
 		   periodic_io->batch_count * (resp->results_size_bytes / info->batch_size);
 
@@ -462,6 +465,7 @@ static int queue_periodic_io_locked(struct lwis_client *client,
 	if (!periodic_io_list) {
 		pr_err_ratelimited("Cannot create timer/periodic io list\n");
 		kfree(periodic_io->resp);
+		periodic_io->resp = NULL;
 		return -EINVAL;
 	}
 	periodic_io->periodic_io_list = periodic_io_list;
@@ -615,6 +619,7 @@ int lwis_periodic_io_client_cleanup(struct lwis_client *client)
 	spin_lock_irqsave(&client->periodic_io_lock, flags);
 	hash_for_each_safe(client->timer_list, i, tmp, it_periodic_io_list, node) {
 		hash_del(&it_periodic_io_list->node);
+		kfree(it_periodic_io_list);
 	}
 	spin_unlock_irqrestore(&client->periodic_io_lock, flags);
 	return 0;

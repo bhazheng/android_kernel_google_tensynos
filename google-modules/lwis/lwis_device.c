@@ -167,6 +167,11 @@ static int lwis_open(struct inode *node, struct file *fp)
 
 	if (lwis_bus_manager_connect_client(lwis_client)) {
 		dev_err(lwis_dev->dev, "Failed to connect lwis client to bus manager\n");
+		spin_lock_irqsave(&lwis_dev->lock, flags);
+		list_del(&lwis_client->node);
+		spin_unlock_irqrestore(&lwis_dev->lock, flags);
+		fp->private_data = NULL;
+		kfree(lwis_client);
 		return -EINVAL;
 	}
 
@@ -221,16 +226,19 @@ static inline bool check_client_exists(const struct lwis_device *lwis_dev,
 static void release_client(struct lwis_client *lwis_client)
 {
 	struct lwis_device *lwis_dev = lwis_client->lwis_dev;
+	unsigned long flags;
 
 	cleanup_client(lwis_client);
 
 	/* Take this lwis_client off the list of active clients */
+	spin_lock_irqsave(&lwis_dev->lock, flags);
 	if (check_client_exists(lwis_dev, lwis_client)) {
 		list_del(&lwis_client->node);
 	} else {
 		dev_err(lwis_dev->dev,
 			"Trying to release a client tied to this device, but the entry was not found on the clients list.");
 	}
+	spin_unlock_irqrestore(&lwis_dev->lock, flags);
 
 	lwis_bus_manager_disconnect_client(lwis_client);
 

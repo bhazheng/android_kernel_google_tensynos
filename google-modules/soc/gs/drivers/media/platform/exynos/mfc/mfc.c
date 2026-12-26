@@ -357,7 +357,7 @@ static int __mfc_init_enc_ctx(struct mfc_ctx *ctx)
 
 fail_enc_init:
 	__mfc_deinit_enc_ctx(ctx);
-	return 0;
+	return ret;
 }
 
 /* Open an MFC node */
@@ -420,8 +420,10 @@ static int mfc_open(struct file *file)
 		break;
 	}
 
-	if (!vdev)
+	if (!vdev) {
+		ret = -ENODEV;
 		goto err_vdev;
+	}
 
 	v4l2_fh_init(&ctx->fh, vdev);
 	v4l2_fh_add(&ctx->fh, file);
@@ -536,7 +538,10 @@ err_drm_start:
 	call_cop(ctx, cleanup_ctx_ctrls, ctx);
 
 err_ctx_ctrls:
-	vfree(dev->regression_val);
+	if (dev->num_inst == 1 && dev->regression_val) {
+		vfree(dev->regression_val);
+		dev->regression_val = NULL;
+	}
 
 err_ctx_init:
 	dev->ctx[ctx->num] = 0;
@@ -613,9 +618,10 @@ static int mfc_release(struct file *file)
 	if (ctx->type == MFCINST_ENCODER)
 		mfc_meminfo_cleanup_outbuf_q(ctx);
 
-	if (dev->num_inst == 0)
-		if (dev->regression_val)
-			vfree(dev->regression_val);
+	if (dev->num_inst == 0 && dev->regression_val) {
+		vfree(dev->regression_val);
+		dev->regression_val = NULL;
+	}
 
 	if (ctx->type == MFCINST_DECODER)
 		__mfc_deinit_dec_ctx(ctx);
