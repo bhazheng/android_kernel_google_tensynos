@@ -7,6 +7,7 @@
 
 /* Linux includes */
 #ifdef CONFIG_OF
+#include <linux/cred.h>
 #include <linux/of.h>
 #endif
 #include <linux/clk.h>
@@ -226,6 +227,7 @@ static struct gpu_dvfs_metrics_uid_stats *gpu_dvfs_create_uid_stats(struct pixel
 	ret->gpu_active_ns_last = 0;
 	ret->timestamp_ns_last = ktime_get_ns();
 
+	atomic_set(&ret->active_kctx_count, 0);
 	ret->uid = uid;
 
 	return ret;
@@ -266,8 +268,6 @@ int gpu_dvfs_kctx_init(struct kbase_context *kctx)
 	struct kbase_device *kbdev = kctx->kbdev;
 	struct pixel_context *pc = kbdev->platform_context;
 	struct pixel_platform_data *pd = kctx->platform_data;
-	struct task_struct *task;
-	struct pid *pid;
 	kuid_t uid;
 	u8 uid_hash;
 	unsigned long flags;
@@ -275,12 +275,8 @@ int gpu_dvfs_kctx_init(struct kbase_context *kctx)
 	struct gpu_dvfs_metrics_uid_stats *stats = NULL;
 	int ret = 0;
 
-	/* Get UID from task_struct */
-	pid = find_get_pid(kctx->kprcs->tgid);
-	task = get_pid_task(pid, PIDTYPE_TGID);
-	uid = task->cred->uid;
-	put_task_struct(task);
-	put_pid(pid);
+	/* Context creation runs in the process that owns the GPU context. */
+	uid = task_uid(current->group_leader);
 	uid_hash = gpu_dvfs_hash_uid_stats(__kuid_val(uid));
 
 	mutex_lock(&kbdev->kctx_list_lock);
@@ -316,7 +312,7 @@ int gpu_dvfs_kctx_init(struct kbase_context *kctx)
 		spin_unlock_irqrestore(&pc->dvfs.metrics.lock, flags);
 	}
 
-	stats->active_kctx_count++;
+	atomic_inc(&stats->active_kctx_count);
 
 	/* Store a direct link in the kctx */
 	pd->stats = stats;
@@ -336,15 +332,10 @@ done:
  */
 void gpu_dvfs_kctx_term(struct kbase_context *kctx)
 {
-	struct kbase_device *kbdev = kctx->kbdev;
 	struct pixel_platform_data *pd = kctx->platform_data;
 	struct gpu_dvfs_metrics_uid_stats *stats = pd->stats;
-	unsigned long flags;
 
-	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
-	stats->active_kctx_count--;
-	WARN_ON(stats->active_kctx_count < 0);
-	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
+	WARN_ON(atomic_dec_return(&stats->active_kctx_count) < 0);
 }
 
 int gpu_dvfs_metrics_init(struct kbase_device *kbdev)
