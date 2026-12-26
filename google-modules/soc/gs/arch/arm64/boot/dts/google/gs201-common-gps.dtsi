@@ -48,8 +48,6 @@
 		samsung,pins = "gpa6-4";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
-		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_PREV>;
-		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
 	};
 };
 
@@ -89,7 +87,7 @@
 				status = "okay";
 				gpios = <&gpp15 1 GPIO_ACTIVE_HIGH>;
 				pinctrl-names = "default";
-				assert-falling-edge = <0>;
+				assert-falling-edge;
 			};
 		};
 	};
