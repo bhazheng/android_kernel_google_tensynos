@@ -993,9 +993,11 @@ static void gxp_pm_parse_pmu_base(struct gxp_dev *gxp)
 	if (of_find_property(dev->of_node, "pmu-aur-status", NULL) &&
 	    !of_property_read_u32_index(dev->of_node, "pmu-aur-status", 0, &reg)) {
 		aur_status = devm_ioremap(dev, reg, 0x4);
+		if (!aur_status)
+			aur_status = ERR_PTR(-ENOMEM);
 	}
 
-	if (!IS_ERR(aur_status))
+	if (!IS_ERR_OR_NULL(aur_status))
 		goto out;
 
 	/* Fall back to try pasring from resource if the property not found. */

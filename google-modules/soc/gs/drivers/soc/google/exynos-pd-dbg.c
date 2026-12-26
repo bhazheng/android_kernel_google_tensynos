@@ -10,6 +10,7 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/kernel.h>
+#include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/of_address.h>
 #include <linux/of_platform.h>
@@ -42,13 +43,13 @@ static int exynos_pd_dbg_long_test(struct device *dev)
 			dev_err(dev, "%d get failed\n", i);
 			return ret;
 		}
-		mdelay(50);
+		msleep(50);
 		ret = pm_runtime_put_sync(dev);
 		if (ret) {
 			dev_err(dev, "%d put failed\n", i);
 			return ret;
 		}
-		mdelay(50);
+		msleep(50);
 	}
 
 	dev_info(dev, "Test done\n");

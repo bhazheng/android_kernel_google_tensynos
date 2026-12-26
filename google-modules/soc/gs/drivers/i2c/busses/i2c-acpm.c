@@ -40,7 +40,7 @@ static u32 acpm_mfd_bus_func(struct i2c_adapter *adap)
 }
 
 static const struct i2c_algorithm acpm_mfd_bus_algorithm = {
-	.master_xfer		= acpm_mfd_bus_xfer,
+	.xfer			= acpm_mfd_bus_xfer,
 	.functionality		= acpm_mfd_bus_func,
 };
 
@@ -93,6 +93,14 @@ static int acpm_mfd_bus_probe(struct platform_device *pdev)
 	return ret;
 }
 
+static void acpm_mfd_bus_remove(struct platform_device *pdev)
+{
+	struct acpm_mfd_bus *acpm_mfd_bus = platform_get_drvdata(pdev);
+
+	if (acpm_mfd_bus)
+		i2c_del_adapter(&acpm_mfd_bus->adap);
+}
+
 static const struct of_device_id acpm_mfd_bus_match[] = {
 	{ .compatible = "google,i2c-acpm" },
 	{}
@@ -101,6 +109,7 @@ MODULE_DEVICE_TABLE(of, acpm_mfd_bus_match);
 
 static struct platform_driver acpm_mfd_bus_driver = {
 	.probe		= acpm_mfd_bus_probe,
+	.remove		= acpm_mfd_bus_remove,
 	.driver		= {
 		.name	= "i2c-acpm",
 		.owner	= THIS_MODULE,

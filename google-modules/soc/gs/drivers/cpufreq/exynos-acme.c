@@ -421,19 +421,27 @@ static int exynos_cpufreq_pm_notifier(struct notifier_block *notifier,
 	switch (pm_event) {
 	case PM_SUSPEND_PREPARE:
 		list_for_each_entry_reverse(domain, &domains, list) {
+			int ret;
+
 			policy = cpufreq_cpu_get(cpumask_any(&domain->cpus));
 			if (!policy)
 				continue;
-			if (__exynos_cpufreq_suspend(policy, domain))
+			ret = __exynos_cpufreq_suspend(policy, domain);
+			cpufreq_cpu_put(policy);
+			if (ret)
 				return NOTIFY_BAD;
 		}
 		break;
 	case PM_POST_SUSPEND:
 		list_for_each_entry(domain, &domains, list) {
+			int ret;
+
 			policy = cpufreq_cpu_get(cpumask_any(&domain->cpus));
 			if (!policy)
 				continue;
-			if (__exynos_cpufreq_resume(policy, domain))
+			ret = __exynos_cpufreq_resume(policy, domain);
+			cpufreq_cpu_put(policy);
+			if (ret)
 				return NOTIFY_BAD;
 		}
 		break;
@@ -470,9 +478,9 @@ static ssize_t freq_qos_min_show(struct device *dev,
 	struct exynos_cpufreq_domain *domain;
 
 	list_for_each_entry(domain, &domains, list)
-		count += snprintf(buf + count, 30, "cpu%d: qos_min: %d\n",
-				  cpumask_first(&domain->cpus),
-				  domain->user_min_qos_req.pnode.prio);
+		count += sysfs_emit_at(buf, count, "cpu%d: qos_min: %d\n",
+				       cpumask_first(&domain->cpus),
+				       domain->user_min_qos_req.pnode.prio);
 	return count;
 }
 
@@ -484,7 +492,7 @@ static ssize_t freq_qos_min_store(struct device *dev,
 	struct exynos_cpufreq_domain *domain;
 
 	ret = sscanf(buf, "%d %8d", &cpu, &freq);
-	if (!ret)
+	if (ret != 2)
 		return -EINVAL;
 
 	if (cpu < 0 || cpu >= num_possible_cpus() || freq < 0)
@@ -506,9 +514,9 @@ static ssize_t freq_qos_max_show(struct device *dev,
 	struct exynos_cpufreq_domain *domain;
 
 	list_for_each_entry(domain, &domains, list)
-		count += snprintf(buf + count, 30, "cpu%d: qos_max: %d\n",
-				  cpumask_first(&domain->cpus),
-				  domain->user_max_qos_req.pnode.prio);
+		count += sysfs_emit_at(buf, count, "cpu%d: qos_max: %d\n",
+				       cpumask_first(&domain->cpus),
+				       domain->user_max_qos_req.pnode.prio);
 	return count;
 }
 
@@ -520,7 +528,7 @@ static ssize_t freq_qos_max_store(struct device *dev,
 	struct exynos_cpufreq_domain *domain;
 
 	ret = sscanf(buf, "%d %8d", &cpu, &freq);
-	if (!ret)
+	if (ret != 2)
 		return -EINVAL;
 
 	if (cpu < 0 || cpu >= num_possible_cpus() || freq < 0)
@@ -633,8 +641,11 @@ static int cpufreq_fops_open(struct inode *inode, struct file *filp)
 	ret = freq_qos_add_request(fops->freq_constraints, req,
 				   fops->req_type,
 				   fops->default_value);
-	if (ret)
+	if (ret) {
+		kfree(req);
+		filp->private_data = NULL;
 		return ret;
+	}
 
 	return 0;
 }
@@ -725,8 +736,12 @@ static int init_constraint_table_dt(struct exynos_cpufreq_dm *dm,
 	size = of_property_count_u32_elems(dn, "table");
 	if (size < 0)
 		return size;
+	if (size == 0 || (size & 1))
+		return -EINVAL;
 
 	table_size = size / 2;
+	if (table_size <= 0)
+		return -EINVAL;
 	table = kcalloc(table_size, sizeof(*table), GFP_KERNEL);
 	if (!table)
 		return -ENOMEM;
@@ -1025,8 +1040,12 @@ init_fops(struct exynos_cpufreq_domain *domain, struct cpufreq_policy *policy)
 	}
 
 	node_name_buffer = kzalloc(buffer_size, GFP_KERNEL);
-	if (!node_name_buffer)
+	if (!node_name_buffer) {
+		misc_deregister(&domain->min_qos_fops.miscdev);
+		kfree(domain->min_qos_fops.miscdev.name);
+		domain->min_qos_fops.miscdev.name = NULL;
 		return -ENOMEM;
+	}
 
 	snprintf(node_name_buffer, buffer_size,
 		 "cluster%d_freq_max", domain->id);
@@ -1049,6 +1068,9 @@ init_fops(struct exynos_cpufreq_domain *domain, struct cpufreq_policy *policy)
 	if (ret) {
 		pr_err("CPUFREQ couldn't register misc device max for domain %d", domain->id);
 		kfree(node_name_buffer);
+		misc_deregister(&domain->min_qos_fops.miscdev);
+		kfree(domain->min_qos_fops.miscdev.name);
+		domain->min_qos_fops.miscdev.name = NULL;
 		return ret;
 	}
 
@@ -1124,7 +1146,8 @@ static int init_domain(struct exynos_cpufreq_domain *domain,
 			if (volt_table[index] <= val)
 				break;
 		}
-		domain->max_freq = min(domain->max_freq, (unsigned int)freq_table[index]);
+		if (index < orig_table_size)
+			domain->max_freq = min(domain->max_freq, (unsigned int)freq_table[index]);
 		domain->max_freq_qos = domain->max_freq;
 	}
 
@@ -1153,6 +1176,7 @@ static int init_domain(struct exynos_cpufreq_domain *domain,
 				     GFP_KERNEL);
 	if (!domain->freq_table) {
 		kfree(freq_table);
+		kfree(volt_table);
 		return -ENOMEM;
 	}
 
@@ -1184,12 +1208,14 @@ static int init_domain(struct exynos_cpufreq_domain *domain,
 	ret = of_property_read_string(dn, "sibling-cpus", &buf);
 	if (ret) {
 		kfree(freq_table);
+		kfree(volt_table);
 		return ret;
 	}
 	cpulist_parse(buf, &domain->cpus);
 	cpumask_and(&domain->cpus, &domain->cpus, cpu_possible_mask);
 	if (cpumask_weight(&domain->cpus) == 0) {
 		kfree(freq_table);
+		kfree(volt_table);
 		return -ENODEV;
 	}
 

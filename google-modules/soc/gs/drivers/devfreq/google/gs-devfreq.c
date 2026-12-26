@@ -56,6 +56,7 @@
 #define HZ_PER_KHZ	1000
 
 static struct exynos_devfreq_data **devfreq_data;
+static int num_domains;
 
 static u32 freq_array[6];
 static u32 boot_array[2];
@@ -361,7 +362,7 @@ static unsigned long _exynos_devfreq_get_freq(unsigned int devfreq_type)
 	struct exynos_devfreq_data *data = NULL;
 	unsigned long freq;
 
-	if (devfreq_data)
+	if (devfreq_data && devfreq_type < num_domains)
 		data = devfreq_data[devfreq_type];
 
 	if (!data) {
@@ -424,7 +425,8 @@ int exynos_devfreq_get_boundary(unsigned int devfreq_type,
 	if (!devfreq_data)
 		return -ENODEV;
 
-	if ((devfreq_type >= DEVFREQ_MIF) && (devfreq_type < DEVFREQ_TYPE_END)) {
+	if ((devfreq_type >= DEVFREQ_MIF) && (devfreq_type < DEVFREQ_TYPE_END) &&
+	    (devfreq_type < num_domains)) {
 		data = devfreq_data[devfreq_type];
 	} else
 		return -EINVAL;
@@ -449,7 +451,8 @@ int exynos_devfreq_lock_freq(unsigned int devfreq_type, unsigned int target_freq
 	if (!devfreq_data)
 		return -ENODEV;
 
-	if ((devfreq_type >= DEVFREQ_MIF) && (devfreq_type < DEVFREQ_TYPE_END)) {
+	if ((devfreq_type >= DEVFREQ_MIF) && (devfreq_type < DEVFREQ_TYPE_END) &&
+	    (devfreq_type < num_domains)) {
 		data = devfreq_data[devfreq_type];
 	} else
 		return -EINVAL;
@@ -626,41 +629,41 @@ static ssize_t show_exynos_devfreq_info(struct device *dev,
 	ssize_t count = 0;
 	int i;
 
-	count = snprintf(buf, PAGE_SIZE,
-			 "[Exynos DEVFREQ Data]\n"
-			 "devfreq dev name : %20s\n"
-			 "devfreq type     : %20d\n"
-			 "Exynos SS flag   : %20u\n",
-			 dev_name(data->dev), data->devfreq_type,
-			 data->ess_flag);
+	count = sysfs_emit_at(buf, count,
+			      "[Exynos DEVFREQ Data]\n"
+			      "devfreq dev name : %20s\n"
+			      "devfreq type     : %20d\n"
+			      "Exynos SS flag   : %20u\n",
+			      dev_name(data->dev), data->devfreq_type,
+			      data->ess_flag);
 
-	count += snprintf(buf + count, PAGE_SIZE,
-			  "\n<Frequency data>\n"
-			  "OPP list length  : %20u\n",
-			  data->max_state);
-	count += snprintf(buf + count, PAGE_SIZE, "freq opp table\n");
-	count += snprintf(buf + count, PAGE_SIZE,
-			  "\t  idx      freq       volt\n");
+	count += sysfs_emit_at(buf, count,
+			       "\n<Frequency data>\n"
+			       "OPP list length  : %20u\n",
+			       data->max_state);
+	count += sysfs_emit_at(buf, count, "freq opp table\n");
+	count += sysfs_emit_at(buf, count,
+			       "\t  idx      freq       volt\n");
 
 	for (i = 0; i < data->max_state; i++)
-		count += snprintf(buf + count, PAGE_SIZE, "\t%5u %10u %10u\n",
-				  data->opp_list[i].idx, data->opp_list[i].freq,
-				  data->opp_list[i].volt);
+		count += sysfs_emit_at(buf, count, "\t%5u %10u %10u\n",
+				       data->opp_list[i].idx, data->opp_list[i].freq,
+				       data->opp_list[i].volt);
 
-	count += snprintf(buf + count, PAGE_SIZE,
-			  "default_qos     : %20u\n"
-			  "initial_freq    : %20lu\n"
-			  "min_freq        : %20u\n"
-			  "max_freq        : %20u\n"
-			  "boot_timeout(s) : %20u\n"
-			  "max_state       : %20u\n",
-			  data->default_qos, data->devfreq_profile.initial_freq,
-			  data->min_freq, data->max_freq,
-			  data->boot_qos_timeout, data->max_state);
+	count += sysfs_emit_at(buf, count,
+			       "default_qos     : %20u\n"
+			       "initial_freq    : %20lu\n"
+			       "min_freq        : %20u\n"
+			       "max_freq        : %20u\n"
+			       "boot_timeout(s) : %20u\n"
+			       "max_state       : %20u\n",
+			       data->default_qos, data->devfreq_profile.initial_freq,
+			       data->min_freq, data->max_freq,
+			       data->boot_qos_timeout, data->max_state);
 
-	count += snprintf(buf + count, PAGE_SIZE, "\n<Governor data>\n");
-	count += snprintf(buf + count, PAGE_SIZE, "governor_name   : %20s\n",
-			  data->governor_name);
+	count += sysfs_emit_at(buf, count, "\n<Governor data>\n");
+	count += sysfs_emit_at(buf, count, "governor_name   : %20s\n",
+			       data->governor_name);
 	return count;
 }
 
@@ -844,22 +847,22 @@ static ssize_t show_alt_dvfs_info(struct device *dev,
 
 	for (i = 0; i < data->simple_interactive_data.alt_data.num_target_load;
 	     i++) {
-		count += snprintf(buf + count, PAGE_SIZE, "%d%s",
-				  data->simple_interactive_data.alt_data.target_load[i],
-				  (i ==
-				   (data->simple_interactive_data.alt_data.num_target_load - 1)) ?
-				   "" : " ");
+		count += sysfs_emit_at(buf, count, "%d%s",
+				       data->simple_interactive_data.alt_data.target_load[i],
+				       (i ==
+					(data->simple_interactive_data.alt_data.num_target_load - 1)) ?
+					"" : " ");
 	}
-	count += snprintf(buf + count, PAGE_SIZE, "\n");
+	count += sysfs_emit_at(buf, count, "\n");
 	/* Parameters */
-	count += snprintf(buf + count, PAGE_SIZE, "MIN SAMPLE TIME: %u\n",
-			  data->simple_interactive_data.alt_data.min_sample_time);
-	count += snprintf(buf + count, PAGE_SIZE, "HOLD SAMPLE TIME: %u\n",
-			  data->simple_interactive_data.alt_data.hold_sample_time);
-	count += snprintf(buf + count, PAGE_SIZE, "HISPEED LOAD: %u\n",
-			  data->simple_interactive_data.alt_data.hispeed_load);
-	count += snprintf(buf + count, PAGE_SIZE, "HISPEED FREQ: %u\n",
-			  data->simple_interactive_data.alt_data.hispeed_freq);
+	count += sysfs_emit_at(buf, count, "MIN SAMPLE TIME: %u\n",
+			       data->simple_interactive_data.alt_data.min_sample_time);
+	count += sysfs_emit_at(buf, count, "HOLD SAMPLE TIME: %u\n",
+			       data->simple_interactive_data.alt_data.hold_sample_time);
+	count += sysfs_emit_at(buf, count, "HISPEED LOAD: %u\n",
+			       data->simple_interactive_data.alt_data.hispeed_load);
+	count += sysfs_emit_at(buf, count, "HISPEED FREQ: %u\n",
+			       data->simple_interactive_data.alt_data.hispeed_freq);
 
 	mutex_unlock(&data->devfreq->lock);
 
@@ -982,6 +985,9 @@ static unsigned int *get_tokenized_data(const char *buf, int *num_tokens)
 	unsigned int *tokenized_data;
 	int err = -EINVAL;
 
+	if (!buf || !*buf)
+		goto err;
+
 	cp = buf;
 	while ((cp = strpbrk(cp + 1, " :")))
 		ntokens++;
@@ -1077,13 +1083,13 @@ static ssize_t show_delay_time(struct device *dev,
 
 	mutex_lock(&data->devfreq->lock);
 	for (i = 0; i < data->simple_interactive_data.ndelay_time; i++) {
-		count += snprintf(buf + count, PAGE_SIZE, "%d%s",
-				  data->simple_interactive_data.delay_time[i],
-				  (i == data->simple_interactive_data.ndelay_time - 1) ?
-				  "" :
-				  (i % 2) ? ":" : " ");
+		count += sysfs_emit_at(buf, count, "%d%s",
+				       data->simple_interactive_data.delay_time[i],
+				       (i == data->simple_interactive_data.ndelay_time - 1) ?
+				       "" :
+				       (i % 2) ? ":" : " ");
 	}
-	count += snprintf(buf + count, PAGE_SIZE, "\n");
+	count += sysfs_emit_at(buf, count, "\n");
 	mutex_unlock(&data->devfreq->lock);
 	return count;
 }
@@ -1126,13 +1132,13 @@ static ssize_t show_target_load(struct device *dev,
 	mutex_lock(&data->devfreq->lock);
 	for (i = 0; i < data->simple_interactive_data.alt_data.num_target_load;
 	     i++) {
-		count += snprintf(buf + count, PAGE_SIZE, "%d%s",
-				  data->simple_interactive_data.alt_data.target_load[i],
-				  (i ==
-				   (data->simple_interactive_data.alt_data.num_target_load - 1) ?
-				   "" : " "));
+		count += sysfs_emit_at(buf, count, "%d%s",
+				       data->simple_interactive_data.alt_data.target_load[i],
+				       (i ==
+					(data->simple_interactive_data.alt_data.num_target_load - 1) ?
+					"" : " "));
 	}
-	count += snprintf(buf + count, PAGE_SIZE, "\n");
+	count += sysfs_emit_at(buf, count, "\n");
 	mutex_unlock(&data->devfreq->lock);
 	return count;
 }
@@ -1414,7 +1420,8 @@ static int exynos_devfreq_parse_dt(struct device_node *np,
 			if (volt_table[i] <= val)
 				break;
 		}
-		data->max_freq = min(data->max_freq, data->opp_list[i].freq);
+		if (i < data->max_state)
+			data->max_freq = min(data->max_freq, data->opp_list[i].freq);
 		kfree(volt_table);
 	}
 
@@ -1536,6 +1543,12 @@ static int exynos_devfreq_parse_dt(struct device_node *np,
 			} else {
 				data->simple_interactive_data.delay_time =
 					get_tokenized_data(buf, &ntokens);
+				if (IS_ERR(data->simple_interactive_data.delay_time)) {
+					int err = PTR_ERR(data->simple_interactive_data.delay_time);
+
+					data->simple_interactive_data.delay_time = NULL;
+					return err;
+				}
 				data->simple_interactive_data.ndelay_time =
 					ntokens;
 			}
@@ -1588,8 +1601,11 @@ static int exynos_devfreq_parse_dt(struct device_node *np,
 
 			if (of_property_read_u32_array(np, "um_list",
 						       (u32 *)data->um_data.pa_base,
-						       (size_t)(data->um_data.um_count_total)))
+						       (size_t)(data->um_data.um_count_total))) {
+				kfree(data->um_data.pa_base);
+				data->um_data.pa_base = NULL;
 				return -ENODEV;
+			}
 
 			data->um_data.va_base = kcalloc(data->um_data.um_count_total,
 							sizeof(void __iomem *),
@@ -1599,12 +1615,22 @@ static int exynos_devfreq_parse_dt(struct device_node *np,
 				dev_err(data->dev,
 					"failed to allocate memory for va base");
 				kfree(data->um_data.pa_base);
+				data->um_data.pa_base = NULL;
 				return -ENOMEM;
 			}
 
 			for (i = 0; i < data->um_data.um_count_total; i++) {
 				data->um_data.va_base[i] = ioremap(data->um_data.pa_base[i],
 								   SZ_4K);
+				if (!data->um_data.va_base[i]) {
+					while (i--)
+						iounmap(data->um_data.va_base[i]);
+					kfree(data->um_data.va_base);
+					data->um_data.va_base = NULL;
+					kfree(data->um_data.pa_base);
+					data->um_data.pa_base = NULL;
+					return -ENOMEM;
+				}
 			}
 		} else {
 			dev_info(data->dev, "Not registered UM monitor data\n");
@@ -1630,8 +1656,11 @@ static int exynos_devfreq_parse_dt(struct device_node *np,
 				}
 				if (of_property_read_u32_array(np, "target_load",
 							(u32 *)alt_data->target_load,
-							(size_t)alt_data->num_target_load))
+							(size_t)alt_data->num_target_load)) {
+					kfree(alt_data->target_load);
+					alt_data->target_load = NULL;
 					return -ENODEV;
+				}
 			} else {
 				/* Fix target load as defined ALTDVFS_TARGET_LOAD */
 				alt_data->target_load = kmalloc(sizeof(unsigned int), GFP_KERNEL);
@@ -1857,7 +1886,7 @@ static int exynos_devfreq_target(struct device *dev, unsigned long *target_freq,
 	u64 before_target, after_target, before_setfreq, after_setfreq;
 	u32 target_volt;
 	s32 target_idx;
-	s32 target_time = 0;
+	u64 target_time;
 	int ret = 0;
 
 	if (data->devfreq_disabled)
@@ -1928,11 +1957,11 @@ out:
 
 	after_target = sched_clock();
 
-	target_time = after_target - before_target;
+	target_time = div_u64(after_target - before_target, 1000);
 
 	data->target_delay = target_time;
 
-	dev_dbg(dev, "target time: %d usec\n", target_time);
+	dev_dbg(dev, "target time: %llu usec\n", target_time);
 
 	return ret;
 }
@@ -2073,7 +2102,7 @@ static int exynos_devfreq_resume(struct device *dev)
 			dev_err(&data->devfreq->dev,
 				"devfreq failed with (%d) error\n", ret);
 			mutex_unlock(&data->devfreq->lock);
-			return NOTIFY_BAD;
+			return -EIO;
 		}
 		mutex_unlock(&data->devfreq->lock);
 	}
@@ -2182,9 +2211,8 @@ static int exynos_devfreq_probe(struct platform_device *pdev)
 	struct dev_pm_opp *init_opp;
 	unsigned long init_freq = 0;
 #if IS_ENABLED(CONFIG_EXYNOS_DVFS_MANAGER)
-	int nr_constraint;
+	int nr_constraint = 0;
 	int dm_type;
-	int err;
 #endif
 #if IS_ENABLED(CONFIG_ECT)
 	const char *devfreq_domain_name;
@@ -2232,6 +2260,12 @@ static int exynos_devfreq_probe(struct platform_device *pdev)
 		goto err_init_table;
 	}
 
+	if (data->devfreq_type >= num_domains) {
+		dev_err(data->dev, "devfreq_type %u out of range (max %d)\n",
+			data->devfreq_type, num_domains);
+		ret = -EINVAL;
+		goto err_init_table;
+	}
 	devfreq_data[data->devfreq_type] = data;
 	platform_set_drvdata(pdev, data);
 
@@ -2302,7 +2336,7 @@ static int exynos_devfreq_probe(struct platform_device *pdev)
 					   sizeof(unsigned long),
 					   GFP_KERNEL);
 	if (!data->time_in_state) {
-		err = -ENOMEM;
+		ret = -ENOMEM;
 		goto err_devfreq;
 	}
 
@@ -2310,25 +2344,25 @@ static int exynos_devfreq_probe(struct platform_device *pdev)
 	lockdep_set_class(&data->devfreq->lock, &data->devfreq_lock_key);
 
 #if IS_ENABLED(CONFIG_EXYNOS_DVFS_MANAGER)
-	err = find_exynos_devfreq_dm_type(data->dev, &dm_type);
-	if (err)
+	ret = find_exynos_devfreq_dm_type(data->dev, &dm_type);
+	if (ret)
 		goto err_dm_type;
 
-	err = register_exynos_dm_freq_scaler(dm_type, devfreq_frequency_scaler);
-	if (err)
+	ret = register_exynos_dm_freq_scaler(dm_type, devfreq_frequency_scaler);
+	if (ret)
 		goto err_dm_scaler;
 #endif
 
 	if (data->min_freq) {
-		err = dev_pm_qos_update_request(
+		ret = dev_pm_qos_update_request(
 			&data->devfreq->user_min_freq_req, data->min_freq / HZ_PER_KHZ);
-		if (err < 0)
+		if (ret < 0)
 			goto err_dm_scaler;
 	}
 	if (data->max_freq) {
-		err = dev_pm_qos_update_request(
+		ret = dev_pm_qos_update_request(
 			&data->devfreq->user_max_freq_req, data->max_freq / HZ_PER_KHZ);
-		if (err < 0)
+		if (ret < 0)
 			goto err_dm_scaler;
 	}
 
@@ -2451,7 +2485,8 @@ static int exynos_devfreq_probe(struct platform_device *pdev)
 		dev_info(data->dev, "%s cdev is initialized!!\n", devfreq_domain_name);
 		ret = device_create_file(&data->cooling_dev->device, &dev_attr_user_vote);
 		if (ret)
-			thermal_cooling_device_unregister(data->cooling_dev);
+			dev_warn(data->dev, "%s: failed to create user_vote sysfs: %d\n",
+				 devfreq_domain_name, ret);
 	}
 #endif
 	dev_info(data->dev, "devfreq is initialized!!\n");
@@ -2487,7 +2522,7 @@ err_dm_type:
 	lockdep_unregister_key(&data->devfreq_lock_key);
 err_devfreq:
 #if IS_ENABLED(CONFIG_EXYNOS_DVFS_MANAGER)
-	for (; nr_constraint >= 0; nr_constraint--) {
+	for (nr_constraint--; nr_constraint >= 0; nr_constraint--) {
 		if (data->constraint[nr_constraint])
 			unregister_exynos_dm_constraint_table(data->dm_type,
 							      data->constraint[nr_constraint]);
@@ -2517,6 +2552,8 @@ static void exynos_devfreq_remove(struct platform_device *pdev)
 #endif
 	sysfs_remove_file(&data->devfreq->dev.kobj,
 			  &dev_attr_scaling_devfreq_min.attr);
+	sysfs_remove_file(&data->devfreq->dev.kobj,
+			  &dev_attr_time_in_state.attr);
 	sysfs_remove_group(&data->devfreq->dev.kobj,
 			   &exynos_devfreq_attr_group);
 	sysfs_remove_group(&data->devfreq->dev.kobj,
@@ -2534,8 +2571,14 @@ static void exynos_devfreq_remove(struct platform_device *pdev)
 	exynos_pm_qos_remove_request(&data->thermal_pm_qos_max);
 	exynos_pm_qos_remove_request(&data->sys_pm_qos_min);
 #if IS_ENABLED(CONFIG_EXYNOS_ALT_DVFS)
-	exynos_alt_unregister_notifier(&data->um_nb->nb);
+	if (data->um_nb) {
+		exynos_alt_unregister_notifier(&data->um_nb->nb);
+		kfree(data->um_nb);
+	}
 	exynos_devfreq_um_exit(data);
+#endif
+#if IS_ENABLED(CONFIG_EXYNOS_DVFS_MANAGER)
+	unregister_exynos_dm_freq_scaler(data->dm_type);
 #endif
 	lockdep_unregister_key(&data->devfreq_lock_key);
 	devfreq_remove_device(data->devfreq);
@@ -2591,18 +2634,29 @@ static struct platform_driver exynos_devfreq_driver = {
 static int exynos_devfreq_root_probe(struct platform_device *pdev)
 {
 	struct device_node *np;
-	int num_domains;
+	int ret;
 
 	devfreq_simple_interactive_init();
 
 	np = pdev->dev.of_node;
 
-	platform_driver_register(&exynos_devfreq_driver);
-
 	/* alloc memory for devfreq data structure */
 	num_domains = of_get_child_count(np);
+	if (num_domains <= 0)
+		return -ENODEV;
+
 	devfreq_data = kcalloc(num_domains,
 			       sizeof(struct exynos_devfreq_data *), GFP_KERNEL);
+	if (!devfreq_data)
+		return -ENOMEM;
+
+	ret = platform_driver_register(&exynos_devfreq_driver);
+	if (ret) {
+		kfree(devfreq_data);
+		devfreq_data = NULL;
+		num_domains = 0;
+		return ret;
+	}
 
 	/* probe each devfreq node */
 	of_platform_populate(np, NULL, NULL, NULL);
