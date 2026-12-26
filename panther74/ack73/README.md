@@ -1,10 +1,10 @@
 # Panther ACK 7.4 Patch Series Catalog
 
-Total patches: **190** (`0001` to `0190`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
+Total patches: **191** (`0001` to `0191`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
 
 Apply order is defined by [series](series). The table below indexes every patch by subsystem category.
 
-## Pass 4 (8)
+## Pass 4 (9)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -16,6 +16,7 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0188 | `0188-aoc-audio-correct-stream-and-haptic-resource-handlin.patch` | aoc: audio: correct stream and haptic resource handling | 10 |
 | 0189 | `0189-google-update-Trusty-and-LWIS-request-handling.patch` | google: update Trusty and LWIS request handling | 8 |
 | 0190 | `0190-wireless-correct-NFC-teardown-and-FiRa-state-handlin.patch` | wireless: correct NFC teardown and FiRa state handling | 6 |
+| 0191 | `0191-google-restore-charger-helper-declarations-and-mark-.patch` | google: restore charger helper declarations and mark debug state optional | 3 |
 
 ## Accelerators (EdgeTPU, GXP) & Trusty (8)
 

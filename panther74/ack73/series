@@ -209,3 +209,4 @@
 0188-aoc-audio-correct-stream-and-haptic-resource-handlin.patch
 0189-google-update-Trusty-and-LWIS-request-handling.patch
 0190-wireless-correct-NFC-teardown-and-FiRa-state-handlin.patch
+0191-google-restore-charger-helper-declarations-and-mark-.patch
