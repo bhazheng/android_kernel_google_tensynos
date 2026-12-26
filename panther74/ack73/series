@@ -151,3 +151,4 @@
 0161-soc-google-vh-include-topology-hook-header-and-pass-.patch
 0162-gpu-lwis-add-linux-7.4-mali-tracking-vma-pfnmap-and-lwis-shared-gpio.patch
 0163-gs201-bms-gpu-fix-little-em-cpm-hl7132-and-gpu-metrics-rate.patch
+0164-soc-gs-adapt-pinctrl-samsung-i2c-exynos5-and-dts-shared-gpios-for-7.4.patch
