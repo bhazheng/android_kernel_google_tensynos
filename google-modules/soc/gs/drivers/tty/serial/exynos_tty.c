@@ -505,6 +505,8 @@ uart_dbg_store(struct device *dev, struct device_attribute *attr,
 	struct exynos_uart_port *ourport;
 
 	ret = kstrtoint(buf, 0, &input_cmd);
+	if (ret)
+		return ret;
 
 	list_for_each_entry(ourport, &drvdata_list, node) {
 		if (&ourport->pdev->dev != dev)
@@ -877,7 +879,7 @@ static void exynos_serial_throttle(struct uart_port *port)
 
 	uart_port_lock_irqsave(port, &flags);
 
-	__set_bit(S3C64XX_UINTM_RXD, portaddrl(port, S3C64XX_UINTM));
+	exynos_set_bit(port, S3C64XX_UINTM_RXD, S3C64XX_UINTM);
 	wr_regl(port, S3C64XX_UINTP, S3C64XX_UINTM_RXD_MSK);
 
 	uart_port_unlock_irqrestore(port, flags);
@@ -890,7 +892,7 @@ static void exynos_serial_unthrottle(struct uart_port *port)
 
 	uart_port_lock_irqsave(port, &flags);
 
-	__clear_bit(S3C64XX_UINTM_RXD, portaddrl(port, S3C64XX_UINTM));
+	exynos_clear_bit(port, S3C64XX_UINTM_RXD, S3C64XX_UINTM);
 
 	uart_port_unlock_irqrestore(port, flags);
 }
@@ -944,7 +946,7 @@ static void exynos_serial_stop_rx(struct uart_port *port)
 		ourport->rx_enabled = 0;
 	}
 	if (dma && dma->rx_chan) {
-		dmaengine_pause(dma->tx_chan);
+		dmaengine_pause(dma->rx_chan);
 		dma_status = dmaengine_tx_status(dma->rx_chan, dma->rx_cookie,
 						 &state);
 		if (dma_status == DMA_IN_PROGRESS || dma_status == DMA_PAUSED) {
@@ -1648,9 +1650,9 @@ static int exynos_serial_startup(struct uart_port *port)
 	}
 
 	if (ourport->use_default_irq == 1)
-		ret = devm_request_irq(port->dev, port->irq,
-				       s3c64xx_serial_handle_irq, IRQF_SHARED,
-				       exynos_serial_portname(port), ourport);
+		ret = request_irq(port->irq, s3c64xx_serial_handle_irq,
+				  IRQF_SHARED, exynos_serial_portname(port),
+				  ourport);
 	else
 		ret = request_threaded_irq(port->irq, NULL,
 					   s3c64xx_serial_handle_irq,
@@ -1660,6 +1662,8 @@ static int exynos_serial_startup(struct uart_port *port)
 
 	if (ret) {
 		dev_err(port->dev, "cannot get irq %d\n", port->irq);
+		if (ourport->dma)
+			exynos_serial_release_dma(ourport);
 		return ret;
 	}
 
@@ -2411,6 +2415,8 @@ static int exynos_serial_init_port(struct exynos_uart_port *ourport,
 	ret = clk_prepare_enable(ourport->clk);
 	if (ret) {
 		pr_err("uart: clock failed to prepare+enable: %d\n", ret);
+		if (ourport->separated_clk)
+			clk_disable_unprepare(ourport->separated_clk);
 		return ret;
 	}
 
@@ -2588,6 +2594,12 @@ static int exynos_serial_probe(struct platform_device *pdev)
 			port_index = ret;
 		}
 	}
+	if (port_index < 0 || port_index >= CONFIG_SERIAL_EXYNOS_UARTS) {
+		dev_err(&pdev->dev,
+			"invalid port index %d (max %d)\n",
+			port_index, CONFIG_SERIAL_EXYNOS_UARTS);
+		return -EINVAL;
+	}
 	ourport = &exynos_serial_ports[port_index];
 
 	if (of_property_read_u32(dev->of_node, "samsung,usi-offset",
@@ -2712,6 +2724,11 @@ static int exynos_serial_probe(struct platform_device *pdev)
 
 	if (!of_property_read_u32(pdev->dev.of_node, "samsung,fifo-size",
 				  &fifo_size)) {
+		if (fifo_size <= 0 || fifo_size > 256) {
+			dev_err(&pdev->dev, "invalid FIFO size %d (UART%d)\n",
+				fifo_size, port_index);
+			return -EINVAL;
+		}
 		ourport->port.fifosize = fifo_size;
 		ourport->info->fifosize = fifo_size;
 	} else {
@@ -2824,20 +2841,31 @@ static int exynos_serial_probe(struct platform_device *pdev)
 static void exynos_serial_remove(struct platform_device *dev)
 {
 	struct uart_port *port = exynos_dev_to_port(&dev->dev);
+	struct exynos_uart_port *ourport;
 
-	struct exynos_uart_port *ourport = to_ourport(port);
+	if (!port)
+		return;
+
+	ourport = to_ourport(port);
+
+	device_remove_file(&dev->dev, &dev_attr_uart_dbg);
+
+	if (ourport->uart_panic_log) {
+		atomic_notifier_chain_unregister(&panic_notifier_list,
+						 &exynos_uart_panic_block);
+		if (panic_port == ourport)
+			panic_port = NULL;
+	}
+
+	list_del(&ourport->node);
 
 	if (ourport->uart_logging && !IS_ERR_OR_NULL(ourport->log)) {
 		logbuffer_unregister(ourport->log);
 	}
 
-	if (port) {
-		if (ourport->uart_logging == 1)
-			kfree(ourport->uart_local_buf.buffer);
-		uart_remove_one_port(&exynos_uart_drv, port);
-	}
-
-	uart_unregister_driver(&exynos_uart_drv);
+	if (ourport->uart_logging == 1)
+		kfree(ourport->uart_local_buf.buffer);
+	uart_remove_one_port(&exynos_uart_drv, port);
 }
 
 /* UART power management code */
@@ -2934,8 +2962,8 @@ static int exynos_serial_resume(struct device *dev)
 		if ((ourport->dbg_uart_ch) && (!console_suspend_enabled)) {
 			exynos_serial_resetport(port,
 					exynos_port_to_cfg(port));
-			__clear_bit(S3C64XX_UINTM_RXD,
-					portaddrl(port, S3C64XX_UINTM));
+			exynos_clear_bit(port, S3C64XX_UINTM_RXD,
+					 S3C64XX_UINTM);
 		}
 
 		if (ourport->rts_control || ourport->rts_alive_control)

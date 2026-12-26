@@ -403,9 +403,13 @@ MODULE_DEVICE_TABLE(platform, s3c2410_wdt_ids);
 static inline unsigned int s3c2410wdt_max_timeout(struct clk *clock)
 {
 	unsigned long freq = clk_get_rate(clock);
+	unsigned long denom = freq / (S3C2410_WTCON_PRESCALE_MAX + 1)
+				   / S3C2410_WTCON_MAXDIV;
 
-	return S3C2410_WTCNT_MAXCNT / (freq / (S3C2410_WTCON_PRESCALE_MAX + 1)
-				       / S3C2410_WTCON_MAXDIV);
+	if (!denom)
+		return 0;
+
+	return S3C2410_WTCNT_MAXCNT / denom;
 }
 
 static inline struct s3c2410_wdt *freq_to_wdt(struct notifier_block *nb)
@@ -701,8 +705,11 @@ void s3c2410wdt_print_schedstat(const char *loglvl)
 		print_wd_owner(s3c_wdt[BIG_CLUSTER], loglvl);
 
 	if (!wdt || !wdt->schedstat) {
-		dev_err(wdt->dev, "schedstat is invalid: %s not found",
-				wdt ? "little-wdt.schedstat" : "little-wdt");
+		if (wdt && wdt->dev)
+			dev_err(wdt->dev,
+				"schedstat is invalid: little-wdt.schedstat not found");
+		else
+			pr_err("schedstat is invalid: little-wdt not found\n");
 		return;
 	}
 
@@ -841,7 +848,7 @@ static int s3c2410wdt_set_heartbeat(struct watchdog_device *wdd,
 	unsigned int divisor = 1;
 	unsigned long wtcon, wtmincnt;
 
-	if (timeout < 1)
+	if (timeout < 1 || !freq)
 		return -EINVAL;
 
 	freq = DIV_ROUND_UP(freq, 128);
@@ -1242,8 +1249,10 @@ static int s3c2410wdt_panic_handler(struct notifier_block *nb,
 		return -ENODEV;
 
 	timeout = wdt->wdt_device.timeout;
-	for (i = 0; i < MAX_WATCHDOG_CLUSTER_CNT; i++)
-		s3c_wdt[i]->in_panic = 1;
+	for (i = 0; i < MAX_WATCHDOG_CLUSTER_CNT; i++) {
+		if (s3c_wdt[i])
+			s3c_wdt[i]->in_panic = 1;
+	}
 
 	/* We assumed that num_online_cpus() > 1 status is abnormal */
 	if (num_online_cpus() > 1)
@@ -1623,7 +1632,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 		ret = regmap_read(wdt->pmureg, wdt->drv_data->mask_reset_reg, &mask_reset_reg_val);
 		if (ret) {
 			dev_err(wdt->dev, "Couldn't get MASK_WDT_RESET register\n");
-			return PTR_ERR(wdt->pmureg);
+			return ret;
 		}
 
 		dev_info(wdt->dev, "MASK_WDT_RESET reg val: %x\n", mask_reset_reg_val);
@@ -1633,7 +1642,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 		ret = regmap_read(wdt->pmureg, wdt->drv_data->disable_reg, &disable_reg_val);
 		if (ret) {
 			dev_err(wdt->dev, "Couldn't get DISABLE_WDT register\n");
-			return PTR_ERR(wdt->pmureg);
+			return ret;
 		}
 
 		dev_info(wdt->dev, "DISABLE_WDT reg val: %x\n", disable_reg_val);
@@ -1643,7 +1652,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 		ret = regmap_read(wdt->pmureg, wdt->drv_data->noncpu_int_en, &noncpu_int_reg_val);
 		if (ret) {
 			dev_err(wdt->dev, "Couldn't get NONCPU_INT_EN register\n");
-			return PTR_ERR(wdt->pmureg);
+			return ret;
 		}
 
 		dev_info(wdt->dev, "NONCPU_INT_EN reg val: %x\n", noncpu_int_reg_val);
@@ -1744,7 +1753,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 		ret = wdt->drv_data->auto_disable_func(wdt, false);
 		if (ret < 0) {
 			dev_info(wdt->dev, "automatic_disable fail");
-			return 0;
+			goto err_unregister;
 		}
 	}
 
@@ -1767,6 +1776,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 		wdt->schedstat = alloc_percpu(struct schedstat);
 		if (!wdt->schedstat) {
 			dev_err(dev, "cannot alloc percpu schedstat\n");
+			ret = -ENOMEM;
 			goto err_unregister;
 		}
 		WARN_ON(register_trace_android_vh_scheduler_tick(vh_scheduler_tick, wdt));
@@ -1827,7 +1837,8 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 	return 0;
 
  err_unregister:
-	watchdog_unregister_device(&wdt->wdt_device);
+	if (wdt->cluster == LITTLE_CLUSTER)
+		watchdog_unregister_device(&wdt->wdt_device);
 
  err_cpufreq:
 	s3c2410wdt_cpufreq_deregister(wdt);
@@ -1844,25 +1855,33 @@ static void s3c2410wdt_remove(struct platform_device *dev)
 {
 	struct s3c2410_wdt *wdt = platform_get_drvdata(dev);
 
-	if (wdt->cluster == LITTLE_CLUSTER)
+	if (wdt->cluster == LITTLE_CLUSTER) {
+		unregister_pm_notifier(&s3c2410wdt_pm_nb);
+		atomic_notifier_chain_unregister(&panic_notifier_list,
+						 &wdt_block.nb_panic_block);
+		wdt_block.wdt = NULL;
 		unregister_syscore(&s3c2410wdt_syscore);
+		unregister_trace_android_vh_scheduler_tick(vh_scheduler_tick, wdt);
+	}
 
-	if (wdt->drv_data->pmu_reset_func &&
-	    wdt->drv_data->pmu_reset_func(wdt, true) < 0)
-		return;
+	if (wdt->drv_data->pmu_reset_func)
+		wdt->drv_data->pmu_reset_func(wdt, true);
 
-	watchdog_unregister_device(&wdt->wdt_device);
+	if (wdt->cluster == LITTLE_CLUSTER)
+		watchdog_unregister_device(&wdt->wdt_device);
 
 	s3c2410wdt_cpufreq_deregister(wdt);
 
-	clk_disable_unprepare(wdt->rate_clock);
+	clk_disable_unprepare(wdt->gate_clock);
 	wdt->rate_clock = NULL;
 	wdt->gate_clock = NULL;
 
-	unregister_pm_notifier(&s3c2410wdt_pm_nb);
-
-	if (wdt->schedstat)
+	if (wdt->schedstat) {
 		free_percpu(wdt->schedstat);
+		wdt->schedstat = NULL;
+	}
+
+	s3c_wdt[wdt->cluster] = NULL;
 }
 
 static void s3c2410wdt_shutdown(struct platform_device *dev)

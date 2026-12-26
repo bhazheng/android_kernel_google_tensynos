@@ -60,31 +60,34 @@ eom_show(struct device *dev,
 	struct exynos_usbdrd_phy *phy_drd = dev_get_drvdata(dev);
 	int len = 0;
 	u32 test_cnt = 0;
-	static int current_cnt;
+	const int max_cnt = EOM_PH_SEL_MAX * EOM_DEF_VREF_MAX;
+
+	mutex_lock(&phy_drd->eom_lock);
 
 	if (!phy_drd->eom_result) {
-		len += snprintf(buf + len, PAGE_SIZE,
-				"eom_result structure is NULL!!!\n");
+		len += sysfs_emit_at(buf, len,
+				     "eom_result structure is NULL!!!\n");
 		goto exit;
 	}
 
-	while (current_cnt != EOM_PH_SEL_MAX * EOM_DEF_VREF_MAX) {
-		len += snprintf(buf + len, PAGE_SIZE,
-				"phase %d vref %d err %lu\n",
-				phy_drd->eom_result[current_cnt].phase,
-				phy_drd->eom_result[current_cnt].vref,
-				(unsigned long) phy_drd->eom_result[current_cnt].err);
+	while (phy_drd->eom_cnt < max_cnt && len < PAGE_SIZE) {
+		len += sysfs_emit_at(buf, len,
+				     "phase %d vref %d err %lu\n",
+				     phy_drd->eom_result[phy_drd->eom_cnt].phase,
+				     phy_drd->eom_result[phy_drd->eom_cnt].vref,
+				     (unsigned long)phy_drd->eom_result[phy_drd->eom_cnt].err);
 
-		current_cnt++;
+		phy_drd->eom_cnt++;
 		test_cnt++;
 		if (test_cnt == 100)
 			break;
 	}
 
-	if (current_cnt == EOM_PH_SEL_MAX * EOM_DEF_VREF_MAX)
-		current_cnt = 0;
+	if (phy_drd->eom_cnt >= max_cnt)
+		phy_drd->eom_cnt = 0;
 
 exit:
+	mutex_unlock(&phy_drd->eom_lock);
 	return len;
 }
 
@@ -182,23 +185,29 @@ hs_phy_tune_show(struct device *dev,
 	struct device_node *tune_node;
 
 	tune_node = of_parse_phandle(dev->of_node, "hs_tune_param", 0);
-
-	ret = of_property_read_u32_array(tune_node, "hs_tune_cnt", &tune_num, 1);
-	of_node_put(tune_node);
-	if (ret) {
-		len += snprintf(buf + len, PAGE_SIZE,
-				"Can't get tune value!!!\n");
+	if (!tune_node) {
+		len += sysfs_emit_at(buf, len, "Can't get tune value!!!\n");
 		goto exit;
 	}
 
-	len += snprintf(buf + len, PAGE_SIZE, "\t==== Print USB Tune Value ====\n");
-	len += snprintf(buf + len, PAGE_SIZE, "Tune value count : %d\n", tune_num);
+	ret = of_property_read_u32_array(tune_node, "hs_tune_cnt", &tune_num, 1);
+	of_node_put(tune_node);
+	if (ret || !phy_drd->usbphy_info.tune_param) {
+		len += sysfs_emit_at(buf, len, "Can't get tune value!!!\n");
+		goto exit;
+	}
+
+	if (tune_num > EXYNOS_DRD_MAX_TUNEPARAM_NUM)
+		tune_num = EXYNOS_DRD_MAX_TUNEPARAM_NUM;
+
+	len += sysfs_emit_at(buf, len, "\t==== Print USB Tune Value ====\n");
+	len += sysfs_emit_at(buf, len, "Tune value count : %d\n", tune_num);
 
 	for (i = 0; i < tune_num; i++) {
-		len += snprintf(buf + len, PAGE_SIZE, "%s\t\t\t: 0x%x, 0x%x\n",
-				phy_drd->usbphy_info.tune_param[i].name,
-				phy_drd->hs_tune_param_value[i][0],
-				phy_drd->hs_tune_param_value[i][1]);
+		len += sysfs_emit_at(buf, len, "%s\t\t\t: 0x%x, 0x%x\n",
+				     phy_drd->usbphy_info.tune_param[i].name,
+				     phy_drd->hs_tune_param_value[i][0],
+				     phy_drd->hs_tune_param_value[i][1]);
 	}
 
 exit:
@@ -251,23 +260,29 @@ phy_tune_show(struct device *dev,
 	struct device_node *tune_node;
 
 	tune_node = of_parse_phandle(dev->of_node, "ss_tune_param", 0);
-
-	ret = of_property_read_u32_array(tune_node, "ss_tune_cnt", &tune_num, 1);
-	of_node_put(tune_node);
-	if (ret) {
-		len += snprintf(buf + len, PAGE_SIZE,
-				"Can't get tune value!!!\n");
+	if (!tune_node) {
+		len += sysfs_emit_at(buf, len, "Can't get tune value!!!\n");
 		goto exit;
 	}
 
-	len += snprintf(buf + len, PAGE_SIZE, "\t==== Print USB Tune Value ====\n");
-	len += snprintf(buf + len, PAGE_SIZE, "Tune value count : %d\n", tune_num);
+	ret = of_property_read_u32_array(tune_node, "ss_tune_cnt", &tune_num, 1);
+	of_node_put(tune_node);
+	if (ret || !phy_drd->usbphy_sub_info.tune_param) {
+		len += sysfs_emit_at(buf, len, "Can't get tune value!!!\n");
+		goto exit;
+	}
+
+	if (tune_num > EXYNOS_DRD_MAX_TUNEPARAM_NUM)
+		tune_num = EXYNOS_DRD_MAX_TUNEPARAM_NUM;
+
+	len += sysfs_emit_at(buf, len, "\t==== Print USB Tune Value ====\n");
+	len += sysfs_emit_at(buf, len, "Tune value count : %d\n", tune_num);
 
 	for (i = 0; i < tune_num; i++) {
-		len += snprintf(buf + len, PAGE_SIZE, "%s\t\t\t: 0x%x, 0x%x\n",
-				phy_drd->usbphy_sub_info.tune_param[i].name,
-				phy_drd->ss_tune_param_value[i][0],
-				phy_drd->ss_tune_param_value[i][1]);
+		len += sysfs_emit_at(buf, len, "%s\t\t\t: 0x%x, 0x%x\n",
+				     phy_drd->usbphy_sub_info.tune_param[i].name,
+				     phy_drd->ss_tune_param_value[i][0],
+				     phy_drd->ss_tune_param_value[i][1]);
 	}
 
 exit:
@@ -367,7 +382,7 @@ static int exynos_usbdrd_phyclk_get(struct exynos_usbdrd_phy *phy_drd)
 	int i, j, ret;
 
 	phyclk_count = of_property_count_strings(dev->of_node, "phyclk_mux");
-	if (IS_ERR_VALUE((unsigned long)phyclk_count)) {
+	if (phyclk_count <= 0) {
 		dev_err(dev, "invalid phyclk list in %s node\n",
 			dev->of_node->name);
 		return -EINVAL;
@@ -376,6 +391,8 @@ static int exynos_usbdrd_phyclk_get(struct exynos_usbdrd_phy *phy_drd)
 	phyclk_ids = devm_kmalloc(dev,
 				  (phyclk_count + 1) * sizeof(const char *),
 				GFP_KERNEL);
+	if (!phyclk_ids)
+		return -ENOMEM;
 	for (i = 0; i < phyclk_count; i++) {
 		ret = of_property_read_string_index(dev->of_node,
 						    "phyclk_mux", i, &phyclk_ids[i]);
@@ -422,6 +439,8 @@ static int exynos_usbdrd_phyclk_get(struct exynos_usbdrd_phy *phy_drd)
 	}
 	clk_ids = devm_kmalloc(dev, (clk_count + 1) * sizeof(const char *),
 			       GFP_KERNEL);
+	if (!clk_ids)
+		return -ENOMEM;
 	for (i = 0; i < clk_count; i++) {
 		ret = of_property_read_string_index(dev->of_node, "clock-names",
 						    i, &clk_ids[i]);
@@ -1021,8 +1040,12 @@ static int exynos_usbdrd_fill_hstune_param(struct exynos_usbdrd_phy *phy_drd,
 	const char *name;
 
 	ret = of_property_read_u32_array(node, "hs_tune_cnt", &res[0], 1);
+	if (ret) {
+		dev_err(dev, "failed to read hs_tune_cnt\n");
+		return ret;
+	}
 
-	if (res[0] > 100 || res[0] < 0)
+	if (res[0] > EXYNOS_DRD_MAX_TUNEPARAM_NUM)
 		return -EINVAL;
 
 	dev_info(dev, "%s hs tune cnt = %d\n", __func__, res[0]);
@@ -1033,9 +1056,12 @@ static int exynos_usbdrd_fill_hstune_param(struct exynos_usbdrd_phy *phy_drd,
 	phy_drd->usbphy_info.tune_param = hs_tune_param;
 
 	for_each_child_of_node_scoped(node, child) {
+		if (param_index >= res[0])
+			break;
 		ret = of_property_read_string(child, "tune_name", &name);
 		if (ret == 0) {
-			memcpy(hs_tune_param[param_index].name, name, strlen(name));
+			strscpy(hs_tune_param[param_index].name, name,
+				sizeof(hs_tune_param[param_index].name));
 		} else {
 			dev_err(dev, "failed to read hs tune name from %s node\n", child->name);
 			return ret;
@@ -1072,6 +1098,13 @@ static int exynos_usbdrd_fill_sstune_param(struct exynos_usbdrd_phy *phy_drd,
 	const char *name;
 
 	ret = of_property_read_u32_array(node, "ss_tune_cnt", &res[0], 1);
+	if (ret) {
+		dev_err(dev, "failed to read ss_tune_cnt\n");
+		return ret;
+	}
+
+	if (res[0] > EXYNOS_DRD_MAX_TUNEPARAM_NUM)
+		return -EINVAL;
 
 	dev_info(dev, "%s ss tune cnt = %d\n", __func__, res[0]);
 
@@ -1081,9 +1114,12 @@ static int exynos_usbdrd_fill_sstune_param(struct exynos_usbdrd_phy *phy_drd,
 	phy_drd->usbphy_sub_info.tune_param = ss_tune_param;
 
 	for_each_child_of_node_scoped(node, child) {
+		if (idx >= res[0])
+			break;
 		ret = of_property_read_string(child, "tune_name", &name);
 		if (ret == 0) {
-			memcpy(ss_tune_param[idx].name, name, strlen(name));
+			strscpy(ss_tune_param[idx].name, name,
+				sizeof(ss_tune_param[idx].name));
 		} else {
 			dev_err(dev, "failed to read ss tune name from %s node\n", child->name);
 			return ret;
@@ -1551,12 +1587,14 @@ static void exynos_usbdrd_pipe3_init(struct exynos_usbdrd_phy *phy_drd)
 		if (ret < 0)
 			dev_err(phy_drd->dev, "%s: extcon register failed\n", __func__);
 
-		if (extcon_get_state(phy_drd->edev, EXTCON_USB)) {
-			ret = extcon_get_property(phy_drd->edev, EXTCON_USB,
-						  EXTCON_PROP_USB_TYPEC_POLARITY, &property);
-		} else if (extcon_get_state(phy_drd->edev, EXTCON_USB_HOST)) {
-			ret = extcon_get_property(phy_drd->edev, EXTCON_USB_HOST,
-						  EXTCON_PROP_USB_TYPEC_POLARITY, &property);
+		if (!IS_ERR_OR_NULL(phy_drd->edev)) {
+			if (extcon_get_state(phy_drd->edev, EXTCON_USB)) {
+				ret = extcon_get_property(phy_drd->edev, EXTCON_USB,
+							  EXTCON_PROP_USB_TYPEC_POLARITY, &property);
+			} else if (extcon_get_state(phy_drd->edev, EXTCON_USB_HOST)) {
+				ret = extcon_get_property(phy_drd->edev, EXTCON_USB_HOST,
+							  EXTCON_PROP_USB_TYPEC_POLARITY, &property);
+			}
 		}
 
 		if (ret) {
@@ -1932,10 +1970,11 @@ static struct exynos_usbdrd_phy *exynos_usbdrd_get_struct(void)
 	np = exynos_usbdrd_parse_dt();
 	if (np) {
 		pdev = of_find_device_by_node(np);
-		dev = &pdev->dev;
 		of_node_put(np);
 		if (pdev) {
+			dev = &pdev->dev;
 			phy_drd = dev->driver_data;
+			put_device(&pdev->dev);
 			return phy_drd;
 		}
 	}
@@ -2054,7 +2093,7 @@ static struct phy *exynos_usbdrd_phy_xlate(struct device *dev,
 {
 	struct exynos_usbdrd_phy *phy_drd = dev_get_drvdata(dev);
 
-	if (WARN_ON(args->args[0] > EXYNOS_DRDPHYS_NUM))
+	if (WARN_ON(args->args[0] >= EXYNOS_DRDPHYS_NUM))
 		return ERR_PTR(-ENODEV);
 
 	return phy_drd->phys[args->args[0]].phy;
@@ -2148,7 +2187,7 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 	struct device_node *syscon_np __free(device_node) = NULL;
 	struct resource pmu_res;
 	struct device *s2mpu = NULL;
-	u32 pmu_offset, pmu_offset_dp, pmu_offset_tcxo;
+	u32 pmu_offset = 0, pmu_offset_dp = 0, pmu_offset_tcxo = 0;
 	u32 pmu_mask, pmu_mask_tcxo, pmu_mask_pll;
 	int i, ret;
 
@@ -2173,6 +2212,7 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 	dev_set_drvdata(dev, phy_drd);
 	phy_drd->dev = dev;
 	phy_drd->s2mpu = s2mpu;
+	mutex_init(&phy_drd->eom_lock);
 
 	if (!IS_ENABLED(CONFIG_PKVM_S2MPU)) {
 		struct device_node *s2mpu_np __free(device_node) =
@@ -2194,6 +2234,8 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 	phy_drd->drv_data = drv_data;
 
 	phy_drd->irq_wakeup = platform_get_irq(pdev, 0);
+	if (phy_drd->irq_wakeup < 0)
+		return phy_drd->irq_wakeup;
 	irq_set_status_flags(phy_drd->irq_wakeup, IRQ_NOAUTOEN);
 	ret = devm_request_irq(dev, phy_drd->irq_wakeup, exynos_usbdrd_phy_wakeup_interrupt,
 			       0, "phydrd-wakeup", phy_drd);
@@ -2205,6 +2247,8 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 	irq_set_irq_wake(phy_drd->irq_wakeup, 1);
 
 	phy_drd->irq_conn = platform_get_irq(pdev, 1);
+	if (phy_drd->irq_conn < 0)
+		return phy_drd->irq_conn;
 	irq_set_status_flags(phy_drd->irq_conn, IRQ_NOAUTOEN);
 	ret = devm_request_irq(dev, phy_drd->irq_conn, exynos_usbdrd_phy_conn_interrupt,
 			       0, "usb2-phydrd-conn", phy_drd);
@@ -2262,17 +2306,14 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 
 	reg_pmu = syscon_node_to_regmap(syscon_np);
 	if (IS_ERR(reg_pmu)) {
-		of_node_put(syscon_np);
 		dev_err(dev, "Failed to lookup PMU regmap\n");
 		return PTR_ERR(reg_pmu);
 	}
 
 	if (of_address_to_resource(syscon_np, 0, &pmu_res)) {
-		of_node_put(syscon_np);
 		dev_err(dev, "failed to get syscon base address\n");
 		return -ENOMEM;
 	}
-	of_node_put(syscon_np);
 
 	ret = of_property_read_u32(dev->of_node, "pmu_offset", &pmu_offset);
 	if (ret < 0) {
@@ -2404,7 +2445,8 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 						  &exynos_usbdrd_phy_ops);
 		if (IS_ERR(phy)) {
 			dev_err(dev, "Failed to create usbdrd_phy phy\n");
-			return PTR_ERR(phy);
+			ret = PTR_ERR(phy);
+			goto err_unmap_link;
 		}
 
 		phy_drd->phys[i].phy = phy;
@@ -2423,7 +2465,7 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 	ret = exynos_usbdrd_debugfs_init(phy_drd);
 	if (ret) {
 		dev_err(dev, "Failed to initialize debugfs\n");
-		return ret;
+		goto err_unmap_link;
 	}
 #endif
 
@@ -2431,7 +2473,7 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 	ret = exynos_usbdrd_dp_debugfs_init(phy_drd);
 	if (ret) {
 		dev_err(dev, "Failed to initialize dp debugfs\n");
-		return ret;
+		goto err_unmap_link;
 	}
 #endif
 
@@ -2442,8 +2484,10 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 	 */
 	phy_provider = devm_of_phy_provider_register(dev,
 						     exynos_usbdrd_phy_xlate);
-	if (IS_ERR(phy_provider))
-		return PTR_ERR(phy_provider);
+	if (IS_ERR(phy_provider)) {
+		ret = PTR_ERR(phy_provider);
+		goto err_unmap_link;
+	}
 
 	spin_lock_init(&phy_drd->lock);
 
@@ -2474,6 +2518,13 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 
 	pr_info("%s: ---\n", __func__);
 	return 0;
+
+err_unmap_link:
+	if (phy_drd->reg_link) {
+		iounmap(phy_drd->reg_link);
+		phy_drd->reg_link = NULL;
+	}
+	return ret;
 }
 
 #ifdef CONFIG_PM

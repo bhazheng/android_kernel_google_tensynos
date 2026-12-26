@@ -317,20 +317,26 @@ static irqreturn_t exynos4_mct_comp_isr(int irq, void *dev_id)
 
 	exynos4_mct_write(0x1, EXYNOS4_MCT_G_INT_CSTAT);
 
-	evt->event_handler(evt);
+	if (evt->event_handler)
+		evt->event_handler(evt);
 
 	return IRQ_HANDLED;
 }
 
 static int exynos4_clockevent_init(void)
 {
+	int ret;
+
 	mct_comp_device.cpumask = cpumask_of(0);
 	clockevents_config_and_register(&mct_comp_device, clk_rate,
 					0xf, 0xffffffff);
-	if (request_irq(mct_irqs[MCT_G0_IRQ], exynos4_mct_comp_isr,
-			IRQF_TIMER | IRQF_IRQPOLL, "mct_comp_irq",
-			&mct_comp_device))
-		pr_err("%s: request_irq() failed\n", "mct_comp_irq");
+	ret = request_irq(mct_irqs[MCT_G0_IRQ], exynos4_mct_comp_isr,
+			  IRQF_TIMER | IRQF_IRQPOLL, "mct_comp_irq",
+			  &mct_comp_device);
+	if (ret) {
+		pr_err("%s: request_irq() failed (%d)\n", "mct_comp_irq", ret);
+		return ret;
+	}
 
 	return 0;
 }
@@ -422,7 +428,8 @@ static irqreturn_t exynos4_mct_tick_isr(int irq, void *dev_id)
 	struct clock_event_device *evt = &mevt->evt;
 
 	exynos4_mct_tick_stop(mevt, 0);
-	evt->event_handler(evt);
+	if (evt->event_handler)
+		evt->event_handler(evt);
 
 	return IRQ_HANDLED;
 }
@@ -515,10 +522,15 @@ static int exynos4_timer_resources(struct device_node *np, void __iomem *base)
 		     mct_irqs[MCT_L0_IRQ], err);
 	} else {
 		for_each_possible_cpu(cpu) {
-			int mct_irq = mct_irqs[MCT_L0_IRQ + cpu];
+			int mct_irq;
 			struct mct_clock_event_device *pcpu_mevt =
 				per_cpu_ptr(&percpu_mct_tick, cpu);
 
+			if (MCT_L0_IRQ + cpu >= MCT_NR_IRQS) {
+				err = -EINVAL;
+				goto out_irq;
+			}
+			mct_irq = mct_irqs[MCT_L0_IRQ + cpu];
 			pcpu_mevt->evt.irq = -1;
 
 			irq_set_status_flags(mct_irq, IRQ_NOAUTOEN);
@@ -560,6 +572,9 @@ out_irq:
 			}
 		}
 	}
+	clk_disable_unprepare(mct_clk);
+	clk_put(mct_clk);
+	clk_put(tick_clk);
 	return err;
 }
 
@@ -579,8 +594,13 @@ static int mct_init_dt(struct device_node *np, unsigned int int_type)
 	 * timer irqs are specified after the four global timer
 	 * irqs are specified.
 	 */
-	while (of_irq_parse_one(np, nr_irqs, &irq) == 0)
+	while (of_irq_parse_one(np, nr_irqs, &irq) == 0) {
+		of_node_put(irq.np);
 		nr_irqs++;
+	}
+
+	if (nr_irqs > MCT_NR_IRQS)
+		nr_irqs = MCT_NR_IRQS;
 
 	for (i = MCT_L0_IRQ; i < nr_irqs; i++)
 		mct_irqs[i] = irq_of_parse_and_map(np, i);

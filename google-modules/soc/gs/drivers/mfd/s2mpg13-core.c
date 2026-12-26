@@ -324,11 +324,35 @@ static int s2mpg13_i2c_probe(struct i2c_client *i2c)
 	s2mpg13_get_rev_id(s2mpg13, reg_data & 0x7);
 
 	s2mpg13->pmic = i2c_new_dummy_device(i2c->adapter, I2C_ADDR_PMIC);
+	if (IS_ERR(s2mpg13->pmic)) {
+		ret = PTR_ERR(s2mpg13->pmic);
+		goto err_dummy;
+	}
 	s2mpg13->meter = i2c_new_dummy_device(i2c->adapter, I2C_ADDR_METER);
+	if (IS_ERR(s2mpg13->meter)) {
+		ret = PTR_ERR(s2mpg13->meter);
+		goto err_dummy;
+	}
 	s2mpg13->wlwp = i2c_new_dummy_device(i2c->adapter, I2C_ADDR_WLWP);
+	if (IS_ERR(s2mpg13->wlwp)) {
+		ret = PTR_ERR(s2mpg13->wlwp);
+		goto err_dummy;
+	}
 	s2mpg13->gpio = i2c_new_dummy_device(i2c->adapter, I2C_ADDR_GPIO);
+	if (IS_ERR(s2mpg13->gpio)) {
+		ret = PTR_ERR(s2mpg13->gpio);
+		goto err_dummy;
+	}
 	s2mpg13->mt_trim = i2c_new_dummy_device(i2c->adapter, I2C_ADDR_MT_TRIM);
+	if (IS_ERR(s2mpg13->mt_trim)) {
+		ret = PTR_ERR(s2mpg13->mt_trim);
+		goto err_dummy;
+	}
 	s2mpg13->trim = i2c_new_dummy_device(i2c->adapter, I2C_ADDR_TRIM);
+	if (IS_ERR(s2mpg13->trim)) {
+		ret = PTR_ERR(s2mpg13->trim);
+		goto err_dummy;
+	}
 
 	i2c_set_clientdata(s2mpg13->pmic, s2mpg13);
 	i2c_set_clientdata(s2mpg13->meter, s2mpg13);
@@ -344,13 +368,13 @@ static int s2mpg13_i2c_probe(struct i2c_client *i2c)
 	if (IS_ERR(s2mpg13->regmap)) {
 		dev_err(s2mpg13->dev, "regmap_init failed!\n");
 		ret = PTR_ERR(s2mpg13->regmap);
-		goto err_w_lock;
+		goto err_dummy;
 	}
 
 	ret = s2mpg13_notifier_init(s2mpg13);
 	if (ret) {
 		dev_err(s2mpg13->dev, "s2mpg13_notifier_init fail\n");
-		goto err_w_lock;
+		goto err_dummy;
 	}
 
 	ret = mfd_add_devices(s2mpg13->dev, -1, s2mpg13_devs,
@@ -368,6 +392,19 @@ static int s2mpg13_i2c_probe(struct i2c_client *i2c)
 
 err_mfd:
 	mfd_remove_devices(s2mpg13->dev);
+err_dummy:
+	if (!IS_ERR_OR_NULL(s2mpg13->trim))
+		i2c_unregister_device(s2mpg13->trim);
+	if (!IS_ERR_OR_NULL(s2mpg13->mt_trim))
+		i2c_unregister_device(s2mpg13->mt_trim);
+	if (!IS_ERR_OR_NULL(s2mpg13->gpio))
+		i2c_unregister_device(s2mpg13->gpio);
+	if (!IS_ERR_OR_NULL(s2mpg13->wlwp))
+		i2c_unregister_device(s2mpg13->wlwp);
+	if (!IS_ERR_OR_NULL(s2mpg13->meter))
+		i2c_unregister_device(s2mpg13->meter);
+	if (!IS_ERR_OR_NULL(s2mpg13->pmic))
+		i2c_unregister_device(s2mpg13->pmic);
 err_w_lock:
 	mutex_destroy(&s2mpg13->i2c_lock);
 err:
@@ -382,7 +419,13 @@ static void s2mpg13_i2c_remove(struct i2c_client *i2c)
 	if (s2mpg13->pdata->wakeup)
 		device_init_wakeup(s2mpg13->dev, false);
 	mfd_remove_devices(s2mpg13->dev);
-	i2c_unregister_device(s2mpg13->i2c);
+	i2c_unregister_device(s2mpg13->trim);
+	i2c_unregister_device(s2mpg13->mt_trim);
+	i2c_unregister_device(s2mpg13->gpio);
+	i2c_unregister_device(s2mpg13->wlwp);
+	i2c_unregister_device(s2mpg13->meter);
+	i2c_unregister_device(s2mpg13->pmic);
+	mutex_destroy(&s2mpg13->i2c_lock);
 	kfree(s2mpg13);
 }
 

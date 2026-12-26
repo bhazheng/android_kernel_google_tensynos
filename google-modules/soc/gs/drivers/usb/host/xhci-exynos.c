@@ -134,13 +134,15 @@ void xhci_exynos_portsc_power_off(struct xhci_hcd_exynos *exynos, u32 on, u32 pr
 
 	writel(reg, portsc);
 
-	reg = readl(phycon_base_addr + 0x70);
-	if (on)
-		reg &= ~DIS_RX_DETECT;
-	else
-		reg |= DIS_RX_DETECT;
+	if (phycon_base_addr) {
+		reg = readl(phycon_base_addr + 0x70);
+		if (on)
+			reg &= ~DIS_RX_DETECT;
+		else
+			reg |= DIS_RX_DETECT;
 
-	writel(reg, phycon_base_addr + 0x70);
+		writel(reg, phycon_base_addr + 0x70);
+	}
 
 	if (on)
 		xhci_exynos->port_off_done = 0;
@@ -202,14 +204,18 @@ static int xhci_exynos_check_port(struct xhci_hcd_exynos *exynos, struct usb_dev
 						udev->speed);
 		dev_dbg(ddev, "udev = %pK, state = %d\n", udev, udev->state);
 		if (udev && udev->state == USB_STATE_CONFIGURED) {
-			if (!dev->config->interface[0])
+			if (!udev->config || !udev->config->interface[0])
 				continue;
 
 			bInterfaceClass	= udev->config->interface[0]
 					->cur_altsetting->desc.bInterfaceClass;
 			if (on) {
 				config = udev->config;
-				for (i = 0; i < config->desc.bNumInterfaces; i++) {
+				for (i = 0; i < config->desc.bNumInterfaces &&
+				     i < USB_MAXINTERFACES; i++) {
+					if (!config->intf_cache[i] ||
+					    !config->intf_cache[i]->altsetting)
+						continue;
 					desc = &config->intf_cache[i]->altsetting->desc;
 					if (desc->bInterfaceClass == USB_CLASS_AUDIO) {
 						udev->do_remote_wakeup =

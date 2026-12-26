@@ -467,7 +467,8 @@ static int dwc3_otg_start_host(struct otg_fsm *fsm, int on)
 		if (!dwc->xhci) {
 			dev_err(dev, "%s: stop USB host without xhci device\n",
 				__func__);
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err1;
 		}
 
 		if (dotg->dwc3_suspended) {
@@ -608,7 +609,7 @@ err1:
 		__pm_relax(dotg->wakelock);
 	}
 
-	return 0;
+	return ret;
 }
 
 static struct otg_fsm_ops dwc3_otg_fsm_ops = {
@@ -809,7 +810,9 @@ int dwc3_otg_start(struct dwc3 *dwc, struct dwc3_exynos *exynos)
 		dotg->fsm.b_sess_vld = dwc3_otg_get_b_sess_state(dotg);
 
 		dotg->irq = platform_get_irq(to_platform_device(dwc->dev), 0);
-		ret = devm_request_threaded_irq(dwc->dev, dotg->irq,
+		if (dotg->irq < 0)
+			return dotg->irq;
+		ret = request_threaded_irq(dotg->irq,
 				dwc3_otg_interrupt,
 				dwc3_otg_thread_interrupt,
 				IRQF_SHARED, "dwc3-otg", dotg);
@@ -872,10 +875,11 @@ static struct dwc3_exynos *exynos_dwusb_get_struct(void)
 	np = exynos_dwusb_parse_dt();
 	if (np) {
 		pdev = of_find_device_by_node(np);
-		dev = &pdev->dev;
 		of_node_put(np);
 		if (pdev) {
+			dev = &pdev->dev;
 			exynos = dev->driver_data;
+			put_device(&pdev->dev);
 			return exynos;
 		}
 	}
@@ -1199,8 +1203,15 @@ int dwc3_exynos_otg_init(struct dwc3 *dwc, struct dwc3_exynos *exynos)
 								    dwc3_otg_ssphy_restart_cb,
 								    dotg);
 	if (IS_ERR_OR_NULL(dotg->ssphy_restart_votable)) {
-		ret = PTR_ERR(dotg->ssphy_restart_votable);
+		ret = dotg->ssphy_restart_votable ?
+			PTR_ERR(dotg->ssphy_restart_votable) : -ENOMEM;
+		dotg->ssphy_restart_votable = NULL;
 		dev_err(dwc->dev, "failed to create ssphy_restart votable (%d)\n", ret);
+		power_supply_unreg_notifier(&dotg->psy_notifier);
+		unregister_reboot_notifier(&dwc3_otg_reboot_notifier);
+		unregister_pm_notifier(&dotg->pm_nb);
+		wakeup_source_unregister(dotg->reconn_wakelock);
+		wakeup_source_unregister(dotg->wakelock);
 		return ret;
 	}
 	gvotable_set_vote2str(dotg->ssphy_restart_votable, gvotable_v2s_int);
@@ -1214,19 +1225,19 @@ void dwc3_exynos_otg_exit(struct dwc3 *dwc, struct dwc3_exynos *exynos)
 {
 	struct dwc3_otg *dotg = exynos->dotg;
 
-	if (!dotg->ext_otg_ops)
+	if (!dotg || !dotg->ext_otg_ops)
 		return;
 
 	sysfs_put(dotg->desired_role_kn);
 	gvotable_destroy_election(dotg->ssphy_restart_votable);
+	power_supply_unreg_notifier(&dotg->psy_notifier);
+	unregister_reboot_notifier(&dwc3_otg_reboot_notifier);
 	unregister_pm_notifier(&dotg->pm_nb);
 
 	dwc3_ext_otg_exit(dotg);
 
 	wakeup_source_unregister(dotg->wakelock);
 	wakeup_source_unregister(dotg->reconn_wakelock);
-	free_irq(dotg->irq, dotg);
 	dotg->otg.state = OTG_STATE_UNDEFINED;
-	kfree(dotg);
 	exynos->dotg = NULL;
 }

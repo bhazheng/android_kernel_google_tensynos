@@ -55,6 +55,9 @@ static int slg51002_get_status(struct regulator_dev *rdev)
 	if (!ret)
 		return REGULATOR_STATUS_OFF;
 
+	if (id < 0 || id >= ARRAY_SIZE(es_reg))
+		return -EINVAL;
+
 	ret = regmap_read(chip->regmap, es_reg[id].sreg, &status);
 	if (ret < 0) {
 		dev_err(chip->dev, "Failed to read status register(%d)\n", ret);
