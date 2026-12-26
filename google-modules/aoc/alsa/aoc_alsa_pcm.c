@@ -38,7 +38,6 @@ static void free_aoc_service_work_handler(struct work_struct *work)
 	atomic_set(&alsa_stream->cancel_work_active, 1);
 	audio_free_isr(alsa_stream->dev);
 	if (alsa_stream->pcm_period_wq) {
-		flush_workqueue(alsa_stream->pcm_period_wq);
 		destroy_workqueue(alsa_stream->pcm_period_wq);
 		alsa_stream->pcm_period_wq = NULL;
 	}
@@ -417,7 +416,6 @@ out:
 	if (alsa_stream) {
 		cancel_work_sync(&alsa_stream->free_aoc_service_work);
 		if (alsa_stream->pcm_period_wq) {
-			flush_workqueue(alsa_stream->pcm_period_wq);
 			destroy_workqueue(alsa_stream->pcm_period_wq);
 			alsa_stream->pcm_period_wq = NULL;
 		}
@@ -443,7 +441,6 @@ static int snd_aoc_pcm_close(struct snd_soc_component *component,
 	atomic_set(&alsa_stream->cancel_work_active, 1);
 	audio_free_isr(alsa_stream->dev);
 	if (alsa_stream->pcm_period_wq) {
-		flush_workqueue(alsa_stream->pcm_period_wq);
 		destroy_workqueue(alsa_stream->pcm_period_wq);
 		alsa_stream->pcm_period_wq = NULL;
 	}

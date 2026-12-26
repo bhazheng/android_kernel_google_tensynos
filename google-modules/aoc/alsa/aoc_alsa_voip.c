@@ -243,7 +243,6 @@ static int snd_aoc_pcm_open(struct snd_soc_component *component,
 out:
 	if (alsa_stream) {
 		if (alsa_stream->voip_period_wq) {
-			flush_workqueue(alsa_stream->voip_period_wq);
 			destroy_workqueue(alsa_stream->voip_period_wq);
 			alsa_stream->voip_period_wq = NULL;
 		}
@@ -275,7 +274,6 @@ static int snd_aoc_pcm_close(struct snd_soc_component *component,
 	atomic_set(&alsa_stream->cancel_work_active, 1);
 	audio_free_isr(alsa_stream->dev);
 	if (alsa_stream->voip_period_wq) {
-		flush_workqueue(alsa_stream->voip_period_wq);
 		destroy_workqueue(alsa_stream->voip_period_wq);
 		alsa_stream->voip_period_wq = NULL;
 	}
