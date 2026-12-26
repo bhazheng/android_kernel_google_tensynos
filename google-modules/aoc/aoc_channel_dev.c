@@ -14,6 +14,7 @@
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/mutex.h>
+#include <linux/overflow.h>
 #include <linux/poll.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
@@ -621,8 +622,8 @@ static ssize_t aocc_read(struct file *file, char __user *buf, size_t count,
 	/* copy message payload to userspace, minus the channel ID */
 	retval = copy_to_user(buf, node->msg.payload, node->msg_size - sizeof(uint32_t));
 
-	/* copy_to_user returns bytes that couldn't be copied */
-	retval = node->msg_size - retval;
+	/* return payload bytes copied, or -EFAULT on copy failure */
+	retval = retval ? -EFAULT : (ssize_t)(node->msg_size - sizeof(uint32_t));
 
 	kfree(node);
 
@@ -634,6 +635,7 @@ static ssize_t aocc_write(struct file *file, const char __user *buf,
 {
 	struct file_prvdata *private = file->private_data;
 	char *buffer;
+	size_t alloc_size;
 	size_t leftover;
 	ssize_t retval = 0;
 	bool should_block = ((file->f_flags & O_NONBLOCK) == 0);
@@ -642,7 +644,11 @@ static ssize_t aocc_write(struct file *file, const char __user *buf,
 	if (!private)
 		return -ENODEV;
 
-	buffer = kmalloc(count + sizeof(int), GFP_KERNEL);
+	if (check_add_overflow(count, sizeof(int), &alloc_size) ||
+	    alloc_size > SZ_1M)
+		return -EINVAL;
+
+	buffer = kmalloc(alloc_size, GFP_KERNEL);
 	if (!buffer)
 		return -ENOMEM;
 
@@ -667,7 +673,7 @@ static ssize_t aocc_write(struct file *file, const char __user *buf,
 		if (retval > 0)
 			sent_msg_count++;
 	} else {
-		retval = -ENOMEM;
+		retval = -EFAULT;
 	}
 
 err_aocc_device_dead:
@@ -831,12 +837,25 @@ static int aocc_remove(struct aoc_service_dev *dev)
 {
 	struct aocc_device_entry *entry;
 	struct aocc_device_entry *tmp;
+	struct aocc_device_entry *doorbell_entry = NULL;
 	struct chan_prvdata *prvdata;
 
 	/* Uninstall the shared memory doorbell service. */
 	if (dev == sh_mem_doorbell_service_dev) {
 		sh_mem_doorbell_service_dev->handler = NULL;
 		sh_mem_doorbell_service_dev = NULL;
+		mutex_lock(&aocc_devices_lock);
+		if (sh_mem_doorbell_channel_device &&
+		    sh_mem_doorbell_channel_device->sh_mem_doorbell_available) {
+			kref_get(&sh_mem_doorbell_channel_device->refcount);
+			doorbell_entry = sh_mem_doorbell_channel_device;
+		}
+		mutex_unlock(&aocc_devices_lock);
+		if (doorbell_entry) {
+			cancel_work_sync(&doorbell_entry->sh_mem_doorbell_work);
+			kref_put(&doorbell_entry->refcount, aocc_device_entry_release);
+			doorbell_entry = NULL;
+		}
 	} else {
 		prvdata = dev->prvdata;
 		if (prvdata->demux_task)
@@ -857,7 +876,11 @@ static int aocc_remove(struct aoc_service_dev *dev)
 			if (entry == sh_mem_doorbell_channel_device) {
 				sh_mem_doorbell_channel_device = NULL;
 			}
-			entry->sh_mem_doorbell_available = false;
+			if (entry->sh_mem_doorbell_available) {
+				entry->sh_mem_doorbell_available = false;
+				kref_get(&entry->refcount);
+				doorbell_entry = entry;
+			}
 
 			list_del_init(&entry->list);
 			put_device(&entry->service->dev);
@@ -868,6 +891,11 @@ static int aocc_remove(struct aoc_service_dev *dev)
 	}
 	aocc_next_minor = 0;
 	mutex_unlock(&aocc_devices_lock);
+
+	if (doorbell_entry) {
+		cancel_work_sync(&doorbell_entry->sh_mem_doorbell_work);
+		kref_put(&doorbell_entry->refcount, aocc_device_entry_release);
+	}
 
 	return 0;
 }
@@ -935,8 +963,9 @@ static int __init aocc_init(void)
 	aocc_major_dev = MKDEV(aocc_major, 0);
 
 	aocc_class = class_create(AOCC_CHARDEV_NAME);
-	if (!aocc_class) {
+	if (IS_ERR(aocc_class)) {
 		pr_err("Failed to create class\n");
+		aocc_class = NULL;
 		goto fail;
 	}
 

@@ -522,6 +522,7 @@ static int cs35l41_amp_reset_put(struct snd_kcontrol *kcontrol,
 		if (timeout == 0) {
 			dev_err(cs35l41->dev,
 				"Timeout waiting for OTP_BOOT_DONE\n");
+			enable_irq(cs35l41->irq);
 			return -EBUSY;
 		}
 		usleep_range(1000, 1100);
@@ -709,7 +710,7 @@ static int cs35l41_do_fast_switch(struct cs35l41_private *cs35l41)
 	}
 
 	/* Parse number of data words in file */
-	for (i = 0, j = 0; (char)fw->data[i] != ','; i++) {
+	for (i = 0, j = 0; i < fw->size && (char)fw->data[i] != ','; i++) {
 		if ((char)fw->data[i] == ' ') {
 			/* Skip white space */
 		} else {
@@ -724,6 +725,11 @@ static int cs35l41_do_fast_switch(struct cs35l41_private *cs35l41)
 			}
 		}
 	}
+	if (i >= fw->size) {
+		dev_err(cs35l41->dev, "Invalid input: missing delimiter\n");
+		ret = -EINVAL;
+		goto exit;
+	}
 	/* points to beginning of next number */
 	i++;
 	val_str[j] = '\0';
@@ -733,10 +739,16 @@ static int cs35l41_do_fast_switch(struct cs35l41_private *cs35l41)
 			ret, val_str);
 		goto exit;
 	}
+	if (data_ctl_len <= 0 || (size_t)data_ctl_len > fw->size) {
+		dev_err(cs35l41->dev, "Invalid data_ctl_len:%d\n",
+			data_ctl_len);
+		ret = -EINVAL;
+		goto exit;
+	}
 
 	dev_dbg(cs35l41->dev, "data_ctl_len:%u\n", data_ctl_len);
 
-	data_ctl_buf = kcalloc(1, data_ctl_len * sizeof(s32), GFP_KERNEL);
+	data_ctl_buf = kcalloc(data_ctl_len, sizeof(s32), GFP_KERNEL);
 	if (!data_ctl_buf) {
 		ret = -ENOMEM;
 		goto exit;
@@ -745,7 +757,7 @@ static int cs35l41_do_fast_switch(struct cs35l41_private *cs35l41)
 	data_ctl_buf[0] = cpu_to_be32(data_ctl_len);
 
 	/* i continues from end of previous loop */
-	for (j = 0, k = 1; i <= fw->size; i++) {
+	for (j = 0, k = 1; i <= fw->size && k < data_ctl_len; i++) {
 		if (i == fw->size || (char)fw->data[i] == ',') {
 			/*
 			 * Reached end of parameter
@@ -4438,7 +4450,8 @@ err_codec:
 err_dsp:
 	wm_adsp2_remove(&cs35l41->dsp);
 err_otp:
-	destroy_workqueue(cs35l41->vol_ctl.ramp_wq);
+	if (cs35l41->vol_ctl.ramp_wq)
+		destroy_workqueue(cs35l41->vol_ctl.ramp_wq);
 	mutex_destroy(&cs35l41->force_int_lock);
 	mutex_destroy(&cs35l41->vol_ctl.vol_mutex);
 err:
@@ -4466,7 +4479,8 @@ void cs35l41_remove(struct cs35l41_private *cs35l41)
 	destroy_workqueue(cs35l41->wq);
 	mutex_destroy(&cs35l41->hb_lock);
 	mutex_destroy(&cs35l41->hb_forcewake_lock);
-	destroy_workqueue(cs35l41->vol_ctl.ramp_wq);
+	if (cs35l41->vol_ctl.ramp_wq)
+		destroy_workqueue(cs35l41->vol_ctl.ramp_wq);
 	mutex_destroy(&cs35l41->vol_ctl.vol_mutex);
 	regmap_write(cs35l41->regmap, CS35L41_IRQ1_MASK1, 0xFFFFFFFF);
 	if (cs35l41->pdata.shared_boost == SHARED_BOOST_PASSIVE)

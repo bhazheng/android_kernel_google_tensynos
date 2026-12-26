@@ -78,9 +78,20 @@ int usb_host_mode_state_notify(enum aoc_usb_state usb_state)
 	return xhci_sync_conn_stat(0, 0, 0, usb_state);
 }
 
+union aoc_usb_cmd {
+	struct CMD_USB_CONTROL_SET_DCBAA_PTR set_dcbaa_ptr;
+	struct CMD_USB_CONTROL_SETUP setup;
+	struct CMD_USB_CONTROL_NOTIFY_CONN_STAT_V2 conn_stat;
+	struct CMD_USB_CONTROL_SET_ISOC_TR_INFO isoc_tr_info;
+	struct CMD_USB_CONTROL_SET_OFFLOAD_STATE offload_state;
+};
+
 int xhci_set_isoc_tr_info(u16 ep_id, u16 dir, struct xhci_ring *ep_ring)
 {
 	struct get_isoc_tr_info_args tr_info;
+
+	if (!ep_ring || !ep_ring->first_seg)
+		return -EINVAL;
 
 	tr_info.ep_id = ep_id;
 	tr_info.dir = dir;
@@ -96,16 +107,14 @@ int xhci_set_isoc_tr_info(u16 ep_id, u16 dir, struct xhci_ring *ep_ring)
 	return 0;
 }
 
-static ssize_t aoc_usb_send_command(struct aoc_usb_drvdata *drvdata,
-				    void *in_cmd, size_t in_size, void *out_cmd,
-				    size_t out_size)
+static ssize_t aoc_usb_send_command_locked(struct aoc_usb_drvdata *drvdata,
+					   void *in_cmd, size_t in_size,
+					   void *out_cmd, size_t out_size)
 {
 	struct aoc_service_dev *adev = drvdata->adev;
 	ssize_t ret;
 
-	ret = mutex_lock_interruptible(&drvdata->lock);
-	if (ret != 0)
-		return ret;
+	lockdep_assert_held(&drvdata->lock);
 
 	__pm_stay_awake(drvdata->ws);
 
@@ -126,35 +135,31 @@ static ssize_t aoc_usb_send_command(struct aoc_usb_drvdata *drvdata,
 
 out:
 	__pm_relax(drvdata->ws);
-	mutex_unlock(&drvdata->lock);
 	return ret;
 }
 
 static int aoc_usb_set_dcbaa_ptr(struct aoc_usb_drvdata *drvdata,
 				 u64 *aoc_dcbaa_ptr)
 {
-	int ret = 0;
-
+	int ret;
 	struct CMD_USB_CONTROL_SET_DCBAA_PTR *cmd;
 
-	cmd = kzalloc(sizeof(struct CMD_USB_CONTROL_SET_DCBAA_PTR), GFP_KERNEL);
-	if (!cmd)
-		return -ENOMEM;
+	ret = mutex_lock_interruptible(&drvdata->lock);
+	if (ret)
+		return ret;
+
+	cmd = drvdata->cmd_buf;
+	memset(cmd, 0, sizeof(*cmd));
 
 	AocCmdHdrSet(&cmd->parent,
 		     CMD_USB_CONTROL_SET_DCBAA_PTR_ID,
 		     sizeof(*cmd));
 
 	cmd->aoc_dcbaa_ptr = *aoc_dcbaa_ptr;
-	ret = aoc_usb_send_command(drvdata, cmd, sizeof(*cmd), cmd, sizeof(*cmd));
-	if (ret < 0) {
-		kfree(cmd);
-		return ret;
-	}
+	ret = aoc_usb_send_command_locked(drvdata, cmd, sizeof(*cmd), cmd, sizeof(*cmd));
+	mutex_unlock(&drvdata->lock);
 
-	kfree(cmd);
-
-	return 0;
+	return ret < 0 ? ret : 0;
 }
 
 static int aoc_usb_setup_done(struct aoc_usb_drvdata *drvdata)
@@ -162,9 +167,12 @@ static int aoc_usb_setup_done(struct aoc_usb_drvdata *drvdata)
 	int ret;
 	struct CMD_USB_CONTROL_SETUP *cmd;
 
-	cmd = kzalloc(sizeof(struct CMD_USB_CONTROL_SETUP), GFP_KERNEL);
-	if (!cmd)
-		return -ENOMEM;
+	ret = mutex_lock_interruptible(&drvdata->lock);
+	if (ret)
+		return ret;
+
+	cmd = drvdata->cmd_buf;
+	memset(cmd, 0, sizeof(*cmd));
 
 	AocCmdHdrSet(&cmd->parent,
 		     CMD_USB_CONTROL_SETUP_ID,
@@ -174,26 +182,24 @@ static int aoc_usb_setup_done(struct aoc_usb_drvdata *drvdata)
 	cmd->ctx_idx = 0;
 	cmd->spbuf_idx = 0;
 	cmd->length = 0;
-	ret = aoc_usb_send_command(drvdata, cmd, sizeof(*cmd), cmd, sizeof(*cmd));
-	if (ret < 0) {
-		kfree(cmd);
-		return ret;
-	}
+	ret = aoc_usb_send_command_locked(drvdata, cmd, sizeof(*cmd), cmd, sizeof(*cmd));
+	mutex_unlock(&drvdata->lock);
 
-	kfree(cmd);
-
-	return 0;
+	return ret < 0 ? ret : 0;
 }
 
 static int aoc_usb_notify_conn_stat(struct aoc_usb_drvdata *drvdata, void *data)
 {
-	int ret = 0;
+	int ret;
 	struct CMD_USB_CONTROL_NOTIFY_CONN_STAT_V2 *cmd;
 	struct conn_stat_args *args = data;
 
-	cmd = kzalloc(sizeof(struct CMD_USB_CONTROL_NOTIFY_CONN_STAT_V2), GFP_KERNEL);
-	if (!cmd)
-		return -ENOMEM;
+	ret = mutex_lock_interruptible(&drvdata->lock);
+	if (ret)
+		return ret;
+
+	cmd = drvdata->cmd_buf;
+	memset(cmd, 0, sizeof(*cmd));
 
 	AocCmdHdrSet(&cmd->parent,
 		     CMD_USB_CONTROL_NOTIFY_CONN_STAT_V2_ID,
@@ -204,15 +210,10 @@ static int aoc_usb_notify_conn_stat(struct aoc_usb_drvdata *drvdata, void *data)
 	cmd->slot_id = args->slot_id;
 	cmd->conn_state = args->conn_stat;
 
-	ret = aoc_usb_send_command(drvdata, cmd, sizeof(*cmd), cmd, sizeof(*cmd));
-	if (ret < 0) {
-		kfree(cmd);
-		return ret;
-	}
+	ret = aoc_usb_send_command_locked(drvdata, cmd, sizeof(*cmd), cmd, sizeof(*cmd));
+	mutex_unlock(&drvdata->lock);
 
-	kfree(cmd);
-
-	return 0;
+	return ret < 0 ? ret : 0;
 }
 
 static int aoc_usb_set_isoc_tr_info(struct aoc_usb_drvdata *drvdata, void *args)
@@ -222,9 +223,12 @@ static int aoc_usb_set_isoc_tr_info(struct aoc_usb_drvdata *drvdata, void *args)
 		(struct get_isoc_tr_info_args *)args;
 	struct CMD_USB_CONTROL_SET_ISOC_TR_INFO *cmd;
 
-	cmd = kzalloc(sizeof(struct CMD_USB_CONTROL_SET_ISOC_TR_INFO), GFP_KERNEL);
-	if (!cmd)
-		return -ENOMEM;
+	ret = mutex_lock_interruptible(&drvdata->lock);
+	if (ret)
+		return ret;
+
+	cmd = drvdata->cmd_buf;
+	memset(cmd, 0, sizeof(*cmd));
 
 	AocCmdHdrSet(&cmd->parent,
 		     CMD_USB_CONTROL_SET_ISOC_TR_INFO_ID,
@@ -240,40 +244,33 @@ static int aoc_usb_set_isoc_tr_info(struct aoc_usb_drvdata *drvdata, void *args)
 	cmd->num_trbs_free = tr_info_args->num_trbs_free;
 
 	dev_dbg(&drvdata->adev->dev, "%s: ep_id=%u, dir=%u\n", __func__, cmd->ep_id, cmd->dir);
-	ret = aoc_usb_send_command(drvdata, cmd, sizeof(*cmd), cmd, sizeof(*cmd));
-	if (ret < 0) {
-		kfree(cmd);
-		return ret;
-	}
+	ret = aoc_usb_send_command_locked(drvdata, cmd, sizeof(*cmd), cmd, sizeof(*cmd));
+	mutex_unlock(&drvdata->lock);
 
-	kfree(cmd);
-
-	return 0;
+	return ret < 0 ? ret : 0;
 }
 
 static int aoc_usb_set_offload_state(struct aoc_usb_drvdata *drvdata, bool *enabled)
 {
-	int ret = 0;
+	int ret;
 	struct CMD_USB_CONTROL_SET_OFFLOAD_STATE *cmd;
 
-	cmd = kzalloc(sizeof(struct CMD_USB_CONTROL_SET_OFFLOAD_STATE), GFP_KERNEL);
-	if (!cmd)
-		return -ENOMEM;
+	ret = mutex_lock_interruptible(&drvdata->lock);
+	if (ret)
+		return ret;
+
+	cmd = drvdata->cmd_buf;
+	memset(cmd, 0, sizeof(*cmd));
 
 	AocCmdHdrSet(&cmd->parent,
 		     CMD_USB_CONTROL_SET_OFFLOAD_STATE_ID,
 		     sizeof(*cmd));
 
 	cmd->offloading = *enabled;
-	ret = aoc_usb_send_command(drvdata, cmd, sizeof(*cmd), cmd, sizeof(*cmd));
-	if (ret < 0) {
-		kfree(cmd);
-		return ret;
-	}
+	ret = aoc_usb_send_command_locked(drvdata, cmd, sizeof(*cmd), cmd, sizeof(*cmd));
+	mutex_unlock(&drvdata->lock);
 
-	kfree(cmd);
-
-	return 0;
+	return ret < 0 ? ret : 0;
 }
 
 static int aoc_usb_notify(struct notifier_block *this,
@@ -328,14 +325,17 @@ static bool aoc_usb_is_hcd_working(void)
 	np = of_find_node_by_name(NULL, "dwc3");
 	if (!np || !of_device_is_available(np)) {
 		pr_err("Cannot find dwc3 device node\n");
+		of_node_put(np);
 		return false;
 	}
 
 	pdev = of_find_device_by_node(np);
+	of_node_put(np);
 	if (!pdev)
 		return false;
 
 	udev = device_find_child(&pdev->dev, NULL, aoc_usb_match);
+	put_device(&pdev->dev);
 	if (!udev)
 		return false;
 
@@ -343,6 +343,7 @@ static bool aoc_usb_is_hcd_working(void)
 	if (ret)
 		dev_err(udev, "Notifying AoC for xhci driver status is failed.\n");
 
+	put_device(udev);
 	return true;
 }
 
@@ -367,11 +368,20 @@ static int aoc_usb_probe(struct aoc_service_dev *adev)
 
 	drvdata->adev = adev;
 
+	drvdata->cmd_buf = kzalloc(sizeof(union aoc_usb_cmd), GFP_KERNEL);
+	if (!drvdata->cmd_buf) {
+		kfree(drvdata);
+		return -ENOMEM;
+	}
+
 	mutex_init(&drvdata->lock);
 
 	drvdata->ws = wakeup_source_register(dev, dev_name(dev));
 	if (!drvdata->ws) {
 		dev_err(&drvdata->adev->dev, "wakeup_source_register failed!\n");
+		mutex_destroy(&drvdata->lock);
+		kfree(drvdata->cmd_buf);
+		kfree(drvdata);
 		return -ENOMEM;
 	}
 
@@ -388,9 +398,11 @@ static int aoc_usb_remove(struct aoc_service_dev *adev)
 {
 	struct aoc_usb_drvdata *drvdata = dev_get_drvdata(&adev->dev);
 
+	cancel_work_sync(&usb_host_mode_checking_ws);
 	unregister_aoc_usb_notifier(&drvdata->nb);
 	wakeup_source_unregister(drvdata->ws);
 	mutex_destroy(&drvdata->lock);
+	kfree(drvdata->cmd_buf);
 
 	kfree(drvdata);
 

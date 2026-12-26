@@ -575,7 +575,8 @@ static ssize_t pcm_latency_show(struct device *dev,
 	mutex_lock(&priv->lock);
 	length = 0;
 	for (i = 0; i < PCM_TYPE_COUNT_MAX; i++) {
-		avg = priv->sz.pcm_latency_sum[i] / priv->sz.pcm_latency_count[i];
+		avg = priv->sz.pcm_latency_count[i] ?
+			priv->sz.pcm_latency_sum[i] / priv->sz.pcm_latency_count[i] : 0;
 		length += sysfs_emit_at(buf, length, "%d ", avg);
 		priv->sz.pcm_latency_sum[i] = 0;
 		priv->sz.pcm_latency_count[i] = 0;
@@ -794,7 +795,7 @@ static ssize_t dsp_record_duration_show(struct device *dev,
 	mutex_lock(&priv->lock);
 	for (i = 0; i < DSP_RECORD_TYPE_COUNT_MAX; i++) {
 		length += sysfs_emit_at(buf, length, "%d ", priv->sz.dsp_usage_duration[i]);
-		priv->sz.dsp_usage_count[i] = 0;
+		priv->sz.dsp_usage_duration[i] = 0;
 	}
 	mutex_unlock(&priv->lock);
 	return length;
@@ -815,9 +816,9 @@ static ssize_t call_count_show(struct device *dev,
 	mutex_lock(&priv->lock);
 	length = sysfs_emit_at(buf, length, "%d %d", priv->sz.voice_call_count,
 			priv->sz.voip_call_count);
-	mutex_unlock(&priv->lock);
 	priv->sz.voice_call_count = 0;
 	priv->sz.voip_call_count = 0;
+	mutex_unlock(&priv->lock);
 	return length;
 }
 
@@ -872,12 +873,12 @@ static long amcs_cdev_unlocked_ioctl(struct file *file, unsigned int cmd, unsign
 	bool is_voice_call;
 	int index;
 
-	dev_dbg(priv->device, "%s cmd = 0x%x", __func__, cmd);
-
 	if (IS_ERR_OR_NULL(priv)) {
 		dev_err(&amcs_pdev->dev, "%s: priv is null or err\n", __func__);
 		return ret;
 	}
+
+	dev_dbg(priv->device, "%s cmd = 0x%x", __func__, cmd);
 
 	if (_IOC_TYPE(cmd) != AMCS_IOCTL_MAGIC) {
 		dev_err(&amcs_pdev->dev, "%s: cmd 0x%08x is not AMCS IOCTL\n", __func__, cmd);
@@ -912,7 +913,7 @@ static long amcs_cdev_unlocked_ioctl(struct file *file, unsigned int cmd, unsign
 
 		case AMCS_OP_SPEAKER_IMP:
 			mutex_lock(&priv->lock);
-			for (i = 0; i < SPEAKER_MAX_COUNT && i < sizeof(params.val); i++)
+			for (i = 0; i < SPEAKER_MAX_COUNT && i < ARRAY_SIZE(params.val); i++)
 				priv->sz.speaker_impedance[i] = params.val[i];
 			mutex_unlock(&priv->lock);
 
@@ -921,7 +922,7 @@ static long amcs_cdev_unlocked_ioctl(struct file *file, unsigned int cmd, unsign
 
 		case AMCS_OP_SPEAKER_TEMP:
 			mutex_lock(&priv->lock);
-			for (i = 0; i < SPEAKER_MAX_COUNT && i < sizeof(params.val); i++)
+			for (i = 0; i < SPEAKER_MAX_COUNT && i < ARRAY_SIZE(params.val); i++)
 				priv->sz.speaker_temp[i] = params.val[i];
 			mutex_unlock(&priv->lock);
 
@@ -930,7 +931,7 @@ static long amcs_cdev_unlocked_ioctl(struct file *file, unsigned int cmd, unsign
 
 		case AMCS_OP_SPEAKER_HEART:
 			mutex_lock(&priv->lock);
-			for (i = 0; i < SPEAKER_MAX_COUNT && i < sizeof(params.val); i++)
+			for (i = 0; i < SPEAKER_MAX_COUNT && i < ARRAY_SIZE(params.val); i++)
 				priv->sz.speaker_heartbeat[i] = params.val[i];
 			mutex_unlock(&priv->lock);
 
@@ -939,7 +940,7 @@ static long amcs_cdev_unlocked_ioctl(struct file *file, unsigned int cmd, unsign
 
 		case AMCS_OP_SPEAKER_EXCUR:
 			mutex_lock(&priv->lock);
-			for (i = 0; i < SPEAKER_MAX_COUNT && i < sizeof(params.val); i++)
+			for (i = 0; i < SPEAKER_MAX_COUNT && i < ARRAY_SIZE(params.val); i++)
 				priv->sz.speaker_excursion[i] = params.val[i];
 			mutex_unlock(&priv->lock);
 
@@ -1055,7 +1056,7 @@ static long amcs_cdev_unlocked_ioctl(struct file *file, unsigned int cmd, unsign
 		case AMCS_OP_ADAPTED_INFO_FEATURE:
 			ret = 0;
 			adapted_info_feature = params.val[0];
-			if (adapted_info_feature >= AMCS_OP_ADAPTED_INFO_FEATURE) {
+			if (adapted_info_feature >= ADAPTED_INFO_FEATURES_MAX) {
 					ret = -EINVAL;
 					break;
 			}
@@ -1173,11 +1174,13 @@ static long amcs_cdev_unlocked_ioctl(struct file *file, unsigned int cmd, unsign
 		case AMCS_OP_CALL_COUNT_INCREASE:
 			ret = 0;
 			is_voice_call = params.val[0];
+			mutex_lock(&priv->lock);
 			if (is_voice_call) {
 				priv->sz.voice_call_count++;
 			} else {
 				priv->sz.voip_call_count++;
 			}
+			mutex_unlock(&priv->lock);
 			break;
 
 		case AMCS_OP_SOFTWARE_RESTART_INCREASE:
@@ -1364,9 +1367,10 @@ static int amcs_init_cdev(struct audiometrics_priv_type *priv)
 	priv->amcs_major = MAJOR(priv->amcs_dev);
 
 	priv->class = class_create(AMCS_CDEV_NAME);
-	if (!priv->class) {
+	if (IS_ERR(priv->class)) {
 		dev_err(&amcs_pdev->dev, "Failed to create amcs class\n");
-		ret = -ENXIO;
+		ret = PTR_ERR(priv->class);
+		priv->class = NULL;
 		goto err_class_create;
 	}
 
@@ -1375,9 +1379,10 @@ static int amcs_init_cdev(struct audiometrics_priv_type *priv)
 	priv->device = device_create(priv->class, NULL,
 					 MKDEV(priv->amcs_major, 0),
 					 priv, AMCS_CDEV_NAME);
-	if (!priv->device) {
+	if (IS_ERR(priv->device)) {
 		dev_err(&amcs_pdev->dev, "Failed to create amcs device\n");
-		ret = -ENXIO;
+		ret = PTR_ERR(priv->device);
+		priv->device = NULL;
 		goto err_device_create;
 	}
 
@@ -1387,10 +1392,11 @@ static int amcs_init_cdev(struct audiometrics_priv_type *priv)
 
 err_device_create:
 	class_destroy(priv->class);
+	priv->class = NULL;
 err_class_create:
 	cdev_del(&priv->cdev);
 err_cdev_add:
-	unregister_chrdev_region(priv->amcs_dev, 1);
+	unregister_chrdev_region(priv->amcs_dev, AMCS_MAX_MINOR);
 err_init_cdev:
 
 	return ret;

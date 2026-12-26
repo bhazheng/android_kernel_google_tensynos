@@ -448,21 +448,16 @@ static int aoc_fw_authenticate(struct aoc_prvdata *prvdata,
 					  &header_dma_addr, GFP_KERNEL);
 	if (!header_vaddr) {
 		dev_err(prvdata->dev, "Failed to allocate coherent memory for header\n");
-		rc = -ENOMEM;
-		goto err_alloc;
+		return -ENOMEM;
 	}
 
 	memcpy(header_vaddr, fw->data, AOC_AUTH_HEADER_SIZE);
 
 	rc = gsa_load_aoc_fw_image(prvdata->gsa_dev, header_dma_addr,
 				   prvdata->dram_resource.start + AOC_BINARY_DRAM_OFFSET);
-	if (rc) {
+	if (rc)
 		dev_err(prvdata->dev, "GSA authentication failed: %d\n", rc);
-		goto err_auth;
-	}
 
-err_auth:
-err_alloc:
 	dma_free_coherent(prvdata->gsa_dev, AOC_AUTH_HEADER_SIZE, header_vaddr, header_dma_addr);
 	return rc;
 }
@@ -1527,8 +1522,10 @@ static void aoc_take_offline(struct aoc_prvdata *prvdata)
 		aoc_state = AOC_STATE_OFFLINE;
 
 		/* wait until aoc_process or service write/read finish */
+		bus_for_each_dev(&aoc_bus_type, NULL, NULL, aoc_wakeup_queues);
 		while (!!atomic_read(&prvdata->aoc_process_active)) {
-			bus_for_each_dev(&aoc_bus_type, NULL, NULL, aoc_wakeup_queues);
+			cond_resched();
+			usleep_range(100, 200);
 		}
 
 		bus_for_each_dev(&aoc_bus_type, NULL, NULL, aoc_remove_device);
@@ -1673,20 +1670,31 @@ static void prepend_fw_builder_to_crash_string(struct aoc_prvdata *prvdata, char
 	char *fw_builder;
 	size_t prefix_size;
 
-	if (glob_match("*[0-9]-*[a-zA-Z]", prvdata->firmware_version)) {
-		fw_builder = strchrnul(prvdata->firmware_version, '-');
-		fw_builder = strchrnul(fw_builder, '-');
-		fw_builder++;
+	if (prvdata->firmware_version &&
+	    glob_match("*[0-9]-*[a-zA-Z]", prvdata->firmware_version)) {
+		fw_builder = strchr(prvdata->firmware_version, '-');
+		if (fw_builder) {
+			fw_builder++;
+			fw_builder = strchr(fw_builder, '-');
+		}
+		if (fw_builder && fw_builder[1] != '\0')
+			fw_builder++;
+		else
+			fw_builder = "Unknown";
 	} else {
 		fw_builder = "Unknown";
 	}
 
 	prefix_size = strlen(fw_builder) + 3;
+	if (!max_len || prefix_size >= max_len)
+		return;
+
 	memmove(crash_info + prefix_size, crash_info, max_len - prefix_size);
 	crash_info[0] = '[';
-	strcpy(&crash_info[1], fw_builder);
+	memcpy(&crash_info[1], fw_builder, prefix_size - 3);
 	crash_info[prefix_size - 2] = ']';
 	crash_info[prefix_size - 1] = ' ';
+	crash_info[max_len - 1] = '\0';
 }
 
 static void aoc_watchdog(struct work_struct *work)
@@ -1697,8 +1705,7 @@ static void aoc_watchdog(struct work_struct *work)
 	struct aoc_ramdump_header *ramdump_header =
 		(struct aoc_ramdump_header *)((unsigned long)prvdata->dram_virt +
 					      RAMDUMP_HEADER_OFFSET);
-	struct wakeup_source *ws =
-		wakeup_source_register(prvdata->dev, dev_name(prvdata->dev));
+	struct wakeup_source *ws;
 	unsigned long ramdump_timeout;
 	unsigned long carveout_paddr_from_aoc;
 	unsigned long carveout_vaddr_from_aoc;
@@ -1720,10 +1727,11 @@ static void aoc_watchdog(struct work_struct *work)
 	if (aoc_state == AOC_STATE_SSR) {
 		mutex_unlock(&aoc_service_lock);
 		return;
-	} else {
-		aoc_state = AOC_STATE_SSR;
-		mutex_unlock(&aoc_service_lock);
 	}
+	aoc_state = AOC_STATE_SSR;
+	mutex_unlock(&aoc_service_lock);
+
+	ws = wakeup_source_register(prvdata->dev, dev_name(prvdata->dev));
 
 	prvdata->total_restarts++;
 
@@ -1757,8 +1765,10 @@ static void aoc_watchdog(struct work_struct *work)
 	sscd_info.seg_count = 0;
 
 	dev_err(prvdata->dev, "aoc watchdog triggered, generating coredump\n");
-	dev_err(prvdata->dev, "holding %s wakelock for 10 sec\n", ws->name);
-	pm_wakeup_ws_event(ws, 10000, true);
+	if (ws) {
+		dev_err(prvdata->dev, "holding %s wakelock for 10 sec\n", ws->name);
+		pm_wakeup_ws_event(ws, 10000, true);
+	}
 
 	if (!sscd_pdata.sscd_report) {
 		dev_err(prvdata->dev, "aoc coredump failed: no sscd driver\n");
@@ -1912,6 +1922,7 @@ err_coredump:
 	}
 
 	mutex_unlock(&aoc_service_lock);
+	wakeup_source_unregister(ws);
 }
 
 void aoc_trigger_watchdog(const char *reason)
@@ -2352,7 +2363,7 @@ static bool is_aoc_dma_buf(struct aoc_prvdata *prvdata, phys_addr_t base) {
 
 	dram_carveout_start = prvdata->dram_resource.start;
 	dram_carveout_end = dram_carveout_start + resource_size(&prvdata->dram_resource);
-	return (base <= dram_carveout_end && base >= dram_carveout_start);
+	return (base < dram_carveout_end && base >= dram_carveout_start);
 }
 
 long aoc_unlocked_ioctl_handle_ion_fd(unsigned int cmd, unsigned long arg)
@@ -2376,7 +2387,20 @@ long aoc_unlocked_ioctl_handle_ion_fd(unsigned int cmd, unsigned long arg)
 	if (IS_ERR(dmabuf))
 		 return -EINVAL;
 
+	if (!is_ion_physical_dma_buf(dmabuf)) {
+		dma_buf_put(dmabuf);
+		return ret;
+	}
+
 	dma_heap_buf = dmabuf->priv;
+	if (!dma_heap_buf || !dma_heap_buf->heap ||
+	    (dma_heap_buf->heap->dma_heap != prvdata->sensor_heap &&
+	     dma_heap_buf->heap->dma_heap != prvdata->audio_playback_heap &&
+	     dma_heap_buf->heap->dma_heap != prvdata->audio_capture_heap)) {
+		dma_buf_put(dmabuf);
+		return ret;
+	}
+
 	handle.handle = (u64)dma_heap_buf->priv;
 
 	/*
@@ -2575,9 +2599,9 @@ static int aoc_platform_probe(struct platform_device *pdev)
 		goto err_watchdog_iommu_irq;
 	}
 	rc = configure_iommu_interrupts(dev, iommu_node, prvdata);
+	of_node_put(iommu_node);
 	if (rc < 0)
 		goto err_watchdog_iommu_irq;
-	of_node_put(iommu_node);
 
 	pr_notice("found aoc with interrupt:%d sram:%pR dram:%pR\n", aoc_irq,
 		  aoc_sram_resource, &prvdata->dram_resource);
@@ -2637,8 +2661,8 @@ static int aoc_platform_probe(struct platform_device *pdev)
 
 	if (!aoc_create_dma_buf_heaps(prvdata)) {
 		pr_err("Unable to create dma_buf heaps\n");
-		aoc_cleanup_resources(pdev);
-		return -ENOMEM;
+		rc = -ENOMEM;
+		goto err_find_iommu;
 	}
 
 	prvdata->sensor_power_count = of_property_count_strings(aoc_node, "sensor_power_list");

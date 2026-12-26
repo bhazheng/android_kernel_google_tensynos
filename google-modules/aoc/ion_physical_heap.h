@@ -16,6 +16,7 @@ struct dma_heap *ion_physical_heap_create(phys_addr_t base, size_t size,
 					  ion_physical_heap_allocate_callback alloc_cb,
 					  ion_physical_heap_free_callback free_cb,
 					  void *ctx);
+bool is_ion_physical_dma_buf(const struct dma_buf *dmabuf);
 
 struct ion_physical_heap {
 	struct gen_pool *pool;

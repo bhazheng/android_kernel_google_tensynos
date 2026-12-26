@@ -54,11 +54,18 @@ static inline void _region_advance_tx(struct aoc_ipc_memory_region *r,
 				      u32 amount)
 {
 	u32 sz = ioread32(&r->size);
-	u32 tx = ioread32(&r->tx);
-	u32 wp = ioread32(&r->wp);
+	u32 tx;
+	u32 wp;
+	u32 updated_tx;
+	u32 updated_wp;
 
-	u32 updated_tx = (tx + amount);
-	u32 updated_wp = (wp + amount) % sz;
+	if (!sz)
+		return;
+
+	tx = ioread32(&r->tx);
+	wp = ioread32(&r->wp);
+	updated_tx = (tx + amount);
+	updated_wp = (wp + amount) % sz;
 
 	iowrite32(updated_tx, &r->tx);
 	iowrite32(updated_wp, &r->wp);
@@ -68,11 +75,18 @@ static inline void _region_advance_rx(struct aoc_ipc_memory_region *r,
 				      u32 amount)
 {
 	u32 sz = ioread32(&r->size);
-	u32 rx = ioread32(&r->rx);
-	u32 rp = ioread32(&r->rp);
+	u32 rx;
+	u32 rp;
+	u32 updated_rx;
+	u32 updated_rp;
 
-	u32 updated_rx = (rx + amount);
-	u32 updated_rp = (rp + amount) % sz;
+	if (!sz)
+		return;
+
+	rx = ioread32(&r->rx);
+	rp = ioread32(&r->rp);
+	updated_rx = (rx + amount);
+	updated_rp = (rp + amount) % sz;
 
 	iowrite32(updated_rx, &r->rx);
 	iowrite32(updated_rp, &r->rp);

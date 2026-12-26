@@ -43,10 +43,7 @@ static void free_aoc_service_work_handler(struct work_struct *work)
 	}
 	atomic_set(&alsa_stream->cancel_work_active, 0);
 
-	if (mutex_lock_interruptible(&chip->audio_mutex)) {
-		pr_err("ERR: interrupted while waiting for lock\n");
-		return;
-	}
+	mutex_lock(&chip->audio_mutex);
 
 	free_aoc_audio_service(rtd->dai_link->name, alsa_stream->dev);
 
@@ -642,6 +639,7 @@ static int snd_aoc_pcm_trigger(struct snd_soc_component *component,
 				alsa_stream->running = 1;
 				alsa_stream->draining = 1;
 			} else {
+				aoc_timer_stop(alsa_stream);
 				pr_err("ERR:%d fail to START stream\n", err);
 			}
 		}
@@ -739,10 +737,16 @@ static int snd_aoc_pcm_mmap(struct snd_soc_component *component,
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct aoc_alsa_stream *alsa_stream = runtime->private_data;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	size_t ring_size;
+	size_t ring_size = 0;
 	int err;
 	phys_addr_t aoc_ring_base;
 	aoc_direction dir;
+
+	if (!alsa_stream->dev)
+		return -ENODEV;
+
+	if (vma->vm_pgoff != 0)
+		return -EINVAL;
 
 	dir = ((alsa_stream->substream->stream == SNDRV_PCM_STREAM_PLAYBACK) ?
 		AOC_DOWN : AOC_UP);
@@ -755,6 +759,9 @@ static int snd_aoc_pcm_mmap(struct snd_soc_component *component,
 		aoc_ring_base =
 			aoc_service_ring_base_phys_addr(alsa_stream->dev, dir, &ring_size);
 	}
+
+	if (!ring_size || (vma->vm_end - vma->vm_start) > PAGE_ALIGN(ring_size))
+		return -EINVAL;
 
 	alsa_stream->vma = vma;
 

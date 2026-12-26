@@ -179,7 +179,9 @@ static int acd_release(struct inode *inode, struct file *file)
 	if (!entry)
 		return -ENODEV;
 
+	mutex_lock(&acd_devices_lock);
 	entry->opened = false;
+	mutex_unlock(&acd_devices_lock);
 	put_device(&entry->service->dev);
 	kref_put(&entry->refcount, acd_device_entry_release);
 	file->private_data = NULL;
@@ -212,6 +214,12 @@ static ssize_t acd_read(struct file *file, char __user *buf, size_t count,
 	if (!entry)
 		return -ENODEV;
 
+	if (!count)
+		return 0;
+
+	if (count > SZ_1M)
+		return -EINVAL;
+
 	buffer = kmalloc(count, GFP_KERNEL);
 	if (!buffer)
 		return -ENOMEM;
@@ -239,6 +247,12 @@ static ssize_t acd_write(struct file *file, const char __user *buf,
 	if (!entry)
 		return -ENODEV;
 
+	if (!count)
+		return 0;
+
+	if (count > SZ_1M)
+		return -EINVAL;
+
 	buffer = kmalloc(count, GFP_KERNEL);
 	if (!buffer)
 		return -ENOMEM;
@@ -248,7 +262,7 @@ static ssize_t acd_write(struct file *file, const char __user *buf,
 		retval = aoc_service_write(entry->service, buffer, count,
 					   should_block);
 	} else {
-		retval = -ENOMEM;
+		retval = -EFAULT;
 	}
 
 	kfree(buffer);
@@ -261,6 +275,9 @@ static unsigned int acd_poll(struct file *file, poll_table *wait)
 	struct acd_device_entry *entry = file->private_data;
 	struct aoc_service_dev *service;
 	bool acd_device_dead;
+
+	if (!entry || !entry->service)
+		return POLLERR | POLLHUP;
 
 	acd_device_dead = entry->service->dead;
 
@@ -342,8 +359,9 @@ static int __init acd_init(void)
 	acd_major_dev = MKDEV(acd_major, 0);
 
 	acd_class = class_create(ACD_CHARDEV_NAME);
-	if (!acd_class) {
+	if (IS_ERR(acd_class)) {
 		pr_err("Failed to create class\n");
+		acd_class = NULL;
 		goto fail;
 	}
 
