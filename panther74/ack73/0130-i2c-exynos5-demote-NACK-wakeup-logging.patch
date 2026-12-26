@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] i2c: exynos5: demote expected NO ACK wakeup logging
 
 The CS40L26 haptics driver wakes from hibernation with an I2C transaction;

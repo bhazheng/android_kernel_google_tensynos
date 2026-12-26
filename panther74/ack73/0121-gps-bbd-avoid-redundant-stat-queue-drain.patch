@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] gps: bbd: avoid a second drain of the statistics queue
 
 bbd_disable_stat stops the timer and cancels the work synchronously.

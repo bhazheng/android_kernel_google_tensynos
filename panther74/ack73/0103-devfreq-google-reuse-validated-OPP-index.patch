@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] devfreq: google: reuse the previous OPP index for accounting
 
 Account for the previous frequency before updating the cached index.

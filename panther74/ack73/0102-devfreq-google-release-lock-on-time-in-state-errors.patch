@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] devfreq: google: release the lock on time_in_state errors
 
 Return the lookup error to the sysfs reader. Use one bounded write per

@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] devfreq: google: handle kstrtou32 results correctly
 
 Keep the existing sysfs permissions. Return the conversion error unchanged.

@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] wifi: bcmdhd: keep PCI state saved across system suspend
 
 dhdpcie_suspend_dev() saves the PCI configuration space and moves the

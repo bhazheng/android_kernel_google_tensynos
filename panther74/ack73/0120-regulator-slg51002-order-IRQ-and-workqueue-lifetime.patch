@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] regulator: slg51002: initialize work before requesting the IRQ
 
 Only allocate the queue when the IRQ exists. Stop the handler before

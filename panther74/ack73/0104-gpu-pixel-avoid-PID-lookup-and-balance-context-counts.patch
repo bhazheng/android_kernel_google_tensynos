@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] gpu: pixel: read the creator UID directly and synchronize context counts
 
 Use the group leader UID at synchronous context creation. Avoid the PID

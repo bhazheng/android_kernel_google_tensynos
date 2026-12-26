@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] of: platform: preserve GS201 acpm_mfd_bus and TMU sysfs paths
 
 Android vendor SELinux genfscon rules hardcode /devices/platform/ paths for

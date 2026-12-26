@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] aoc: check allocation in aoc_control_dev probe
 
 Stop before accessing the object when allocation fails.

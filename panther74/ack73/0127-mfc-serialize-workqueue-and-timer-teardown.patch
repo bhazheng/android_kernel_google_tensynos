@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] mfc: serialize workqueue and timer teardown
 
 Add mfc_queue_work() using RCU read lock and smp_load_acquire() so

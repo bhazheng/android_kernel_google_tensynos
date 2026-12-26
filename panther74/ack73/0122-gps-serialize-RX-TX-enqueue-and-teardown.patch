@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] gps: serialize RX and TX submission with queue teardown
 
 Detach the serial queue under the IRQ lock. Wait for the IRQ outside the

@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] sched: skip the unused RT backup scan when tracing is off
 
 Port the null-safe backup_mask guards to the Linux 7.4 adapted vh scheduler.

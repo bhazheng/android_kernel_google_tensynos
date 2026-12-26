@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] gpu: pixel: read the priority request UID with task_uid
 
 Read credentials under RCU. Keep the existing priority policy.

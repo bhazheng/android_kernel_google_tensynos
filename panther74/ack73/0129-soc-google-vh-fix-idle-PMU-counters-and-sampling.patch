@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] soc: google: vh: fix idle PMU counter sampling and zero-delta handling
 
 arm-memlat-mon cached event->total for CPUs in idle without ever updating

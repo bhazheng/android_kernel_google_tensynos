@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] gpu: mali: serialize deferred pool workqueue teardown
 
 Detach mem_pools_op_workq under the scheduler interrupt lock and check

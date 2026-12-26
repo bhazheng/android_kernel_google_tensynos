@@ -1,3 +1,5 @@
+From: bhazheng <bhazheng@gmail.com>
+Date: Sat, 26 Dec 2026 04:00:00 +0000
 Subject: [PATCH] bcmdhd: track registered platform drivers and balance device references
 
 Release each device after checking its presence. Avoid a second bus scan
