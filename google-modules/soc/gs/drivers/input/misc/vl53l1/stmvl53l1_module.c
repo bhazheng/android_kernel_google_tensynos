@@ -300,15 +300,18 @@ static int store_last_error(struct stmvl53l1_data *data, int rc)
 	return -EIO;
 }
 
-static int allocate_dev_id(void)
+static int allocate_dev_id(struct stmvl53l1_data *data)
 {
 	int i;
 
 	mutex_lock(&dev_table_mutex);
 
-	for (i = 0; i < STMVL53L1_CFG_MAX_DEV; i++)
-		if (!stmvl53l1_dev_table[i])
+	for (i = 0; i < STMVL53L1_CFG_MAX_DEV; i++) {
+		if (!stmvl53l1_dev_table[i]) {
+			stmvl53l1_dev_table[i] = data;
 			break;
+		}
+	}
 	i = i < STMVL53L1_CFG_MAX_DEV ? i : -1;
 
 	mutex_unlock(&dev_table_mutex);
@@ -1525,7 +1528,7 @@ static const char *parse_integer(const char *buf, int *res)
 	while (*buf == ' ')
 		buf++;
 	rc = sscanf(buf, "%d ", res);
-	if (!rc)
+	if (rc != 1)
 		return NULL;
 
 	return strchr(buf, ' ');
@@ -1582,7 +1585,7 @@ static const char *parse_FixPoint16x16(const char *buf, FixPoint1616_t *res,
 
 	/* scan msb */
 	rc = sscanf(buf, "%d ", &msb);
-	if (!rc)
+	if (rc != 1)
 		return NULL;
 	/* then lsb if present */
 	if (is_float)
@@ -4250,13 +4253,12 @@ int stmvl53l1_setup(struct stmvl53l1_data *data)
 	struct task_struct *irq_thread;
 
 	/* acquire an id */
-	data->id = allocate_dev_id();
+	data->id = allocate_dev_id(data);
 	if (data->id < 0) {
 		dev_err(dev, "too many device already created\n");
 		return -1;
 	}
 	dev_dbg(dev, "Dev id %d is @%p\n", data->id, data);
-	stmvl53l1_dev_table[data->id] = data;
 
 	/* init mutex */
 	/* mutex_init(&data->update_lock); */
@@ -4418,10 +4420,12 @@ int stmvl53l1_setup(struct stmvl53l1_data *data)
 			return 0;
 		}
 		raw_spin_lock_irq(&desc->lock);
-		irq_thread = desc->action->thread;
+		irq_thread = desc->action ? desc->action->thread : NULL;
 		raw_spin_unlock_irq(&desc->lock);
-		rc = sched_setscheduler_nocheck(irq_thread, SCHED_NORMAL, &param);
-		dev_info(dev, "VL53L1 setscheduler rc = %d", rc);
+		if (irq_thread) {
+			rc = sched_setscheduler_nocheck(irq_thread, SCHED_NORMAL, &param);
+			dev_info(dev, "VL53L1 setscheduler rc = %d", rc);
+		}
 	}
 
 	return 0;
@@ -4431,6 +4435,7 @@ exit_unregister_dev_ps:
 exit_ipp_cleanup:
 	/* power down if probe failed */
 	stmvl53l1_module_func_tbl.power_down(data->client_object);
+	deallocate_dev_id(data->id);
 	return rc;
 }
 
@@ -4444,6 +4449,8 @@ void stmvl53l1_cleanup(struct stmvl53l1_data *data)
 	rc = _ctrl_stop(data);
 	if (rc < 0)
 		dev_err(dev, "stop failed %d aborting anyway\n", rc);
+
+	cancel_delayed_work_sync(&data->dwork);
 
 	if (data->input_dev_ps) {
 		dev_dbg(dev, "to unregister input dev\n");

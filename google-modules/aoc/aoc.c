@@ -2638,7 +2638,7 @@ static int aoc_platform_probe(struct platform_device *pdev)
 
 	prvdata->dram_virt = aoc_dram_virt_mapping;
 
-	if (IS_ERR(aoc_sram_virt_mapping) || IS_ERR(aoc_dram_virt_mapping)) {
+	if (IS_ERR(aoc_sram_virt_mapping) || !aoc_dram_virt_mapping) {
 		rc = -ENOMEM;
 		goto err_sram_dram_map;
 	}

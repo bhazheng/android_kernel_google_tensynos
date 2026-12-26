@@ -15,6 +15,7 @@
 #include "aoc_alsa_drv.h"
 #include "aoc_alsa_path.h"
 
+#include <linux/delay.h>
 #include <linux/uio.h>
 
 #ifndef ALSA_AOC_CMD_LOG_DISABLE
@@ -203,7 +204,7 @@ static int aoc_audio_control(const char *cmd_channel, const uint8_t *cmd,
 	uint8_t *buffer;
 	int buffer_size = 1024;
 	struct timespec64 tv0, tv1;
-	int err, count;
+	int err, count, ret = 0;
 	unsigned long time_expired;
 
 	if (!cmd_channel || !cmd)
@@ -227,7 +228,7 @@ static int aoc_audio_control(const char *cmd_channel, const uint8_t *cmd,
 			      cmd_size, cmd_count);
 #endif
 
-	buffer = kmalloc_array(buffer_size, sizeof(*buffer), GFP_ATOMIC);
+	buffer = kmalloc_array(buffer_size, sizeof(*buffer), GFP_KERNEL);
 	if (!buffer) {
 		err = -ENOMEM;
 		pr_err("ERR: no memory!\n");
@@ -265,6 +266,7 @@ static int aoc_audio_control(const char *cmd_channel, const uint8_t *cmd,
 					NONBLOCKING)) < 1) &&
 	       time_is_after_jiffies(time_expired)) {
 		count++;
+		usleep_range(500, 1000);
 	}
 
 #ifdef AOC_CMD_DEBUG_ENABLE
@@ -288,20 +290,25 @@ static int aoc_audio_control(const char *cmd_channel, const uint8_t *cmd,
 		print_hex_dump(KERN_ERR, ALSA_AOC_CMD " :mem ",
 			       DUMP_PREFIX_OFFSET, 16, 1, cmd, cmd_size, false);
 		aoc_trigger_watchdog(reset_reason);
+		ret = -EAGAIN;
 	} else if (err == 4) {
 		pr_err(ALSA_AOC_CMD " ERR:%#x - cmd [%s] id %#06x\n",
 		       *(uint32_t *)buffer, CMD_CHANNEL(dev),
 		       ((struct CMD_HDR *)cmd)->id);
 		print_hex_dump(KERN_ERR, ALSA_AOC_CMD " :mem ",
 			       DUMP_PREFIX_OFFSET, 16, 1, cmd, cmd_size, false);
+		ret = -EIO;
 	} else {
 		pr_debug(ALSA_AOC_CMD
 			 " cmd [%s] id %#06x, reply mesg size %d\n",
 			 CMD_CHANNEL(dev), ((struct CMD_HDR *)cmd)->id, err);
+		if (response != NULL) {
+			if (cmd_size <= buffer_size && err >= (int)cmd_size)
+				memcpy(response, buffer, cmd_size);
+			else
+				ret = -EMSGSIZE;
+		}
 	}
-
-	if (response != NULL)
-		memcpy(response, buffer, cmd_size);
 
 exit:
 	kfree(buffer);
@@ -309,7 +316,7 @@ exit:
 
 	mutex_unlock(&chip->audio_cmd_chan_mutex);
 
-	return err < 1 ? -EAGAIN : 0;
+	return (err < 0 && !ret) ? err : ret;
 }
 
 static int aoc_audio_control_simple_cmd(const char *cmd_channel, int cmd_id, struct aoc_chip *chip)
@@ -426,7 +433,7 @@ int aoc_audio_capture_mic_prepare(struct aoc_chip *chip)
 	default:
 		pr_err("ERR in mic input source for audio capture mic source=%d\n",
 		       chip->audio_capture_mic_source);
-		err = EINVAL;
+		err = -EINVAL;
 		goto exit;
 	}
 
@@ -701,7 +708,11 @@ int aoc_sidetone_cfg_set(struct aoc_chip *chip, int param, long val)
 	int err = 0;
 	struct CMD_AUDIO_OUTPUT_SET_SIDETONE cmd;
 
-	aoc_sidetone_cfg_get(chip, 0, NULL); //get the updated data from AoC before setting
+	err = aoc_sidetone_cfg_get(chip, 0, NULL); /* get updated data from AoC */
+	if (err < 0) {
+		pr_err("ERR:%d in get sidetone params\n", err);
+		return err;
+	}
 	cmd.eq_num_stages = chip->sidetone_cfg.eq_num_stages;
 	cmd.mic_select = chip->sidetone_cfg.mic_select;
 	cmd.volume = chip->sidetone_cfg.volume;
@@ -1854,9 +1865,9 @@ static int aoc_audio_capture_set_params(struct aoc_alsa_stream *alsa_stream, uin
 
 	/* Regular audio capture should be the primary setting of the single ap filter */
 	if ((alsa_stream->idx != UC_ULTRASONIC_RECORD) &&
-	    (chip->capture_param_set & (1 << UC_AUDIO_RECORD))) {
+	    (chip->capture_param_set & BIT_ULL(UC_AUDIO_RECORD))) {
 		pr_info("%s: ignore capture set param 0x%llu", __func__, chip->capture_param_set);
-		chip->capture_param_set |= (1 << alsa_stream->idx);
+		chip->capture_param_set |= BIT_ULL(alsa_stream->idx);
 
 		if (!aoc_ring_flush_read_data(alsa_stream->dev->service, AOC_UP, 0)) {
 			pr_err("ERR: capture ring buffer flush fail\n");
@@ -1964,7 +1975,7 @@ static int aoc_audio_capture_set_params(struct aoc_alsa_stream *alsa_stream, uin
 	}
 #endif
 
-	chip->capture_param_set |= (1 << alsa_stream->idx);
+	chip->capture_param_set |= BIT_ULL(alsa_stream->idx);
 
 	if (alsa_stream->idx == UC_ULTRASONIC_RECORD) {
 		/* Start the ultrasound mic */
@@ -1988,18 +1999,18 @@ static int aoc_audio_capture_set_params(struct aoc_alsa_stream *alsa_stream, uin
 	if (alsa_stream->idx == UC_AUDIO_RECORD) {
 		struct aoc_alsa_stream *target_alsa_stream;
 
-		if (chip->capture_param_set & (1 << UC_MMAP_RECORD)) {
+		if (chip->capture_param_set & BIT_ULL(UC_MMAP_RECORD)) {
 			target_alsa_stream = find_alsa_stream_by_device_idx(chip, UC_MMAP_RECORD);
 			if (target_alsa_stream && target_alsa_stream->running) {
-				aoc_mmap_capture_trigger(alsa_stream, START);
+				aoc_mmap_capture_trigger(target_alsa_stream, START);
 			}
 		}
 
-		if (chip->capture_param_set & (1 << UC_LOW_LATENCY_AUDIO_RECORD)) {
+		if (chip->capture_param_set & BIT_ULL(UC_LOW_LATENCY_AUDIO_RECORD)) {
 			target_alsa_stream =
 				find_alsa_stream_by_device_idx(chip, UC_LOW_LATENCY_AUDIO_RECORD);
 			if (target_alsa_stream && target_alsa_stream->running) {
-				aoc_raw_capture_trigger(alsa_stream, START);
+				aoc_raw_capture_trigger(target_alsa_stream, START);
 			}
 		}
 	}
