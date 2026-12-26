@@ -5864,7 +5864,7 @@ BCMFASTPATH(dhd_bus_txdata)(struct dhd_bus *bus, void *txp, uint8 ifidx)
 {
 	uint16 flowid;
 	uint8 node_status;
-	bool node_active;
+	bool node_active __maybe_unused;
 	flow_queue_t *queue;
 	flow_ring_node_t *flow_ring_node;
 	unsigned long flags;

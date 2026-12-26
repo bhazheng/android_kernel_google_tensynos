@@ -1526,6 +1526,8 @@ out_put_np:
 	of_node_put(np);
 	return ret;
 }
+
+static int rt9471_sw_workaround(struct rt9471_chip *chip)
 {
 	int ret;
 	u8 regval;

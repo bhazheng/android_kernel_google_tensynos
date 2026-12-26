@@ -59,6 +59,7 @@ struct gccd_drv {
 
 /* ------------------------------------------------------------------------- */
 
+static bool gccd_get_chg_psy(struct gccd_drv *gccd);
 static int gccd_get_charge_current_max(struct gccd_drv *gccd);
 static int gccd_set_charge_current_max(struct gccd_drv *gccd, int chg_current, bool pwr_changed);
 
