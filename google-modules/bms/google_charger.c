@@ -2536,6 +2536,12 @@ static void chg_work(struct work_struct *work)
 		online_changed = true;
 	}
 
+	if (usb_online == -EAGAIN || wlc_online == -EAGAIN || ext_online == -EAGAIN) {
+		/* Power supply is in a transient state (for example suspend). */
+		rc = -EAGAIN;
+		goto rerun_error;
+	}
+
 	if (usb_online  < 0 || wlc_online < 0 || ext_online < 0) {
 		pr_err("MSC_CHG error reading usb=%d wlc=%d ext=%d\n",
 		       usb_online, wlc_online, ext_online);
