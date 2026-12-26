@@ -68,7 +68,7 @@ static const char * const disp_state_str[] = {
 	container_of((c), struct exynos_panel, exynos_connector)
 
 #define bridge_to_exynos_panel(b) \
-	(container_of((b), struct exynos_panel_bridge, bridge)->panel)
+	container_of(container_of((b), struct drm_panel, bridge), struct exynos_panel, panel)
 
 static void exynos_panel_set_backlight_state(struct exynos_panel *ctx,
 					enum exynos_panel_state panel_state);
@@ -832,6 +832,7 @@ static void exynos_panel_handoff(struct exynos_panel *ctx)
 	_exynos_panel_set_vddd_voltage(ctx, false);
 	if (ctx->enabled) {
 		dev_info(ctx->dev, "panel enabled at boot\n");
+		gpiod_direction_output(ctx->reset_gpio, 1);
 		ctx->panel_state = PANEL_STATE_HANDOFF;
 		ctx->is_brightness_initialized = true;
 		exynos_panel_set_power(ctx, true);
@@ -5681,7 +5682,6 @@ int exynos_panel_common_init(struct mipi_dsi_device *dsi,
 	int ret = 0;
 	char name[32];
 	const struct exynos_panel_funcs *exynos_panel_func;
-	struct exynos_panel_bridge *pbridge;
 	int i;
 	u32 id = host_to_dsi(dsi->host)->panel_id;
 
@@ -5819,20 +5819,9 @@ int exynos_panel_common_init(struct mipi_dsi_device *dsi,
 		return ret;
 	}
 
+	ctx->panel.bridge.funcs = &exynos_panel_bridge_funcs;
+	ctx->bridge = &ctx->panel.bridge;
 	drm_panel_add(&ctx->panel);
-
-	pbridge = devm_drm_bridge_alloc(dev, struct exynos_panel_bridge, bridge,
-					&exynos_panel_bridge_funcs);
-	if (IS_ERR(pbridge)) {
-		drm_panel_remove(&ctx->panel);
-		return PTR_ERR(pbridge);
-	}
-	pbridge->panel = ctx;
-	ctx->bridge = &pbridge->bridge;
-#ifdef CONFIG_OF
-	ctx->bridge->of_node = ctx->dev->of_node;
-#endif
-	drm_bridge_add(ctx->bridge);
 
 	ret = sysfs_create_files(&dev->kobj, panel_attrs);
 	if (ret)
@@ -5876,7 +5865,6 @@ int exynos_panel_common_init(struct mipi_dsi_device *dsi,
 	return 0;
 
 err_panel:
-	drm_bridge_remove(ctx->bridge);
 	drm_panel_remove(&ctx->panel);
 	dev_err(ctx->dev, "failed to probe samsung panel driver(%d)\n", ret);
 
@@ -5908,7 +5896,6 @@ void exynos_panel_remove(struct mipi_dsi_device *dsi)
 
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
-	drm_bridge_remove(ctx->bridge);
 
 	sysfs_remove_groups(&ctx->bl->dev.kobj, bl_device_groups);
 	sysfs_remove_file(&ctx->bl->dev.kobj, &dev_attr_cabc_mode.attr);

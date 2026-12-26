@@ -2504,7 +2504,7 @@ static int dsim_write_data_locked(struct dsim_device *dsim, const struct mipi_ds
 #if IS_ENABLED(CONFIG_QUEUE_DDIC_CMD_CALL_BACK)
 	const struct drm_bridge *bridge = dsim->panel_bridge;
 	struct exynos_panel *panel = bridge ?
-		container_of((bridge), struct exynos_panel_bridge, bridge)->panel : NULL;
+		container_of(container_of((bridge), struct drm_panel, bridge), struct exynos_panel, panel) : NULL;
 	const struct exynos_panel_funcs *funcs = (panel && panel->desc) ?
 		panel->desc->exynos_panel_func : NULL;
 #endif
