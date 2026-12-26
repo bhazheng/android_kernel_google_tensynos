@@ -188,13 +188,16 @@ static ssize_t st33spi_state_store(struct device *dev,
 	struct s3c64xx_spi_csinfo *cs;
 	int new_spi_state;
 	int new_se_reset_state;
+	int ret;
 
-	if (!kstrtoint(buf, 10, &new_spi_state)) {
-		/* Only 0 or 33 allowed */
-		if (new_spi_state != 0 && new_spi_state != 33) {
-			dev_err(dev, "%s: incorrect parameter\n", __func__);
-			return -EINVAL;
-		}
+	ret = kstrtoint(buf, 10, &new_spi_state);
+	if (ret)
+		return ret;
+
+	/* Only 0 or 33 allowed */
+	if (new_spi_state != 0 && new_spi_state != 33) {
+		dev_err(dev, "%s: incorrect parameter\n", __func__);
+		return -EINVAL;
 	}
 
 	spi = to_spi_device(dev);
@@ -202,8 +205,10 @@ static ssize_t st33spi_state_store(struct device *dev,
 		return -ENODEV;
 
 	st33spi = spi_get_drvdata(spi);
-	if (st33spi == NULL)
+	if (st33spi == NULL) {
+		mutex_unlock(&device_list_lock);
 		return -ENODEV;
+	}
 
 	cs = st33spi->st33spi_csinfo;
 	if (cs == NULL)
@@ -296,8 +301,10 @@ static ssize_t st33spi_read(struct file *filp, char __user *buf, size_t count,
 
 	st33spi = filp->private_data;
 
-	if (st33spi == NULL)
+	if (st33spi == NULL) {
+		mutex_unlock(&device_list_lock);
 		return -ENODEV;
+	}
 
 	if (!st33spi->spi_state) {
 		dev_warn(&st33spi->spi->dev, "st33spi: spi is not enabled, abort read process\n");
@@ -338,8 +345,10 @@ static ssize_t st33spi_write(struct file *filp, const char __user *buf,
 
 	st33spi = filp->private_data;
 
-	if (st33spi == NULL)
+	if (st33spi == NULL) {
+		mutex_unlock(&device_list_lock);
 		return -ENODEV;
+	}
 
 	if (!st33spi->spi_state) {
 		dev_warn(&st33spi->spi->dev, "st33spi: spi is not enabled, abort write process\n");
@@ -832,8 +841,10 @@ static int st33spi_open(struct inode *inode, struct file *filp)
 		}
 	}
 
-	if (st33spi == NULL)
+	if (st33spi == NULL) {
+		mutex_unlock(&device_list_lock);
 		return -ENODEV;
+	}
 
 	if (status) {
 		dev_dbg(&st33spi->spi->dev, "st33spi: nothing for minor %d\n",
@@ -1066,6 +1077,7 @@ static int st33spi_parse_dt(struct device *dev, struct st33spi_data *pdata)
 	} else {
 		pdata->spi_state = 0;
 	}
+	of_node_put(data_np);
 	dev_info(dev, "Default st33spi state: %d\n", pdata->spi_state);
 
 	pdata->pinctrl = devm_pinctrl_get(dev);
@@ -1114,8 +1126,10 @@ static int st33spi_probe(struct spi_device *spi)
 
 	/* Allocate driver data */
 	st33spi = kzalloc(sizeof(*st33spi), GFP_KERNEL);
-	if (!st33spi)
-		return -ENOMEM;
+	if (!st33spi) {
+		status = -ENOMEM;
+		goto err_class;
+	}
 
 	/* Initialize the driver data */
 	st33spi->spi = spi;
@@ -1135,13 +1149,18 @@ static int st33spi_probe(struct spi_device *spi)
 		st33spi->devt = MKDEV(st33spi_major, minor);
 		dev = device_create(st33spi_class, &spi->dev, st33spi->devt,
 				    st33spi, "st33spi");
-		status = PTR_ERR_OR_ZERO(dev);
-
-		status = sysfs_create_group(&dev->kobj, &st33spi_attr_grp);
-		if (status) {
-			dev_err(&spi->dev, "sysfs_create_group failed\n");
+		if (IS_ERR(dev)) {
+			status = PTR_ERR(dev);
+			dev_err(&spi->dev, "device_create failed: %d\n", status);
+		} else {
+			status = sysfs_create_group(&dev->kobj, &st33spi_attr_grp);
+			if (status) {
+				dev_err(&spi->dev, "sysfs_create_group failed\n");
+				device_destroy(st33spi_class, st33spi->devt);
+			} else {
+				st33spi->st33spi_csinfo = spi_get_ctldata(spi);
+			}
 		}
-		st33spi->st33spi_csinfo = spi_get_ctldata(spi);
 	} else {
 		dev_dbg(&spi->dev, "%s : no minor number available!\n",
 			__FILE__);
@@ -1160,8 +1179,10 @@ static int st33spi_probe(struct spi_device *spi)
 	/* set timings for ST33 */
 #ifdef ST33NFC_QCOM
 	spi_param = devm_kzalloc(dev, sizeof(spi_param), GFP_KERNEL);
-	if (spi_param == NULL)
-		return -ENOMEM;
+	if (spi_param == NULL) {
+		status = -ENOMEM;
+		goto err_device;
+	}
 
 	/* Initialize the driver data */
 	spi_param->spi_cs_clk_delay = 90;
@@ -1180,18 +1201,34 @@ static int st33spi_probe(struct spi_device *spi)
 
 	if (status == 0) {
 		spi_set_drvdata(spi, st33spi);
-		(void)st33spi_parse_dt(&spi->dev, st33spi);
+		status = st33spi_parse_dt(&spi->dev, st33spi);
+		if (status)
+			goto err_device;
 		if (!st33spi->spi_state) {
 			dev_dbg(&spi->dev, "st33spi: probe - put spi pins to low \n");
 			st33spi_pinctrl_configure(st33spi, false);
 		} else {
 			st33spi_pinctrl_configure(st33spi, true);
 		}
-	} else {
-		kfree(st33spi);
+		return 0;
 	}
 
+	kfree(st33spi);
+err_class:
+#ifdef GKI_MODULE
+	class_destroy(st33spi_class);
+	unregister_chrdev(st33spi_major, "spi");
+#endif
 	return status;
+
+err_device:
+	mutex_lock(&device_list_lock);
+	list_del(&st33spi->device_entry);
+	device_destroy(st33spi_class, st33spi->devt);
+	clear_bit(minor, minors);
+	mutex_unlock(&device_list_lock);
+	kfree(st33spi);
+	goto err_class;
 }
 
 static void st33spi_remove(struct spi_device *spi)

@@ -394,11 +394,13 @@ static void nitrous_lpm_remove_proc_entries(struct nitrous_bt_lpm *lpm)
 		remove_proc_entry("lpm", sleep_dir);
 		remove_proc_entry("btwake", sleep_dir);
 		remove_proc_entry("sleep", bluetooth_dir);
+		sleep_dir = NULL;
 	}
 	if (lpm->timesync_state) {
 		remove_proc_entry("timesync", bluetooth_dir);
 	}
 	remove_proc_entry("bluetooth", 0);
+	bluetooth_dir = NULL;
 	if (lpm->proc) {
 		devm_kfree(lpm->dev, lpm->proc);
 		lpm->proc = NULL;
@@ -685,6 +687,8 @@ err_rfkill_register:
 
 static void nitrous_rfkill_cleanup(struct nitrous_bt_lpm *lpm)
 {
+	if (!lpm->rfkill)
+		return;
 	nitrous_rfkill_set_power(lpm, true);
 	rfkill_unregister(lpm->rfkill);
 	rfkill_destroy(lpm->rfkill);
@@ -793,8 +797,8 @@ static int nitrous_probe(struct platform_device *pdev)
 
 err_rfkill_init:
 	nitrous_rfkill_cleanup(lpm);
-err_lpm_init:
 	nitrous_lpm_cleanup(lpm);
+err_lpm_init:
 	devm_kfree(dev, lpm);
 	return rc;
 }

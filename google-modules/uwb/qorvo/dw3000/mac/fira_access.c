@@ -259,8 +259,12 @@ fira_diagnostic_rssis(const struct mcps802154_rx_measurement_info *info,
 		      struct fira_diagnostic *diagnostic)
 {
 	if (info->flags & MCPS802154_RX_MEASUREMENTS_RSSIS) {
-		int max = max(MCPS802154_RSSIS_N_MAX - 1, info->n_rssis);
+		int max = info->n_rssis > 0 ?
+				  min_t(int, ARRAY_SIZE(diagnostic->rssis_q1),
+					info->n_rssis) :
+				  0;
 		int i;
+
 		for (i = 0; i < max; i++)
 			diagnostic->rssis_q1[i] = info->rssis_q1[i];
 		diagnostic->n_rssis = i;
@@ -271,12 +275,15 @@ static void
 fira_diagnostic_aoas(const struct mcps802154_rx_measurement_info *info,
 		     struct fira_diagnostic *diagnostic)
 {
-	int max = max(MCPS802154_RX_AOA_MEASUREMENTS_MAX - 1, info->n_aoas);
+	int max = info->n_aoas > 0 ?
+			  min_t(int, ARRAY_SIZE(diagnostic->aoas),
+				info->n_aoas) :
+			  0;
 	int i;
 
 	for (i = 0; i < max; i++)
 		diagnostic->aoas[i] = info->aoas[i];
-	diagnostic->n_aoas = info->n_aoas;
+	diagnostic->n_aoas = i;
 }
 
 static struct mcps802154_rx_cir *
@@ -497,7 +504,8 @@ static void fira_rx_frame_ranging(struct fira_local *local,
 		}
 	}
 
-	if (info->flags & MCPS802154_RX_FRAME_INFO_RANGING_OFFSET) {
+	if ((info->flags & MCPS802154_RX_FRAME_INFO_RANGING_OFFSET) &&
+	    info->ranging_tracking_interval_rctu) {
 		ranging_info->clock_offset_q26 =
 			div64_s64((s64)info->ranging_offset_rctu << 26,
 				  info->ranging_tracking_interval_rctu);
@@ -736,8 +744,10 @@ static void fira_rx_frame(struct mcps802154_access *access, int frame_idx,
 				   error);
 
 	if (info && info->flags & MCPS802154_RX_FRAME_INFO_RSSI) {
-		if ((ri->n_rx_rssis + 1) > FIRA_MESSAGE_ID_MAX)
+		if ((ri->n_rx_rssis + 1) > FIRA_MESSAGE_ID_MAX) {
+			kfree_skb(skb);
 			return;
+		}
 
 		ri->rx_rssis[ri->n_rx_rssis++] =
 			info->rssi < FIRA_RSSI_MAX ? info->rssi : FIRA_RSSI_MAX;

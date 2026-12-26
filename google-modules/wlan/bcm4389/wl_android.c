@@ -3886,12 +3886,12 @@ wl_android_roam_rssi_limit(struct net_device *dev, char *command, int total_len)
 {
 	int ret = BCME_OK;
 	int argc, bytes_written = 0;
-	int lmt2g, lmt5g;
+	int lmt2g = 0, lmt5g = 0;
 	dhd_pub_t *dhdp = wl_cfg80211_get_dhdp(dev);
 
 	argc = sscanf(command, CMD_ROAM_RSSI_LMT " %d %d\n", &lmt2g, &lmt5g);
 
-	if (!argc) {
+	if (argc == 0 || argc == EOF) {
 		ret = dhd_roam_rssi_limit_get(dhdp, &lmt2g, &lmt5g);
 		if (ret) {
 			WL_ERR(("Failed to Get roam_rssi_limit (%d)\n", ret));
@@ -3900,13 +3900,16 @@ wl_android_roam_rssi_limit(struct net_device *dev, char *command, int total_len)
 		bytes_written = snprintf(command, total_len, "%d, %d\n", lmt2g, lmt5g);
 		/* Get roam rssi limit */
 		return bytes_written;
-	} else {
+	} else if (argc == 2) {
 		/* Set roam rssi limit */
 		ret = dhd_roam_rssi_limit_set(dhdp, lmt2g, lmt5g);
 		if (ret) {
 			WL_ERR(("Failed to Set roam_rssi_limit (%d)\n", ret));
 			return ret;
 		}
+	} else {
+		WL_ERR(("Invalid roam_rssi_limit args (argc=%d)\n", argc));
+		return -EINVAL;
 	}
 
 	return ret;
@@ -3925,7 +3928,7 @@ wl_android_roam_min_delta(struct net_device *dev, char *command, int total_len)
 	/* Requirement Range is 0 ~ 100. IOVAR Range is 0 ~ 10000 */
 	argc = sscanf(command, CMD_ROAM_MIN_DELTA " %d\n", &delta);
 
-	if (!argc) {
+	if (argc == 0 || argc == EOF) {
 		/* Get Minimum ROAM score delta */
 		ret = dhd_roam_min_delta_get(dhdp, &delta2g, &delta5g);
 		if (ret) {
@@ -3935,7 +3938,7 @@ wl_android_roam_min_delta(struct net_device *dev, char *command, int total_len)
 		bytes_written = snprintf(command, total_len, "%d/%d\n",
 			(delta2g/100), (delta5g/100));
 		return bytes_written;
-	} else {
+	} else if (argc == 1) {
 		/* Set Minimum ROAM score delta
 		 * Framework set one parameter # wpa_cli driver ROAMMINSCOREDELTA <value>
 		 */
@@ -3944,6 +3947,9 @@ wl_android_roam_min_delta(struct net_device *dev, char *command, int total_len)
 			WL_ERR(("Failed to Set roam_min_delta (%d)\n", ret));
 			return ret;
 		}
+	} else {
+		WL_ERR(("Invalid roam_min_delta args (argc=%d)\n", argc));
+		return -EINVAL;
 	}
 
 	return ret;
