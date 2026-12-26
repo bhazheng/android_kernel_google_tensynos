@@ -19,6 +19,7 @@
 #include <linux/sched/clock.h>
 #include <linux/module.h>
 #include <linux/workqueue.h>
+#include <linux/dcache.h>
 #include <linux/debugfs.h>
 #include <linux/bitmap.h>
 #include <linux/kernel_stat.h>
@@ -1049,13 +1050,18 @@ DEFINE_SIMPLE_ATTRIBUTE(debug_acpm_ipc_panic_action_fops,
 
 static void acpm_ipc_debugfs_init(struct acpm_ipc_info *acpm_ipc)
 {
-	struct dentry *den;
+	struct dentry *den, *existing;
 
-	den = debugfs_lookup("acpm_framework", NULL);
-	if (!den)
-		den = debugfs_create_dir("acpm_framework", NULL);
+	existing = debugfs_lookup("acpm_framework", NULL);
+	if (IS_ERR(existing))
+		return;
+	den = existing ?: debugfs_create_dir("acpm_framework", NULL);
+	if (IS_ERR_OR_NULL(den))
+		return;
 	debugfs_create_file("acpm_ipc_panic_action", 0644, den, acpm_ipc,
 			    &debug_acpm_ipc_panic_action_fops);
+	if (existing)
+		dput(existing);
 }
 
 int acpm_ipc_probe(struct platform_device *pdev)
