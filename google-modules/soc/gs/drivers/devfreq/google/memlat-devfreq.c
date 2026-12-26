@@ -137,8 +137,8 @@ static ssize_t store_scaling_devfreq_min(struct device *dev,
 	u32 qos_value;
 
 	ret = kstrtou32(buf, 10, &qos_value);
-	if (ret != 1)
-		return -EINVAL;
+	if (ret)
+		return ret;
 
 	if (exynos_pm_qos_request_active(&data->sys_pm_qos_min))
 		exynos_pm_qos_update_request(&data->sys_pm_qos_min, qos_value);
