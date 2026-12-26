@@ -48,15 +48,19 @@ static void gs_panel_connector_attach_touch(struct gs_panel *ctx,
 		return;
 	}
 
-	bridge = of_drm_find_bridge(ctx->touch_bridge_data.touch_dev);
+	bridge = of_drm_find_and_get_bridge(ctx->touch_bridge_data.touch_dev);
 	ctx->touch_bridge_data.retry_count++;
 	if (!bridge)
 		return;
 
-	drm_bridge_attach(encoder, bridge, ctx->bridge, 0);
+	if (drm_bridge_attach(encoder, bridge, ctx->bridge, 0)) {
+		drm_bridge_put(bridge);
+		return;
+	}
 	dev_info(ctx->dev, "attach bridge %p to encoder %p after %u tries\n", bridge, encoder,
 		 ctx->touch_bridge_data.retry_count);
 	ctx->touch_bridge_data.attached = true;
+	drm_bridge_put(bridge);
 }
 
 /*
@@ -113,27 +117,34 @@ static int gs_panel_get_lp_mode(struct gs_drm_connector *gs_connector,
 	const struct drm_crtc_state *crtc_state = conn_state->crtc ? conn_state->crtc->state : NULL;
 	struct gs_panel *ctx = gs_connector_to_panel(gs_connector);
 	const struct gs_panel_desc *desc = ctx->desc;
-	struct drm_property_blob *blob = ctx->lp_mode_blob;
+	struct drm_property_blob *blob;
+	struct drm_property_blob *old_blob = NULL;
 	const struct gs_panel_mode *cur_mode;
 	struct drm_mode_modeinfo umode;
+
+	if (unlikely(!desc->lp_modes))
+		return -EINVAL;
 
 	if (crtc_state)
 		cur_mode = gs_panel_get_mode(ctx, &crtc_state->mode);
 	else
 		cur_mode = READ_ONCE(ctx->current_mode);
 
-	if (unlikely(!desc->lp_modes))
-		return -EINVAL;
-
+	mutex_lock(&ctx->mode_lock);
+	blob = ctx->lp_mode_blob;
 	if (blob) {
 		if (!cur_mode || is_umode_lp_compatible(cur_mode, blob->data)) {
 			dev_dbg(ctx->dev, "%s: returning existing lp mode blob\n", __func__);
 			*val = blob->base.id;
+			mutex_unlock(&ctx->mode_lock);
 			return 0;
 		}
 		ctx->lp_mode_blob = NULL;
-		drm_property_blob_put(blob);
+		old_blob = blob;
 	}
+	mutex_unlock(&ctx->mode_lock);
+	if (old_blob)
+		drm_property_blob_put(old_blob);
 
 	/* when mode count is 0, assume driver is only providing single LP mode */
 	if ((desc->lp_modes && desc->lp_modes->num_modes <= 1) || !cur_mode) {
@@ -167,8 +178,13 @@ static int gs_panel_get_lp_mode(struct gs_drm_connector *gs_connector,
 	if (IS_ERR(blob))
 		return PTR_ERR(blob);
 
+	mutex_lock(&ctx->mode_lock);
+	old_blob = ctx->lp_mode_blob;
 	ctx->lp_mode_blob = blob;
 	*val = blob->base.id;
+	mutex_unlock(&ctx->mode_lock);
+	if (old_blob)
+		drm_property_blob_put(old_blob);
 
 	return 0;
 }
@@ -406,7 +422,7 @@ static void gs_panel_commit_properties(struct gs_panel *ctx,
 		    (GS_MIPI_CMD_SYNC_LHBM | GS_MIPI_CMD_SYNC_GHBM | GS_MIPI_CMD_SYNC_BL);
 
 	if ((conn_state->mipi_sync & (GS_MIPI_CMD_SYNC_LHBM | GS_MIPI_CMD_SYNC_GHBM)) &&
-	    ctx->current_mode->gs_mode.is_lp_mode) {
+	    ctx->current_mode && ctx->current_mode->gs_mode.is_lp_mode) {
 		conn_state->pending_update_flags &= ~(
 			GS_HBM_FLAG_LHBM_UPDATE | GS_HBM_FLAG_GHBM_UPDATE | GS_HBM_FLAG_BL_UPDATE);
 		dev_warn(ctx->dev, "%s: avoid LHBM/GHBM/BL updates during lp mode\n", __func__);
@@ -534,11 +550,13 @@ static void gs_panel_connector_atomic_commit(struct gs_drm_connector *gs_connect
 	 * TODO: Identify other kinds of errors and ensure detection is debounced
 	 *	 correctly
 	 */
-	if (gs_old_state->is_recovering &&
-	    !((ctx->current_mode->gs_mode.mode_flags & MIPI_DSI_MODE_VIDEO) != 0)) {
+	if (gs_old_state->is_recovering) {
 		mutex_lock(&ctx->mode_lock);
-		ctx->error_counter.te++;
-		sysfs_notify(&ctx->dev->kobj, NULL, "error_count_te");
+		if (ctx->current_mode &&
+		    !(ctx->current_mode->gs_mode.mode_flags & MIPI_DSI_MODE_VIDEO)) {
+			ctx->error_counter.te++;
+			sysfs_notify(&ctx->dev->kobj, NULL, "error_count_te");
+		}
 		mutex_unlock(&ctx->mode_lock);
 	}
 

@@ -1365,9 +1365,9 @@ int __dpp_init_resources(struct dpp_device *dpp)
 	}
 
 	dpp->regs.dma_common_base_regs = devm_ioremap_resource(dev, res);
-	if (!dpp->regs.dma_common_base_regs) {
+	if (IS_ERR(dpp->regs.dma_common_base_regs)) {
 		cal_log_err(dpp->id, "failed to map DPU_DMA COMMON SFR\n");
-		return -EINVAL;
+		return PTR_ERR(dpp->regs.dma_common_base_regs);
 	}
 	dpp_regs_desc_init(dpp->regs.dma_common_base_regs, "dma_common",
 			REGS_DMA_COMMON, dpp->id);
