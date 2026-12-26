@@ -1,10 +1,10 @@
 # Panther ACK 7.4 Patch Series Catalog
 
-Total patches: **156** (`0001` to `0156`, zero gaps, LF line endings, every patch has a commit title and description).
+Total patches: **166** (`0001` to `0166`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
 
 Apply order is defined by [series](series). The table below indexes every patch by subsystem category.
 
-## Accelerators (EdgeTPU, GXP) & Trusty (5)
+## Accelerators (EdgeTPU, GXP) & Trusty (7)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -13,8 +13,10 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0050 | `0050-gxp-make-fence-release-safe-for-atomic-context.patch` | gxp: make fence release safe for atomic context | 4 |
 | 0052 | `0052-edgetpu-separate-fence-release-from-group-mutex.patch` | edgetpu: separate fence release from group mutex | 3 |
 | 0114 | `0114-gxp-release-debugfs-lookup-references.patch` | gxp: release debugfs lookup references | 6 |
+| 0126 | `0126-gxp-serialize-power-workqueue-teardown.patch` | gxp: serialize power workqueue teardown | 1 |
+| 0148 | `0148-edgetpu-gxp-fix-mailbox-deadlock-OOB-ARM64-ordering-.patch` | edgetpu: gxp: fix mailbox deadlock/OOB/ARM64 ordering, dmabuf unlocked API, and pin fast path | 9 |
 
-## Audio (AoC), USB & Type-C (14)
+## Audio (AoC), Amplifiers & USB (15)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -32,165 +34,76 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0116 | `0116-aoc-avoid-redundant-workqueue-flush.patch` | aoc: avoid flushing workqueues twice during teardown | 3 |
 | 0134 | `0134-mailbox-raise-TX-queue-and-quiet-AoC-probe-logs.patch` | mailbox/aoc: quiet boot-time queue-overflow and probe log floods | 3 |
 | 0147 | `0147-aoc-fix-ARM64-IPC-read-barrier-service-bounds-NULL-d.patch` | aoc: fix ARM64 IPC read barrier, service bounds/NULL derefs, aocc_read race, and ALSA teardown | 6 |
+| 0165 | `0165-aoc-amplifiers-fix-AoC-ION-mmap-write-security-bugs-.patch` | aoc: amplifiers: fix AoC ION/mmap/write security bugs, audiometrics panic/OOB, and codec bounds | 13 |
 
-## Battery, Charging & Regulators (13)
+## Battery, Charging, BCL & Regulators (10)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
-| 0011 | `0011-soc-google-adapt-power-management-and-debug-drivers.patch` | soc: google: adapt power management and debug drivers | 15 |
 | 0021 | `0021-power-supply-port-Google-battery-and-charger-interfa.patch` | power: supply: port Google battery and charger interfaces | 21 |
 | 0022 | `0022-power-google-align-mitigation-callbacks-and-reboot-h.patch` | power: google: align mitigation callbacks and reboot helpers | 5 |
 | 0053 | `0053-mfd-slg5100x-drain-timeout-work-before-lock-teardown.patch` | mfd: slg5100x: drain timeout work before lock teardown | 2 |
-| 0056 | `0056-pinctrl-slg5100x-resolve-GPIO-and-pinctrl-siblings-locally.patch` | pinctrl: slg5100x: resolve GPIO and pinctrl siblings locally | 2 |
 | 0057 | `0057-power-supply-google-keep-borrowed-OF-nodes-alive.patch` | power: supply: google: keep borrowed OF nodes alive | 8 |
-| 0062 | `0062-gs201-clean-early-boot-cpufreq-memlat-of-cpm-and-fg.patch` | gs201: clean early boot cpufreq, memlat softdep, OF props, cpm debugfs, and fg refcounts | 7 |
 | 0119 | `0119-regulator-slg51000-order-IRQ-and-workqueue-lifetime.patch` | regulator: slg51000: initialize work before requesting the IRQ | 1 |
 | 0120 | `0120-regulator-slg51002-order-IRQ-and-workqueue-lifetime.patch` | regulator: slg51002: initialize work before requesting the IRQ | 1 |
-| 0126 | `0126-gxp-serialize-power-workqueue-teardown.patch` | gxp: serialize power workqueue teardown | 1 |
 | 0131 | `0131-bms-handle-transient-suspend-power-supply-errors.patch` | power: bms: handle transient suspend power-supply errors quietly | 3 |
 | 0132 | `0132-power-bms-balance-borrowed-OF-node-references.patch` | power: bms: balance borrowed OF node references | 2 |
 | 0142 | `0142-wifi-bms-fix-bcmdhd-cpuhp-TX-leak-TDLS-hot-path-and-.patch` | wifi: bms: fix bcmdhd cpuhp/TX leak/TDLS hot path and gbms_storage cache lookup | 7 |
+| 0162 | `0162-power-bms-fix-BCL-QoS-over-throttling-list-locking-l.patch` | power: bms: fix BCL QoS over-throttling/list locking, logbuffer UAF, and PMIC/UIC/FG bugs | 8 |
 
-## Camera (LWIS) & Video (MFC/SMFC) (7)
+## Build & Kbuild (3)
+
+| # | Patch | Commit Title | Files |
+|---:|---|---|---:|
+| 0001 | `0001-kbuild-integrate-GS201-Google-modules-into-ACK.patch` | kbuild: integrate GS201 Google modules into ACK | 2 |
+| 0002 | `0002-kbuild-propagate-options-and-flags-for-vendor-subdir.patch` | kbuild: propagate options and flags for vendor subdirectories | 1 |
+| 0026 | `0026-gpu-mali-adapt-Kbuild-memory-mapping-and-Pixel-SSCD.patch` | gpu: mali: adapt Kbuild, memory mapping and Pixel SSCD | 20 |
+
+## Camera (LWIS) & Video (MFC/BigWave) (9)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
 | 0016 | `0016-media-port-MFC-queues-controls-and-video-interfaces.patch` | media: port MFC queues, controls and video interfaces | 13 |
+| 0030 | `0030-media-lwis-update-DMA-fences-worker-names-and-buffer.patch` | media: lwis: update DMA fences, worker names and buffer handling | 8 |
 | 0039 | `0039-media-lwis-share-camera-i2c-clients.patch` | media: lwis: distinguish borrowed and owned camera I2C clients | 2 |
 | 0049 | `0049-media-lwis-initialize-locks-and-timers-before-use.patch` | media: lwis: initialize locks and timers before use | 3 |
 | 0077 | `0077-media-smfc-use-video_drvdata-in-smfc_v4l2_querycap.patch` | media: smfc: use video_drvdata() in smfc_v4l2_querycap | 1 |
 | 0090 | `0090-media-smfc-recover-ioctl-context-from-the-open-file.patch` | media: smfc: recover ioctl context from the open file | 1 |
 | 0127 | `0127-mfc-serialize-workqueue-and-timer-teardown.patch` | mfc: serialize workqueue and timer teardown | 9 |
 | 0150 | `0150-media-lwis-fix-high-prio-NULL-deref-free_irq-under-s.patch` | media: lwis: fix high-prio NULL deref, free_irq under spinlock, fence UAF, and buffer NULL deref | 4 |
+| 0166 | `0166-media-lwis-peripherals-fix-LWIS-MFC-BigWave-GXP-TPU-.patch` | media: lwis: peripherals: fix LWIS/MFC/BigWave/GXP/TPU and Trusty/GPS/NFC/BT/FP/UWB bugs | 20 |
 
-## Connectivity (Wi-Fi, Modem, GPS, UWB) (19)
+## Connectivity (GPS, UWB, NFC, BT) (7)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
-| 0012 | `0012-net-cpif-port-modem-transport-NAPI-and-control-inter.patch` | net: cpif: port modem transport, NAPI and control interfaces | 18 |
 | 0033 | `0033-uwb-dw3000-share-chip-declarations-and-fix-HRP-test-.patch` | uwb: dw3000: share chip declarations and fix HRP test parameters | 10 |
 | 0034 | `0034-uwb-mcps802154-declare-shared-MAC-callbacks-and-loca.patch` | uwb: mcps802154: declare shared MAC callbacks and localize helpers | 11 |
-| 0035 | `0035-wifi-bcmdhd-update-timers-string-handling-and-build-.patch` | wifi: bcmdhd: update timers, string handling and build paths | 18 |
-| 0036 | `0036-wifi-bcmdhd-update-cfg80211-callbacks-and-receive-ad.patch` | wifi: bcmdhd: update cfg80211 callbacks and receive address handling | 8 |
 | 0038 | `0038-gps-broadcom-keep-local-SPI-and-BBD-helpers-private.patch` | gps: broadcom: keep local SPI and BBD helpers private | 2 |
-| 0044 | `0044-wifi-bcmdhd-guard-partially-initialized-detach-paths.patch` | wifi: bcmdhd: guard partially initialized detach paths | 3 |
-| 0046 | `0046-net-cpif-drain-the-page-fragment-cache-after-map-failure.patch` | net: cpif: drain the page fragment cache after map failure | 1 |
-| 0084 | `0084-wifi-bcmdhd-adapt-mgmt_tx-cookie-parameter-for-Linux-7.4.patch` | wifi: bcmdhd: adapt mgmt_tx cookie parameter for Linux 7.4 | 1 |
-| 0089 | `0089-wifi-bcm4389-match-non-P2P-remain-on-channel-declaration.patch` | wifi: bcm4389: match non-P2P remain-on-channel declaration | 1 |
-| 0092 | `0092-wifi-remove-unused-pairwise-locals.patch` | wifi: bcm4389: remove unused pairwise conversions | 1 |
-| 0096 | `0096-bcmdhd-affine-dhd_dpc-kthread-to-CPUs-0-5-on-GS201.patch` | bcmdhd: Affine dhd_dpc kthread to CPUs 0-5 on GS201 | 2 |
-| 0097 | `0097-bcmdhd-sleep-in-TASK_IDLE-in-dhd_runtimepm_state.patch` | bcmdhd: sleep in TASK_IDLE in dhd_runtimepm_state | 1 |
-| 0112 | `0112-bcmdhd-balance-platform-registration-and-device-references.patch` | bcmdhd: track registered platform drivers and balance device references | 1 |
-| 0113 | `0113-bcmdhd-use-native-FILS-length-and-negative-errors.patch` | bcmdhd: use the native FILS length and return negative errors | 1 |
 | 0121 | `0121-gps-bbd-avoid-redundant-stat-queue-drain.patch` | gps: bbd: avoid a second drain of the statistics queue | 1 |
 | 0122 | `0122-gps-serialize-RX-TX-enqueue-and-teardown.patch` | gps: serialize RX and TX submission with queue teardown | 1 |
 | 0123 | `0123-gps-release-BBD-device-and-notifier.patch` | gps: pass the BBD instance to cleanup and release the minor range | 3 |
 | 0124 | `0124-gps-publish-ttyBCM-after-setup.patch` | gps: publish ttyBCM after setup and unwind failed probes | 2 |
 
-## Core Kernel, Kbuild & ACK Hooks (8)
+## Core ACK, MM & Android Hooks (7)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
-| 0001 | `0001-kbuild-integrate-GS201-Google-modules-into-ACK.patch` | kbuild: integrate GS201 Google modules into ACK | 2 |
-| 0002 | `0002-kbuild-propagate-options-and-flags-for-vendor-subdir.patch` | kbuild: propagate options and flags for vendor subdirectories | 1 |
 | 0003 | `0003-android-restore-GS201-lockup-and-USB-power-hooks.patch` | android: restore GS201 lockup and USB power hooks | 6 |
 | 0004 | `0004-trace-restore-the-clock-event-used-by-GS201.patch` | trace: restore the clock event used by GS201 | 2 |
-| 0058 | `0058-cpufreq-inet-expose-tracepoint-declarations-to-genksyms.patch` | cpufreq: inet: expose tracepoint declarations to genksyms | 2 |
-| 0075 | `0075-sys-report-LTS-uname-release-to-Android-17-netbpfload.patch` | sys: report LTS uname release to Android 17 netbpfload | 1 |
-| 0076 | `0076-of-platform-preserve-GS201-acpm_mfd_bus-and-TMU-sysfs.patch` | of: platform: preserve GS201 acpm_mfd_bus and TMU sysfs paths | 1 |
-| 0093 | `0093-android-wrapfd-adapt-pinned-registration-for-7.4.patch` | android: wrapfd: honor pinned registration and Rust 1.88 pointer APIs | 2 |
-
-## Device Tree (GS201 / Panther) (7)
-
-| # | Patch | Commit Title | Files |
-|---:|---|---|---:|
-| 0006 | `0006-arm64-dts-correct-GS201-S2MPU-address-and-PCIe-inter.patch` | arm64: dts: correct GS201 S2MPU address and PCIe interrupt cells | 2 |
-| 0059 | `0059-arm64-dts-gs201-remove-unused-child-address-cells.patch` | arm64: dts: gs201: remove unused child address cells | 3 |
-| 0060 | `0060-arm64-dts-gs201-simplify-single-USB-C-graph-endpoints.patch` | arm64: dts: gs201: simplify single USB-C graph endpoints | 1 |
-| 0063 | `0063-gs201-fix-spi-cs-gpio-pinctrl-get-direction-and-s2mp.patch` | gs201: drop unused SPI controller-data cs-gpio, add GSA-safe pinctrl get_direction, fix s2mpg12-key alias | 4 |
-| 0073 | `0073-arm64-dts-gs201-align-node-unit-addresses-with-reg.patch` | arm64: dts: gs201: align node unit addresses with reg properties | 36 |
-| 0074 | `0074-arm64-dts-gs201-separate-shared-TMU-syscon-and-USI.patch` | arm64: dts: gs201: separate shared TMU, syscon and unused USI addresses | 5 |
-| 0154 | `0154-soc-gs-adapt-pinctrl-samsung-i2c-exynos5-and-dts-shared-gpios-for-7.4.patch` | google-modules: soc/gs: adapt pinctrl-samsung, i2c-exynos5, and audio DTS shared GPIOs for Linux 7.4 | 6 |
-
-## Display, DRM & G2D (6)
-
-| # | Patch | Commit Title | Files |
-|---:|---|---|---:|
-| 0015 | `0015-gpu-exynos-update-G2D-fence-handling.patch` | gpu: exynos: update G2D fence handling | 3 |
-| 0023 | `0023-drm-exynos-port-atomic-commits-GEM-and-fence-handlin.patch` | drm: exynos: port atomic commits, GEM and fence handling | 18 |
-| 0024 | `0024-drm-google-update-panel-and-connector-interfaces.patch` | drm: google: update panel and connector interfaces | 9 |
-| 0025 | `0025-drm-samsung-update-panel-registration-and-backlight-.patch` | drm: samsung: update panel registration and backlight state | 8 |
-| 0087 | `0087-google-modules-adapt-BMS-DRM-Mali-bcmdhd4389-and-mman-for-Linux-7.4.patch` | google-modules: adapt BMS, DRM, Mali, bcmdhd4389, and mman.h for Linux 7.4 | 16 |
-| 0155 | `0155-display-samsung-use-drm_panel-bridge-and-handoff-reset-gpio-output.patch` | google-modules: display: use drm_panel embedded bridge and set reset_gpio output on handoff | 2 |
-
-## GPU (Mali) (10)
-
-| # | Patch | Commit Title | Files |
-|---:|---|---|---:|
-| 0026 | `0026-gpu-mali-adapt-Kbuild-memory-mapping-and-Pixel-SSCD.patch` | gpu: mali: adapt Kbuild, memory mapping and Pixel SSCD | 20 |
-| 0027 | `0027-gpu-mali-keep-GPU-pages-on-the-Android-non-migrating.patch` | gpu: mali: keep GPU pages on the Android non-migrating path | 2 |
-| 0043 | `0043-google-GPU-GCIP-and-audio-describe-modules-for-modpos.patch` | google: GPU, GCIP and audio: describe modules for modpost | 5 |
-| 0104 | `0104-gpu-pixel-avoid-PID-lookup-and-balance-context-counts.patch` | gpu: pixel: read the creator UID directly and synchronize context counts | 3 |
-| 0105 | `0105-gpu-pixel-unwind-partial-context-setup.patch` | gpu: pixel: unwind partial context setup | 1 |
-| 0118 | `0118-gpu-pixel-use-task-uid-for-priority-requests.patch` | gpu: pixel: read the priority request UID with task_uid | 1 |
-| 0125 | `0125-gpu-mali-serialize-deferred-pool-workqueue-teardown.patch` | gpu: mali: serialize deferred pool workqueue teardown | 2 |
-| 0139 | `0139-gpu-pixel-fix-mutex-leak-div-by-zero-shift-overflow-.patch` | gpu: pixel: fix mutex leak, div-by-zero, shift overflow, and MGM/SLC/QoS hot paths | 9 |
-| 0152 | `0152-gpu-lwis-add-linux-7.4-mali-tracking-vma-pfnmap-and-lwis-shared-gpio.patch` | google-modules: gpu/lwis: add Linux 7.4 Mali tracking VMA VM_PFNMAP and LWIS shared GPIO output ordering | 2 |
-| 0153 | `0153-gs201-bms-gpu-fix-little-em-cpm-hl7132-and-gpu-metrics-rate.patch` | google-modules: gs201/bms/gpu: fix LITTLE CPU EM, CPM fcc_retries, HL7132 IRQ error path, and GPU metrics rate | 4 |
-
-## Input, Touch, Fingerprint & Haptics (6)
-
-| # | Patch | Commit Title | Files |
-|---:|---|---|---:|
-| 0017 | `0017-gs201-update-pin-control-input-and-peripheral-driver.patch` | gs201: update pin control, input and peripheral drivers | 18 |
-| 0031 | `0031-input-focaltech-update-bridge-callbacks-and-test-dec.patch` | input: focaltech: update bridge callbacks and test declarations | 8 |
-| 0032 | `0032-input-synaptics-use-atomic-bridges-and-avoid-macro-c.patch` | input: synaptics: use atomic bridges and avoid macro collisions | 5 |
-| 0054 | `0054-input-cs40l26-drain-haptic-work-before-destroying-locks.patch` | input: cs40l26: drain haptic work before destroying locks | 1 |
-| 0079 | `0079-input-goodixfp-enable-irq-wake-in-irq_setup.patch` | input: goodixfp: balance IRQ wake and propagate failures | 1 |
-| 0144 | `0144-input-touch-fix-Synaptics-OOB-UAF-touch_offload-leak.patch` | input: touch: fix Synaptics OOB/UAF, touch_offload leaks, and FocalTech SPI hot path | 6 |
-
-## Memory Management (3)
-
-| # | Patch | Commit Title | Files |
-|---:|---|---|---:|
 | 0013 | `0013-mm-pixel_stat-share-hook-and-sysfs-declarations.patch` | mm: pixel_stat: share hook and sysfs declarations | 8 |
+| 0075 | `0075-sys-report-LTS-uname-release-to-Android-17-netbpfload.patch` | sys: report LTS uname release to Android 17 netbpfload | 1 |
+| 0093 | `0093-android-wrapfd-adapt-pinned-registration-for-7.4.patch` | android: wrapfd: honor pinned registration and Rust 1.88 pointer APIs | 2 |
 | 0098 | `0098-mm-page_alloc-disable-watermark-boosting-by-default.patch` | mm: Disable watermark boosting by default | 1 |
 | 0099 | `0099-mm-compaction-disable-proactive-compaction-by-default.patch` | mm: Disable proactive compaction by default | 1 |
 
-## PCIe, IOMMU & DMA (15)
-
-| # | Patch | Commit Title | Files |
-|---:|---|---|---:|
-| 0008 | `0008-PCI-exynos-update-DesignWare-host-and-MSI-integratio.patch` | PCI: exynos: update DesignWare host and MSI integration | 1 |
-| 0009 | `0009-iommu-adapt-Samsung-paging-domains-and-DMA-interface.patch` | iommu: adapt Samsung paging domains and DMA interfaces | 5 |
-| 0030 | `0030-media-lwis-update-DMA-fences-worker-names-and-buffer.patch` | media: lwis: update DMA fences, worker names and buffer handling | 8 |
-| 0045 | `0045-PCI-exynos-unwind-mapped-DMA-ranges-before-release.patch` | PCI: exynos: unwind mapped DMA ranges before release | 2 |
-| 0047 | `0047-iommu-samsung-balance-attach-rollback-and-blocked-domains.patch` | iommu: samsung: balance attach rollback and blocked domains | 1 |
-| 0051 | `0051-gpu-g2d-respect-DMA-fence-lifetime-rules.patch` | gpu: g2d: respect DMA fence lifetime rules | 2 |
-| 0086 | `0086-gs201-adapt-PCIe-DMA-SLG5100x-and-vh_sched-for-Linux-7.4.patch` | gs201: adapt PCIe, DMA, SLG5100x, and vh_sched for Linux 7.4 | 9 |
-| 0088 | `0088-gpu-mali-clear-DMA-metadata-before-page-release.patch` | gpu: mali: clear DMA metadata before page release | 1 |
-| 0109 | `0109-cpif-check-s51xx-pcie-allocation.patch` | cpif: check allocation in s51xx_pcie probe | 1 |
-| 0128 | `0128-wifi-bcmdhd-keep-PCI-state-saved-across-suspend.patch` | wifi: bcmdhd: keep PCI state saved across system suspend | 1 |
-| 0143 | `0143-drm-exynos-fix-double-free-dma_buf-UAF-OOB-and-BTS-u.patch` | drm: exynos: fix double-free, dma_buf UAF, OOB, and BTS u64 overflow | 11 |
-| 0145 | `0145-iommu-pcie-exynos-fix-gen_pool_free-arg-lv2entcnt-do.patch` | iommu: pcie: exynos: fix gen_pool_free arg, lv2entcnt double-inc, OOB, and NULL derefs | 3 |
-| 0146 | `0146-net-cpif-fix-page-IOMMU-leaks-TX-bounds-NULL-deref-a.patch` | net: cpif: fix page/IOMMU leaks, TX bounds/NULL deref, and smp_wmb hot path | 5 |
-| 0148 | `0148-edgetpu-gxp-fix-mailbox-deadlock-OOB-ARM64-ordering-.patch` | edgetpu: gxp: fix mailbox deadlock/OOB/ARM64 ordering, dmabuf unlocked API, and pin fast path | 9 |
-| 0149 | `0149-media-video-fix-MFC-Linux-7.4-iommu_map_sg-check-__f.patch` | media: video: fix MFC Linux 7.4 iommu_map_sg check, __ffs(0), clock UAF, and BigWave deadlock/OOB | 7 |
-
-## Pinctrl, GPIO & Peripherals (1)
-
-| # | Patch | Commit Title | Files |
-|---:|---|---|---:|
-| 0130 | `0130-i2c-exynos5-demote-NACK-wakeup-logging.patch` | i2c: exynos5: demote expected NO ACK wakeup logging | 1 |
-
-## Power, Clocks, Devfreq & Thermal (15)
+## Devfreq, Thermal & ACPM (14)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
 | 0028 | `0028-edgetpu-update-Janeiro-thermal-and-driver-interfaces.patch` | edgetpu: update Janeiro thermal and driver interfaces | 4 |
 | 0061 | `0061-pinctrl-samsung-implement-get_direction-and-clean-me.patch` | devfreq: memlat: clean dynamic OPPs on probe defer | 1 |
 | 0067 | `0067-soc-google-share-the-thermal-frequency-cap-prototype.patch` | soc: google: share the thermal frequency cap prototype | 2 |
-| 0078 | `0078-soc-google-exynos-pd-sync-genpd-state-to-power-off-unused-domains.patch` | soc: google: exynos-pd: call of_genpd_sync_state() in dev_sync_state | 1 |
 | 0082 | `0082-devfreq-google-use-cached-old_freq-for-ACPM-devfreq-domains.patch` | devfreq: google: use cached old_freq for ACPM devfreq domains | 1 |
 | 0083 | `0083-gs201-harden-edgetpu-pm-usb-offload-smfc-qbuf-and-gcip-thermal.patch` | gs201: harden edgetpu PM, USB audio offload, smfc qbuf, and gcip thermal | 4 |
 | 0094 | `0094-thermal-separate-GS-ACPM-plugin-from-Exynos-TMU.patch` | thermal: separate the GS ACPM plugin from the upstream Exynos TMU | 2 |
@@ -203,16 +116,77 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0136 | `0136-devfreq-google-harden-arm-memlat-mon-idle-ordering-d.patch` | devfreq: google: harden arm-memlat-mon idle ordering, div-by-zero, and hotplug lookup | 1 |
 | 0140 | `0140-devfreq-thermal-google-fix-embedded-kfree-lost-wakeu.patch` | devfreq: thermal: google: fix embedded kfree, lost wakeup, SPMIC loop, and cooling OOB | 6 |
 
-## Scheduler, VH & Energy Model (14)
+## Device Tree & Pinctrl (9)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
+| 0006 | `0006-arm64-dts-correct-GS201-S2MPU-address-and-PCIe-inter.patch` | arm64: dts: correct GS201 S2MPU address and PCIe interrupt cells | 2 |
+| 0056 | `0056-pinctrl-slg5100x-resolve-GPIO-and-pinctrl-siblings-locally.patch` | pinctrl: slg5100x: resolve GPIO and pinctrl siblings locally | 2 |
+| 0059 | `0059-arm64-dts-gs201-remove-unused-child-address-cells.patch` | arm64: dts: gs201: remove unused child address cells | 3 |
+| 0060 | `0060-arm64-dts-gs201-simplify-single-USB-C-graph-endpoints.patch` | arm64: dts: gs201: simplify single USB-C graph endpoints | 1 |
+| 0063 | `0063-gs201-fix-spi-cs-gpio-pinctrl-get-direction-and-s2mp.patch` | gs201: drop unused SPI controller-data cs-gpio, add GSA-safe pinctrl get_direction, fix s2mpg12-key alias | 4 |
+| 0073 | `0073-arm64-dts-gs201-align-node-unit-addresses-with-reg.patch` | arm64: dts: gs201: align node unit addresses with reg properties | 36 |
+| 0074 | `0074-arm64-dts-gs201-separate-shared-TMU-syscon-and-USI.patch` | arm64: dts: gs201: separate shared TMU, syscon and unused USI addresses | 5 |
+| 0076 | `0076-of-platform-preserve-GS201-acpm_mfd_bus-and-TMU-sysfs.patch` | of: platform: preserve GS201 acpm_mfd_bus and TMU sysfs paths | 1 |
+| 0154 | `0154-soc-gs-adapt-pinctrl-samsung-i2c-exynos5-and-dts-shared-gpios-for-7.4.patch` | google-modules: soc/gs: adapt pinctrl-samsung, i2c-exynos5, and audio DTS shared GPIOs for Linux 7.4 | 6 |
+
+## Display & DRM (6)
+
+| # | Patch | Commit Title | Files |
+|---:|---|---|---:|
+| 0023 | `0023-drm-exynos-port-atomic-commits-GEM-and-fence-handlin.patch` | drm: exynos: port atomic commits, GEM and fence handling | 18 |
+| 0024 | `0024-drm-google-update-panel-and-connector-interfaces.patch` | drm: google: update panel and connector interfaces | 9 |
+| 0025 | `0025-drm-samsung-update-panel-registration-and-backlight-.patch` | drm: samsung: update panel registration and backlight state | 8 |
+| 0143 | `0143-drm-exynos-fix-double-free-dma_buf-UAF-OOB-and-BTS-u.patch` | drm: exynos: fix double-free, dma_buf UAF, OOB, and BTS u64 overflow | 11 |
+| 0155 | `0155-display-samsung-use-drm_panel-bridge-and-handoff-reset-gpio-output.patch` | google-modules: display: use drm_panel embedded bridge and set reset_gpio output on handoff | 2 |
+| 0160 | `0160-drm-samsung-fix-DECON-DSIM-GEM-BTS-resource-leaks-lo.patch` | drm: samsung: fix DECON/DSIM/GEM/BTS resource leaks, locks, and hibernation churn | 6 |
+
+## GPU (Mali & Pixel) (13)
+
+| # | Patch | Commit Title | Files |
+|---:|---|---|---:|
+| 0015 | `0015-gpu-exynos-update-G2D-fence-handling.patch` | gpu: exynos: update G2D fence handling | 3 |
+| 0027 | `0027-gpu-mali-keep-GPU-pages-on-the-Android-non-migrating.patch` | gpu: mali: keep GPU pages on the Android non-migrating path | 2 |
+| 0051 | `0051-gpu-g2d-respect-DMA-fence-lifetime-rules.patch` | gpu: g2d: respect DMA fence lifetime rules | 2 |
+| 0087 | `0087-google-modules-adapt-BMS-DRM-Mali-bcmdhd4389-and-mman-for-Linux-7.4.patch` | google-modules: adapt BMS, DRM, Mali, bcmdhd4389, and mman.h for Linux 7.4 | 16 |
+| 0088 | `0088-gpu-mali-clear-DMA-metadata-before-page-release.patch` | gpu: mali: clear DMA metadata before page release | 1 |
+| 0104 | `0104-gpu-pixel-avoid-PID-lookup-and-balance-context-counts.patch` | gpu: pixel: read the creator UID directly and synchronize context counts | 3 |
+| 0105 | `0105-gpu-pixel-unwind-partial-context-setup.patch` | gpu: pixel: unwind partial context setup | 1 |
+| 0118 | `0118-gpu-pixel-use-task-uid-for-priority-requests.patch` | gpu: pixel: read the priority request UID with task_uid | 1 |
+| 0125 | `0125-gpu-mali-serialize-deferred-pool-workqueue-teardown.patch` | gpu: mali: serialize deferred pool workqueue teardown | 2 |
+| 0139 | `0139-gpu-pixel-fix-mutex-leak-div-by-zero-shift-overflow-.patch` | gpu: pixel: fix mutex leak, div-by-zero, shift overflow, and MGM/SLC/QoS hot paths | 9 |
+| 0152 | `0152-gpu-lwis-add-linux-7.4-mali-tracking-vma-pfnmap-and-lwis-shared-gpio.patch` | google-modules: gpu/lwis: add Linux 7.4 Mali tracking VMA VM_PFNMAP and LWIS shared GPIO output ordering | 2 |
+| 0153 | `0153-gs201-bms-gpu-fix-little-em-cpm-hl7132-and-gpu-metrics-rate.patch` | google-modules: gs201/bms/gpu: fix LITTLE CPU EM, CPM fcc_retries, HL7132 IRQ error path, and GPU metrics rate | 4 |
+| 0159 | `0159-gpu-mali-fix-tiler-heap-kswapd-stall-mem-pool-lock-r.patch` | gpu: mali: fix tiler heap kswapd stall, mem pool lock/reclaim, and pixel DVFS/SLC bugs | 8 |
+
+## Modem (CPIF), PCIe & IOMMU (10)
+
+| # | Patch | Commit Title | Files |
+|---:|---|---|---:|
+| 0008 | `0008-PCI-exynos-update-DesignWare-host-and-MSI-integratio.patch` | PCI: exynos: update DesignWare host and MSI integration | 1 |
+| 0009 | `0009-iommu-adapt-Samsung-paging-domains-and-DMA-interface.patch` | iommu: adapt Samsung paging domains and DMA interfaces | 5 |
+| 0012 | `0012-net-cpif-port-modem-transport-NAPI-and-control-inter.patch` | net: cpif: port modem transport, NAPI and control interfaces | 18 |
+| 0045 | `0045-PCI-exynos-unwind-mapped-DMA-ranges-before-release.patch` | PCI: exynos: unwind mapped DMA ranges before release | 2 |
+| 0046 | `0046-net-cpif-drain-the-page-fragment-cache-after-map-failure.patch` | net: cpif: drain the page fragment cache after map failure | 1 |
+| 0047 | `0047-iommu-samsung-balance-attach-rollback-and-blocked-domains.patch` | iommu: samsung: balance attach rollback and blocked domains | 1 |
+| 0109 | `0109-cpif-check-s51xx-pcie-allocation.patch` | cpif: check allocation in s51xx_pcie probe | 1 |
+| 0145 | `0145-iommu-pcie-exynos-fix-gen_pool_free-arg-lv2entcnt-do.patch` | iommu: pcie: exynos: fix gen_pool_free arg, lv2entcnt double-inc, OOB, and NULL derefs | 3 |
+| 0146 | `0146-net-cpif-fix-page-IOMMU-leaks-TX-bounds-NULL-deref-a.patch` | net: cpif: fix page/IOMMU leaks, TX bounds/NULL deref, and smp_wmb hot path | 5 |
+| 0149 | `0149-media-video-fix-MFC-Linux-7.4-iommu_map_sg-check-__f.patch` | media: video: fix MFC Linux 7.4 iommu_map_sg check, __ffs(0), clock UAF, and BigWave deadlock/OOB | 7 |
+
+## Scheduler, Pixel EM & CPU PM (19)
+
+| # | Patch | Commit Title | Files |
+|---:|---|---|---:|
+| 0058 | `0058-cpufreq-inet-expose-tracepoint-declarations-to-genksyms.patch` | cpufreq: inet: expose tracepoint declarations to genksyms | 2 |
+| 0062 | `0062-gs201-clean-early-boot-cpufreq-memlat-of-cpm-and-fg.patch` | gs201: clean early boot cpufreq, memlat softdep, OF props, cpm debugfs, and fg refcounts | 7 |
 | 0064 | `0064-sched-expand-task_struct-vendor-data-array-for-GS201.patch` | sched: expand task_struct android_vendor_data1 for GS201 vh_sched | 2 |
 | 0065 | `0065-soc-google-vh-adapt-vh_sched-sched_tp-pixel_em-and-p.patch` | soc: google: vh: adapt vh_sched, sched_tp, pixel_em, and preemptirq_long to ACK 7.3 | 13 |
 | 0066 | `0066-sched-fair-export-cpu-util-cfs-for-GS201.patch` | sched/fair: export cpu_util_cfs for the GS201 frequency governor | 1 |
 | 0068 | `0068-soc-google-check-scheduler-hook-prototypes-across-files.patch` | soc: google: check scheduler hook prototypes across files | 15 |
 | 0080 | `0080-sched-core-export-__sched_proxy_exec-for-vh_sched.patch` | sched/core: export __sched_proxy_exec for GS201 vh_sched | 1 |
 | 0081 | `0081-soc-google-vh-fix-pmu_poll_disable-get_ev_data-and-uclamp-filters.patch` | soc: google: vh: fix pmu_poll_disable, get_ev_data ABI, and uclamp filters | 3 |
+| 0086 | `0086-gs201-adapt-PCIe-DMA-SLG5100x-and-vh_sched-for-Linux-7.4.patch` | gs201: adapt PCIe, DMA, SLG5100x, and vh_sched for Linux 7.4 | 9 |
 | 0095 | `0095-sched-use-typed-HRTICK-feature-test.patch` | sched: use the typed HRTICK branch for the Pixel procfs read | 1 |
 | 0100 | `0100-sched-skip-unused-RT-backup-scan.patch` | sched: skip the unused RT backup scan when tracing is off | 1 |
 | 0129 | `0129-soc-google-vh-fix-idle-PMU-counters-and-sampling.patch` | soc: google: vh: fix idle PMU counter sampling and zero-delta handling | 2 |
@@ -221,22 +195,29 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0138 | `0138-soc-google-cpupm-fix-find_ip-OOB-skip-idle-profiling.patch` | soc: google: cpupm: fix find_ip OOB, skip idle profiling when off, and avoid idle IPIs | 1 |
 | 0151 | `0151-soc-google-vh-include-topology-hook-header-and-pass-.patch` | soc: google: vh: include topology hook header and pass exec_ctx to cpupri_find_fitness | 2 |
 | 0156 | `0156-soc-google-vh-skip-thermal-freq-cap-lookup-when-unset.patch` | soc: google: vh: skip thermal freq cap lookup when cap frequency is unset | 1 |
+| 0157 | `0157-soc-google-vh-fix-pixel_em-publish-order-vh_sched-ra.patch` | soc: google: vh: fix pixel_em publish order, vh_sched races/locks, and perf_metrics | 7 |
+| 0158 | `0158-soc-google-fix-ACPM-IPC-cpupm-power-domain-thermal-c.patch` | soc: google: fix ACPM IPC, cpupm, power-domain, thermal cooling, devfreq, and dma-buf shrinkers | 13 |
 
-## SoC & Platform Drivers (GS201) (9)
+## SoC & Platform Drivers (14)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
 | 0010 | `0010-soc-google-update-clock-cooling-and-frequency-callba.patch` | soc: google: update clock, cooling and frequency callbacks | 15 |
+| 0011 | `0011-soc-google-adapt-power-management-and-debug-drivers.patch` | soc: google: adapt power management and debug drivers | 15 |
+| 0017 | `0017-gs201-update-pin-control-input-and-peripheral-driver.patch` | gs201: update pin control, input and peripheral drivers | 18 |
 | 0042 | `0042-soc-google-describe-modules-for-modpost.patch` | soc: google: describe modules for modpost | 23 |
+| 0043 | `0043-google-GPU-GCIP-and-audio-describe-modules-for-modpos.patch` | google: GPU, GCIP and audio: describe modules for modpost | 5 |
 | 0069 | `0069-soc-google-follow-flat-EEVDF-selection-and-donor-priority.patch` | soc: google: follow flat EEVDF selection and donor priority | 1 |
 | 0070 | `0070-soc-google-respect-ACK-proxy-execution-in-RT-placement.patch` | soc: google: respect ACK proxy execution in RT placement | 2 |
 | 0071 | `0071-soc-google-skip-detached-RT-load-on-repeat-migration.patch` | soc: google: skip detached RT load on repeat migration | 1 |
 | 0072 | `0072-soc-google-debug-snapshot-match-reserved-memory-items.patch` | soc: google: debug-snapshot: match reserved memory items by node name | 1 |
+| 0078 | `0078-soc-google-exynos-pd-sync-genpd-state-to-power-off-unused-domains.patch` | soc: google: exynos-pd: call of_genpd_sync_state() in dev_sync_state | 1 |
 | 0101 | `0101-soc-google-build-RT-backup-mask-during-selection.patch` | soc: google: build the RT backup mask during CPU selection | 1 |
 | 0115 | `0115-soc-release-debugfs-lookup-references.patch` | soc: release debugfs lookup references | 3 |
 | 0117 | `0117-gs201-avoid-redundant-workqueue-flush.patch` | gs201: avoid flushing workqueues twice during teardown | 2 |
+| 0130 | `0130-i2c-exynos5-demote-NACK-wakeup-logging.patch` | i2c: exynos5: demote expected NO ACK wakeup logging | 1 |
 
-## Storage (UFS) (4)
+## Storage (UFS) (5)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -244,3 +225,32 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0085 | `0085-scsi-ufs-adapt-GS201-UFS-and-ufshcd-priv-for-Linux-7.4.patch` | scsi: ufs: adapt GS201 UFS and ufshcd-priv.h for Linux 7.4 | 2 |
 | 0091 | `0091-ufs-restore-ACK-reserved-command-check.patch` | ufs: preserve ACK distinction between SCSI and reserved commands | 2 |
 | 0141 | `0141-scsi-ufs-fix-pixel-avg-div-by-zero-lane-typo-bitshif.patch` | scsi: ufs: fix pixel avg div-by-zero, lane typo, bitshift, and ioremap ERR_PTR check | 2 |
+| 0164 | `0164-soc-google-harden-UFS-sysfs-nexus-CPIF-PCIe-BAR-L1.2.patch` | soc: google: harden UFS sysfs/nexus, CPIF PCIe BAR/L1.2, pKVM S2MPU, IOMMU, and DWC3 OTG | 6 |
+
+## Touch, Haptics & Input (6)
+
+| # | Patch | Commit Title | Files |
+|---:|---|---|---:|
+| 0031 | `0031-input-focaltech-update-bridge-callbacks-and-test-dec.patch` | input: focaltech: update bridge callbacks and test declarations | 8 |
+| 0032 | `0032-input-synaptics-use-atomic-bridges-and-avoid-macro-c.patch` | input: synaptics: use atomic bridges and avoid macro collisions | 5 |
+| 0054 | `0054-input-cs40l26-drain-haptic-work-before-destroying-locks.patch` | input: cs40l26: drain haptic work before destroying locks | 1 |
+| 0079 | `0079-input-goodixfp-enable-irq-wake-in-irq_setup.patch` | input: goodixfp: balance IRQ wake and propagate failures | 1 |
+| 0144 | `0144-input-touch-fix-Synaptics-OOB-UAF-touch_offload-leak.patch` | input: touch: fix Synaptics OOB/UAF, touch_offload leaks, and FocalTech SPI hot path | 6 |
+| 0161 | `0161-input-touch-fix-FocalTech-deadlock-SPI-OOB-busy-spin.patch` | input: touch: fix FocalTech deadlock/SPI OOB/busy-spin and TBN/offload lifecycle bugs | 4 |
+
+## Wi-Fi (bcmdhd4389) (12)
+
+| # | Patch | Commit Title | Files |
+|---:|---|---|---:|
+| 0035 | `0035-wifi-bcmdhd-update-timers-string-handling-and-build-.patch` | wifi: bcmdhd: update timers, string handling and build paths | 18 |
+| 0036 | `0036-wifi-bcmdhd-update-cfg80211-callbacks-and-receive-ad.patch` | wifi: bcmdhd: update cfg80211 callbacks and receive address handling | 8 |
+| 0044 | `0044-wifi-bcmdhd-guard-partially-initialized-detach-paths.patch` | wifi: bcmdhd: guard partially initialized detach paths | 3 |
+| 0084 | `0084-wifi-bcmdhd-adapt-mgmt_tx-cookie-parameter-for-Linux-7.4.patch` | wifi: bcmdhd: adapt mgmt_tx cookie parameter for Linux 7.4 | 1 |
+| 0089 | `0089-wifi-bcm4389-match-non-P2P-remain-on-channel-declaration.patch` | wifi: bcm4389: match non-P2P remain-on-channel declaration | 1 |
+| 0092 | `0092-wifi-remove-unused-pairwise-locals.patch` | wifi: bcm4389: remove unused pairwise conversions | 1 |
+| 0096 | `0096-bcmdhd-affine-dhd_dpc-kthread-to-CPUs-0-5-on-GS201.patch` | bcmdhd: Affine dhd_dpc kthread to CPUs 0-5 on GS201 | 2 |
+| 0097 | `0097-bcmdhd-sleep-in-TASK_IDLE-in-dhd_runtimepm_state.patch` | bcmdhd: sleep in TASK_IDLE in dhd_runtimepm_state | 1 |
+| 0112 | `0112-bcmdhd-balance-platform-registration-and-device-references.patch` | bcmdhd: track registered platform drivers and balance device references | 1 |
+| 0113 | `0113-bcmdhd-use-native-FILS-length-and-negative-errors.patch` | bcmdhd: use the native FILS length and return negative errors | 1 |
+| 0128 | `0128-wifi-bcmdhd-keep-PCI-state-saved-across-suspend.patch` | wifi: bcmdhd: keep PCI state saved across system suspend | 1 |
+| 0163 | `0163-wifi-bcmdhd-fix-NAPI-completion-contract-RX-TX-bound.patch` | wifi: bcmdhd: fix NAPI completion contract, RX/TX bounds/leaks, and PCIe suspend/probe bugs | 4 |

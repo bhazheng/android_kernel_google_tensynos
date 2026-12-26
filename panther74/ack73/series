@@ -167,3 +167,15 @@
 0154-soc-gs-adapt-pinctrl-samsung-i2c-exynos5-and-dts-shared-gpios-for-7.4.patch
 0155-display-samsung-use-drm_panel-bridge-and-handoff-reset-gpio-output.patch
 0156-soc-google-vh-skip-thermal-freq-cap-lookup-when-unset.patch
+
+# === Phase 8: Full google-modules Deep Audit Bugs & Hot-Path Optimizations (0157-0166) ===
+0157-soc-google-vh-fix-pixel_em-publish-order-vh_sched-ra.patch
+0158-soc-google-fix-ACPM-IPC-cpupm-power-domain-thermal-c.patch
+0159-gpu-mali-fix-tiler-heap-kswapd-stall-mem-pool-lock-r.patch
+0160-drm-samsung-fix-DECON-DSIM-GEM-BTS-resource-leaks-lo.patch
+0161-input-touch-fix-FocalTech-deadlock-SPI-OOB-busy-spin.patch
+0162-power-bms-fix-BCL-QoS-over-throttling-list-locking-l.patch
+0163-wifi-bcmdhd-fix-NAPI-completion-contract-RX-TX-bound.patch
+0164-soc-google-harden-UFS-sysfs-nexus-CPIF-PCIe-BAR-L1.2.patch
+0165-aoc-amplifiers-fix-AoC-ION-mmap-write-security-bugs-.patch
+0166-media-lwis-peripherals-fix-LWIS-MFC-BigWave-GXP-TPU-.patch
