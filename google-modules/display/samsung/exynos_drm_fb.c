@@ -367,7 +367,7 @@ static void exynos_atomic_bts_pre_update(struct drm_device *dev,
 				       new_plane_state, i) {
 		dpp = plane_to_dpp(to_exynos_plane(plane));
 		if (test_bit(DPP_ATTR_RCD, &dpp->attr)) {
-			if (new_plane_state->crtc) {
+			if (new_plane_state->crtc && new_plane_state->fb) {
 				decon = crtc_to_decon(new_plane_state->crtc);
 				win_config = &decon->bts.rcd_win_config.win;
 				plane_state_to_win_config(win_config, new_plane_state, dpp);
@@ -377,7 +377,7 @@ static void exynos_atomic_bts_pre_update(struct drm_device *dev,
 			}
 			continue;
 		}
-		if (new_plane_state->crtc) {
+		if (new_plane_state->crtc && new_plane_state->fb) {
 			const int zpos = new_plane_state->normalized_zpos;
 
 			decon = crtc_to_decon(new_plane_state->crtc);
@@ -543,11 +543,16 @@ static int rmem_device_init(struct reserved_mem *rmem, struct device *dev)
  */
 static void rmem_device_release(struct reserved_mem *rmem, struct device *dev)
 {
-	struct page *first = phys_to_page(PAGE_ALIGN(rmem->base));
-	struct page *last = phys_to_page((rmem->base + rmem->size) & PAGE_MASK);
+	phys_addr_t start = PAGE_ALIGN(rmem->base);
+	phys_addr_t end = (rmem->base + rmem->size) & PAGE_MASK;
 	struct page *page;
+	struct page *last;
 
-	for (page = first; page != last; page++) {
+	if (start >= end)
+		return;
+
+	last = phys_to_page(end);
+	for (page = phys_to_page(start); page < last; page++) {
 		__ClearPageReserved(page);
 		set_page_count(page, 1);
 		__free_pages(page, 0);
@@ -577,6 +582,7 @@ void exynos_rmem_register(struct decon_device *decon)
 	rmem = of_reserved_mem_lookup(rmem_np);
 	if (!rmem) {
 		pr_err("failed to reserve memory lookup\n");
+		of_node_put(rmem_np);
 		return;
 	}
 

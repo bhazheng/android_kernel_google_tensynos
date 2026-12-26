@@ -330,6 +330,7 @@ static int syna_spi_get_regulator(struct syna_hw_interface *hw_if,
 		if (IS_ERR((struct regulator *)pwr->vdd_reg_dev)) {
 			LOGW("Vdd regulator is not ready\n");
 			retval = PTR_ERR((struct regulator *)pwr->vdd_reg_dev);
+			pwr->vdd_reg_dev = NULL;
 			goto exit;
 		}
 	}
@@ -343,6 +344,7 @@ static int syna_spi_get_regulator(struct syna_hw_interface *hw_if,
 		if (IS_ERR((struct regulator *)pwr->avdd_reg_dev)) {
 			LOGW("AVdd regulator is not ready\n");
 			retval = PTR_ERR((struct regulator *)pwr->avdd_reg_dev);
+			pwr->avdd_reg_dev = NULL;
 			goto regulator_vdd_put;
 		}
 	}
@@ -350,22 +352,22 @@ static int syna_spi_get_regulator(struct syna_hw_interface *hw_if,
 	return 0;
 
 regulator_put:
-	if (pwr->vdd_reg_dev) {
-#ifdef DEV_MANAGED_API
-		devm_regulator_put(pwr->vdd_reg_dev);
-#else /* Legacy API */
-		regulator_put(pwr->vdd_reg_dev);
-#endif
-		pwr->vdd_reg_dev = NULL;
-	}
-regulator_vdd_put:
-	if (pwr->avdd_reg_dev) {
+	if (pwr->avdd_reg_dev && !IS_ERR(pwr->avdd_reg_dev)) {
 #ifdef DEV_MANAGED_API
 		devm_regulator_put(pwr->avdd_reg_dev);
 #else /* Legacy API */
 		regulator_put(pwr->avdd_reg_dev);
 #endif
 		pwr->avdd_reg_dev = NULL;
+	}
+regulator_vdd_put:
+	if (pwr->vdd_reg_dev && !IS_ERR(pwr->vdd_reg_dev)) {
+#ifdef DEV_MANAGED_API
+		devm_regulator_put(pwr->vdd_reg_dev);
+#else /* Legacy API */
+		regulator_put(pwr->vdd_reg_dev);
+#endif
+		pwr->vdd_reg_dev = NULL;
 	}
 exit:
 	return retval;

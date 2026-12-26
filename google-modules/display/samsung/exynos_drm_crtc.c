@@ -203,6 +203,8 @@ static int exynos_crtc_atomic_check(struct drm_crtc *crtc,
 				const struct drm_format_info *info;
 				const struct dpu_fmt *fmt_info;
 
+				if (!plane_state->fb)
+					continue;
 				info = plane_state->fb->format;
 				fmt_info = dpu_find_fmt_info(info->format);
 				if (fmt_info && fmt_info->bpc == 10) {
@@ -589,10 +591,11 @@ retry:
 out:
 	if (ret == -EDEADLK) {
 		drm_atomic_commit_clear(state);
-		drm_atomic_commit_clear(suspend_state);
 		ret = drm_modeset_backoff(ctx);
 		if (!ret)
 			goto retry;
+		drm_atomic_commit_put(suspend_state);
+		suspend_state = ERR_PTR(ret);
 	} else if (ret) {
 		drm_atomic_commit_put(suspend_state);
 		suspend_state = ERR_PTR(ret);
@@ -1073,7 +1076,7 @@ static int exynos_drm_crtc_histogram_channels_property(struct exynos_drm_crtc *e
 	if (!prop)
 		return -ENOMEM;
 
-	drm_object_attach_property(&crtc->base, prop, HISTOGRAM_MAX);
+	drm_object_attach_property(&crtc->base, prop, bitmask);
 	exynos_crtc->props.histogram_channels = prop;
 
 	return 0;
@@ -1369,7 +1372,7 @@ void exynos_crtc_set_mode(struct drm_device *dev,
 		struct drm_display_mode *mode, *adjusted_mode;
 		struct drm_bridge *bridge;
 
-		if (!new_conn_state->best_encoder)
+		if (!new_conn_state->best_encoder || !new_conn_state->crtc)
 			continue;
 
 		encoder = new_conn_state->best_encoder;

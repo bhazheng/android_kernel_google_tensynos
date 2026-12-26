@@ -57,6 +57,7 @@ struct gs_drm_connector *get_gs_drm_connector_parent(const struct gs_panel *ctx)
 	struct device_node *panel_node = dev->of_node;
 	struct device_node *parent_node;
 	struct platform_device *parent_pdev;
+	struct gs_drm_connector *conn;
 
 	parent_node = of_get_parent(panel_node);
 	if (!parent_node) {
@@ -70,7 +71,9 @@ struct gs_drm_connector *get_gs_drm_connector_parent(const struct gs_panel *ctx)
 		return NULL;
 	}
 	of_node_put(parent_node);
-	return platform_get_drvdata(parent_pdev);
+	conn = platform_get_drvdata(parent_pdev);
+	put_device(&parent_pdev->dev);
+	return conn;
 }
 
 struct gs_panel *gs_connector_to_panel(const struct gs_drm_connector *gs_connector)
@@ -747,6 +750,9 @@ static void disp_stats_init_vrefresh_ranges(struct gs_panel *ctx)
 	struct display_stats *stats = &ctx->disp_stats;
 	int i;
 
+	if (!ctx->desc->stats_desc)
+		return;
+
 	if (ctx->desc->stats_desc->vrefresh_range) {
 		stats->vrefresh_range_count = ctx->desc->stats_desc->vrefresh_range_count;
 		if (stats->vrefresh_range_count > MAX_VREFRESH_RANGES) {
@@ -1029,8 +1035,13 @@ bool gs_dsi_cmd_need_wait_for_present_time_locked(struct gs_panel *ctx, u64 *wai
 		present_ts = ctx->timestamps.timeline_expected_present_ts;
 	if (ktime_after(present_ts, current_ts)) {
 		u32 te_rate = gs_drm_mode_te_freq(&ctx->current_mode->mode);
-		u32 te_period_us = USEC_PER_SEC / te_rate;
-		u64 diff = ktime_us_delta(present_ts, current_ts);
+		u32 te_period_us;
+		u64 diff;
+
+		if (!te_rate)
+			return false;
+		te_period_us = USEC_PER_SEC / te_rate;
+		diff = ktime_us_delta(present_ts, current_ts);
 
 		if (diff > te_period_us && diff < MAXIMUM_PRESENT_TIME_HEADS_UP_US) {
 			/* wait until 3/4 TE period away from next valid TE */
@@ -1048,6 +1059,7 @@ void gs_dsi_cmd_align(struct gs_panel *ctx)
 	ktime_t current_ts, base_line_ts;
 	u64 diff;
 	u32 te_period, vblank_period, te_usec, interval, delay;
+	u32 te_rate, vrefresh;
 
 	if (WARN_ON(ctx == NULL)) {
 		pr_err("%s, invalid argument ctx\n", __func__);
@@ -1067,8 +1079,14 @@ void gs_dsi_cmd_align(struct gs_panel *ctx)
 		mutex_unlock(&ctx->mode_lock);
 		return;
 	}
-	te_period = USEC_PER_SEC / gs_drm_mode_te_freq(&current_mode->mode);
-	vblank_period = USEC_PER_SEC / drm_mode_vrefresh(&current_mode->mode);
+	te_rate = gs_drm_mode_te_freq(&current_mode->mode);
+	vrefresh = drm_mode_vrefresh(&current_mode->mode);
+	if (!te_rate || !vrefresh) {
+		mutex_unlock(&ctx->mode_lock);
+		return;
+	}
+	te_period = USEC_PER_SEC / te_rate;
+	vblank_period = USEC_PER_SEC / vrefresh;
 
 	/* gated TE should not happen when panel refresh duration equal to TE period */
 	if (vblank_period == te_period) {
@@ -1334,23 +1352,45 @@ static int _gs_panel_reg_ctrl(struct gs_panel *ctx, const struct panel_reg_ctrl 
 			dev_dbg(ctx->dev, "no valid regulator found id=%d\n", id);
 			continue;
 		}
-		ret = enable ? regulator_enable(reg) : regulator_disable(reg);
-		if (ret) {
-			dev_err(ctx->dev, "failed to %s regulator id=%d\n",
-				enable ? "enable" : "disable", id);
-			return ret;
-		}
+		if (enable && (id == PANEL_REG_ID_AVDD || id == PANEL_REG_ID_AVEE)) {
+			u32 uv = (id == PANEL_REG_ID_AVDD) ? ctx->regulator.avdd_uV :
+							     ctx->regulator.avee_uV;
+			bool set_before = (regulator_is_enabled(reg) == 0);
 
-		if (enable) {
-			u32 avdd_uV = ctx->regulator.avdd_uV;
-			u32 avee_uV = ctx->regulator.avee_uV;
+			if (set_before) {
+				ret = regulator_set_voltage(reg, uv, uv);
+				if (ret) {
+					dev_err(ctx->dev, "failed to set voltage id=%d (%d)\n",
+						id, ret);
+					return ret;
+				}
+			}
 
-			if (id == PANEL_REG_ID_AVDD) {
-				regulator_set_voltage(reg, avdd_uV, avdd_uV);
-				regulator_sync_voltage(reg);
-			} else if (id == PANEL_REG_ID_AVEE) {
-				regulator_set_voltage(reg, avee_uV, avee_uV);
-				regulator_sync_voltage(reg);
+			ret = regulator_enable(reg);
+			if (ret) {
+				dev_err(ctx->dev, "failed to enable regulator id=%d\n", id);
+				return ret;
+			}
+
+			if (!set_before) {
+				ret = regulator_set_voltage(reg, uv, uv);
+				if (ret) {
+					dev_err(ctx->dev, "failed to set voltage id=%d (%d)\n",
+						id, ret);
+					return ret;
+				}
+			}
+			ret = regulator_sync_voltage(reg);
+			if (ret) {
+				dev_err(ctx->dev, "failed to sync voltage id=%d (%d)\n", id, ret);
+				return ret;
+			}
+		} else {
+			ret = enable ? regulator_enable(reg) : regulator_disable(reg);
+			if (ret) {
+				dev_err(ctx->dev, "failed to %s regulator id=%d\n",
+					enable ? "enable" : "disable", id);
+				return ret;
 			}
 		}
 
@@ -1501,7 +1541,7 @@ int gs_panel_allocate_color_data(struct gs_panel *ctx, enum color_data_type opti
 {
 	if (option == COLOR_DATA_TYPE_FAKE_CIE) {
 		option = COLOR_DATA_TYPE_CIE;
-	} else if (option > COLOR_DATA_TYPE_MAX) {
+	} else if (option >= COLOR_DATA_TYPE_MAX) {
 		mutex_lock(&ctx->mode_lock);
 		ctx->color_data.size = 0;
 		ctx->color_data.ready = false;
@@ -1541,12 +1581,16 @@ int gs_panel_set_fake_color_data(struct gs_panel *ctx, u32 *options, int count)
 	size_t buf_idx = options[1];
 	int option_idx = 2; // start after read type and offset
 
-	if (count < 2 || buf_idx >= ctx->color_data.size || !ctx->color_data.data)
+	if (count < 2)
 		return -EINVAL;
 
 	mutex_lock(&ctx->mode_lock);
+	if (buf_idx >= ctx->color_data.size || !ctx->color_data.data) {
+		mutex_unlock(&ctx->mode_lock);
+		return -EINVAL;
+	}
 	ctx->color_data.ready = true; // Fake color data always ready for read
-	while (option_idx < count && buf_idx < ctx->color_data.size) {
+	while (option_idx < count && buf_idx + 1 < ctx->color_data.size) {
 		ctx->color_data.data[buf_idx++] = (options[option_idx] >> 8) & 0xFF;
 		ctx->color_data.data[buf_idx++] = options[option_idx] & 0xFF;
 		option_idx++;
@@ -1629,7 +1673,10 @@ static void gs_panel_post_power_on(struct gs_panel *ctx)
 
 static void gs_panel_handoff(struct gs_panel *ctx)
 {
-	bool enabled = gpiod_get_raw_value(ctx->gpio.reset_gpio) > 0;
+	bool enabled = false;
+
+	if (!IS_ERR_OR_NULL(ctx->gpio.reset_gpio))
+		enabled = gpiod_get_raw_value(ctx->gpio.reset_gpio) > 0;
 	gs_panel_set_vddd_voltage(ctx, false);
 	if (enabled) {
 		dev_info(ctx->dev, "panel enabled at boot\n");
@@ -1638,7 +1685,8 @@ static void gs_panel_handoff(struct gs_panel *ctx)
 		gs_panel_post_power_on(ctx);
 	} else {
 		ctx->panel_state = GPANEL_STATE_UNINITIALIZED;
-		gpiod_direction_output(ctx->gpio.reset_gpio, 0);
+		if (!IS_ERR_OR_NULL(ctx->gpio.reset_gpio))
+			gpiod_direction_output(ctx->gpio.reset_gpio, 0);
 	}
 
 	if (ctx->desc && ctx->desc->modes && ctx->desc->modes->num_modes > 0 &&
@@ -1783,6 +1831,8 @@ int gs_dsi_panel_common_init(struct mipi_dsi_device *dsi, struct gs_panel *ctx)
 
 	/* Connector */
 	ctx->gs_connector = get_gs_drm_connector_parent(ctx);
+	if (!ctx->gs_connector)
+		return -ENODEV;
 	ctx->gs_connector->panel_dsi_device = dsi;
 
 	/* Parse device tree */
@@ -1957,6 +2007,14 @@ static void _gs_dsi_panel_common_remove(struct mipi_dsi_device *dsi)
 
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->base);
+
+	cancel_delayed_work_sync(&ctx->idle_data.idle_work);
+	if (gs_panel_has_func(ctx, run_normal_mode_work))
+		cancel_delayed_work_sync(&ctx->normal_mode_work);
+	cancel_work_sync(&ctx->notify_panel_mode_changed_work);
+	cancel_work_sync(&ctx->notify_brightness_changed_work);
+	cancel_delayed_work_sync(&ctx->notify_panel_te2_rate_changed_work);
+	cancel_work_sync(&ctx->notify_panel_te2_option_changed_work);
 
 	devm_backlight_device_unregister(ctx->dev, ctx->bl);
 }

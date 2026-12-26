@@ -428,7 +428,7 @@ int gs_connector_bind(struct device *dev, struct device *master, void *data)
 
 	/* Create properties */
 
-	gs_drm_connector_create_properties(&gs_connector->base);
+	ret = gs_drm_connector_create_properties(&gs_connector->base);
 
 	dev_dbg(dev, "%s-\n", __func__);
 	return ret;
@@ -499,7 +499,13 @@ static int connector_add_mipi_dsi_device(struct gs_drm_connector *gs_connector, 
 	}
 
 	if (info.node) {
-		mipi_dsi_device_register_full(host, &info);
+		struct mipi_dsi_device *dsi;
+
+		dsi = mipi_dsi_device_register_full(host, &info);
+		if (IS_ERR(dsi)) {
+			of_node_put(info.node);
+			return PTR_ERR(dsi);
+		}
 		dev_dbg(dev, "%s-\n", __func__);
 		return 0;
 	} else {
@@ -510,7 +516,7 @@ static int connector_add_mipi_dsi_device(struct gs_drm_connector *gs_connector, 
 
 static const char *get_dsim_label(const struct gs_drm_connector *gs_connector)
 {
-	static const char *dsim_label;
+	const char *dsim_label = NULL;
 	struct device *dev = gs_connector->kdev;
 	struct device_node *parent_node =
 		gs_drm_connector_find_host_node(gs_connector, HOST_PORT, HOST_ENDPOINT);
@@ -549,7 +555,7 @@ static const char *get_panel_name(struct gs_drm_connector *gs_connector, const c
 		len = p - name;
 		if ((len != strlen(dsim_label)) || (strncmp(name, dsim_label, len)))
 			return NULL;
-		if (name[DSIM_LABEL_LEN] != ':')
+		if (name[len] != ':')
 			return NULL;
 	}
 

@@ -20,7 +20,6 @@ static const int FIRST_FREE_NODE = -1;
  * when no one is likely to consume the buffers.
  */
 static const unsigned int NUM_BUFFERS_BEFORE_DROP = 3;
-static unsigned int consecutive_frames_dropped;
 
 struct heatmap_vb2_buffer {
 	struct vb2_v4l2_buffer v4l2_vb;
@@ -90,20 +89,19 @@ void heatmap_read(struct v4l2_heatmap *v4l2, uint64_t timestamp)
 	}
 
 	/* Optimization */
-	if (consecutive_frames_dropped >= NUM_BUFFERS_BEFORE_DROP) {
-		spin_lock(&v4l2->heatmap_lock);
-		if (list_empty(&v4l2->heatmap_buffer_list)) {
-			/*
-			 * Already dropped some frames, and still don't have
-			 * any free buffers. A buffer could become available
-			 * during read_frame(..), but given that we already
-			 * dropped some frames, this is unlikely.
-			 */
-			spin_unlock(&v4l2->heatmap_lock);
-			return; /* Drop the frame */
-		}
+	spin_lock(&v4l2->heatmap_lock);
+	if (v4l2->consecutive_frames_dropped >= NUM_BUFFERS_BEFORE_DROP &&
+	    list_empty(&v4l2->heatmap_buffer_list)) {
+		/*
+		 * Already dropped some frames, and still don't have
+		 * any free buffers. A buffer could become available
+		 * during read_frame(..), but given that we already
+		 * dropped some frames, this is unlikely.
+		 */
 		spin_unlock(&v4l2->heatmap_lock);
+		return; /* Drop the frame */
 	}
+	spin_unlock(&v4l2->heatmap_lock);
 
 	/* This is a potentially slow operation */
 	read_success = v4l2->read_frame(v4l2);
@@ -121,17 +119,17 @@ void heatmap_read(struct v4l2_heatmap *v4l2, uint64_t timestamp)
 		 * slowness in the userspace for reading or
 		 * processing buffers.
 		 */
-		if (consecutive_frames_dropped == 0)
+		if (v4l2->consecutive_frames_dropped == 0)
 			dev_warn(v4l2->parent_dev, "v4l2: No buffers available %s\n", index_tag);
-		consecutive_frames_dropped++;
+		v4l2->consecutive_frames_dropped++;
 		spin_unlock(&v4l2->heatmap_lock);
 		return;
 	}
-	if (consecutive_frames_dropped > 1) {
+	if (v4l2->consecutive_frames_dropped > 1) {
 		dev_info(v4l2->parent_dev, "v4l2: unhandled frames=%u %s\n",
-				consecutive_frames_dropped, index_tag);
+				v4l2->consecutive_frames_dropped, index_tag);
 	}
-	consecutive_frames_dropped = 0;
+	v4l2->consecutive_frames_dropped = 0;
 	new_buf = list_entry(v4l2->heatmap_buffer_list.next,
 		struct heatmap_vb2_buffer, list);
 	list_del(&new_buf->list);
@@ -343,24 +341,8 @@ int heatmap_probe(struct v4l2_heatmap *v4l2)
 {
 	int error;
 
-	/* init channel to zero */
-	heatmap_set_input(v4l2, 0);
-
-	v4l2->frame = devm_kzalloc(v4l2->parent_dev,
-		v4l2->format.sizeimage, GFP_KERNEL);
-	if(!v4l2->frame) {
-		error = -ENOMEM;
-		goto err_probe;
-	}
-
-	/* register video device */
-	strscpy(v4l2->device.name, dev_name(v4l2->parent_dev),
-		sizeof(v4l2->device.name));
-	error = v4l2_device_register(v4l2->parent_dev, &v4l2->device);
-	if (error)
-		goto err_free_frame_storage;
-
 	INIT_LIST_HEAD(&v4l2->heatmap_buffer_list);
+	v4l2->consecutive_frames_dropped = 0;
 
 	/* initialize the queue */
 	spin_lock_init(&v4l2->heatmap_lock);
@@ -372,7 +354,26 @@ int heatmap_probe(struct v4l2_heatmap *v4l2)
 
 	error = vb2_queue_init(&v4l2->queue);
 	if (error)
-		goto err_unreg_v4l2;
+		goto err_probe;
+
+	/* init channel to zero */
+	error = heatmap_set_input(v4l2, 0);
+	if (error)
+		goto err_release_queue;
+
+	v4l2->frame = devm_kzalloc(v4l2->parent_dev,
+		v4l2->format.sizeimage, GFP_KERNEL);
+	if(!v4l2->frame) {
+		error = -ENOMEM;
+		goto err_release_queue;
+	}
+
+	/* register video device */
+	strscpy(v4l2->device.name, dev_name(v4l2->parent_dev),
+		sizeof(v4l2->device.name));
+	error = v4l2_device_register(v4l2->parent_dev, &v4l2->device);
+	if (error)
+		goto err_free_frame_storage;
 
 	v4l2->vdev = heatmap_video_device;
 
@@ -389,15 +390,14 @@ int heatmap_probe(struct v4l2_heatmap *v4l2)
 	return 0;
 
 err_video_device_release:
-	mutex_lock(&v4l2->lock);
-	vb2_queue_release(&v4l2->queue);
-	mutex_unlock(&v4l2->lock);
 	video_device_release(&v4l2->vdev);
-
-err_unreg_v4l2:
 	v4l2_device_unregister(&v4l2->device);
 err_free_frame_storage:
 	devm_kfree(v4l2->parent_dev, v4l2->frame);
+err_release_queue:
+	mutex_lock(&v4l2->lock);
+	vb2_queue_release(&v4l2->queue);
+	mutex_unlock(&v4l2->lock);
 err_probe:
 	return error;
 }

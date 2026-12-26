@@ -902,7 +902,7 @@ static void syna_dev_report_input_events(struct syna_tcm *tcm)
 	unsigned int status;
 	unsigned int touch_count;
 	struct input_dev *input_dev = tcm->input_dev;
-	unsigned int max_objects = tcm->tcm_dev->max_objects;
+	unsigned int max_objects = min_t(unsigned int, tcm->tcm_dev->max_objects, MAX_NUM_OBJECTS);
 	struct tcm_touch_data_blob __maybe_unused *touch_data;
 	struct tcm_objects_data_blob *object_data;
 	s64 ms_delta;
@@ -1815,6 +1815,10 @@ static irqreturn_t syna_dev_interrupt_thread(int irq, void *data)
 		/* for 'fw status' ($c2) report,
 		 * report size shall be 2-byte only; the
 		 */
+		if (tcm->event_data.data_length < sizeof(*status)) {
+			LOGE("Invalid fw status length: %u\n", tcm->event_data.data_length);
+			break;
+		}
 		status = (struct custom_fw_status *)&tcm->event_data.buf[0];
 		LOGI("Status: moisture:%d noise:%d freq-change:%d, grip:%d, palm:%d\n",
 			status->b0_moisture, status->b1_noise_state,
@@ -2292,10 +2296,14 @@ static void syna_check_finger_status(struct syna_tcm *tcm)
 		LOGI("Poll finger events.");
 		while (ktime_get() < timeout) {
 			msleep(30);
-			syna_tcm_get_event_data(tcm->tcm_dev,
+			retval = syna_tcm_get_event_data(tcm->tcm_dev,
 				&code,
 				&tcm->event_data);
+			if (retval < 0)
+				continue;
 			if (code == REPORT_TOUCH) {
+				if (tcm->event_data.data_length < 6)
+					continue;
 				x = syna_pal_le2_to_uint(&tcm->event_data.buf[1]);
 				y = syna_pal_le2_to_uint(&tcm->event_data.buf[3]);
 				major = tcm->event_data.buf[4];
@@ -2610,21 +2618,21 @@ static int syna_dev_fb_notifier_cb(struct notifier_block *nb,
 		}
 	}
 
-	if (action == disp_early_event_blank &&
-		transition == disp_blank_powerdown) {
-		retval = syna_dev_early_suspend(&tcm->pdev->dev);
+	if (action == disp_early_event_blank) {
+		if (transition == disp_blank_powerdown) {
+			retval = syna_dev_early_suspend(&tcm->pdev->dev);
+		} else if (transition == disp_blank_unblank) {
+#ifdef RESUME_EARLY_UNBLANK
+			retval = syna_dev_resume(&tcm->pdev->dev);
+			tcm->fb_ready++;
+#endif
+		}
 	} else if (action == disp_blank) {
 		if (transition == disp_blank_powerdown) {
 			retval = syna_dev_suspend(&tcm->pdev->dev);
 			tcm->fb_ready = 0;
 		} else if (transition == disp_blank_unblank) {
 #ifndef RESUME_EARLY_UNBLANK
-			retval = syna_dev_resume(&tcm->pdev->dev);
-			tcm->fb_ready++;
-#endif
-		} else if (action == disp_early_event_blank &&
-			transition == disp_blank_unblank) {
-#ifdef RESUME_EARLY_UNBLANK
 			retval = syna_dev_resume(&tcm->pdev->dev);
 			tcm->fb_ready++;
 #endif
@@ -2728,8 +2736,10 @@ static struct drm_connector *syna_get_bridge_connector(struct drm_bridge *bridge
 
 	drm_connector_list_iter_begin(bridge->dev, &conn_iter);
 	drm_for_each_connector_iter(connector, &conn_iter) {
-		if (connector->encoder == bridge->encoder)
+		if (connector->encoder == bridge->encoder) {
+			drm_connector_get(connector);
 			break;
+		}
 	}
 	drm_connector_list_iter_end(&conn_iter);
 	return connector;
@@ -2784,6 +2794,8 @@ static void syna_panel_bridge_mode_set(struct drm_bridge *bridge,
 
 	if (!tcm->connector || !tcm->connector->state) {
 		LOGI("%s: Get bridge connector.\n", __func__);
+		if (tcm->connector)
+			drm_connector_put(tcm->connector);
 		tcm->connector = syna_get_bridge_connector(bridge);
 	}
 
@@ -3134,7 +3146,6 @@ static int syna_dev_probe(struct platform_device *pdev)
 	if (retval < 0) {
 		LOGE("Fail to connect to the device\n");
 		retval = -EPROBE_DEFER;
-		syna_pal_mutex_free(&tcm->tp_event_mutex);
 		goto err_connect;
 	}
 #endif
@@ -3177,8 +3188,10 @@ static int syna_dev_probe(struct platform_device *pdev)
 	tcm->offload.report_cb = syna_offload_report;
 	touch_offload_init(&tcm->offload);
 
-	if (syna_heatmap_alloc_check(tcm) != 0)
-		goto err_connect;
+	if (syna_heatmap_alloc_check(tcm) != 0) {
+		retval = -ENOMEM;
+		goto err_offload_init;
+	}
 
 	tcm->touch_offload_active_coords = 0;
 #endif
@@ -3239,13 +3252,16 @@ static int syna_dev_probe(struct platform_device *pdev)
 	retval = syna_cdev_create_sysfs(tcm, pdev);
 	if (retval < 0) {
 		LOGE("Fail to create the device sysfs\n");
-		syna_pal_mutex_free(&tcm->tp_event_mutex);
 		goto err_create_cdev;
 	}
 #endif
 
 #if defined(USE_DRM_BRIDGE)
 	retval = syna_register_panel_bridge(tcm);
+	if (retval < 0) {
+		LOGE("Fail to register panel bridge\n");
+		goto err_create_cdev;
+	}
 #elif defined(ENABLE_DISP_NOTIFIER)
 #if defined(USE_DRM_PANEL_NOTIFIER)
 	dev = syna_request_managed_device();
@@ -3289,27 +3305,26 @@ static int syna_dev_probe(struct platform_device *pdev)
 
 #ifdef HAS_SYSFS_INTERFACE
 err_create_cdev:
-	syna_tcm_remove_device(tcm->tcm_dev);
+	/* free interrupt line before removing tcm device */
+	if (tcm->hw_if->bdata_attn.irq_id)
+		syna_dev_release_irq(tcm);
 #ifdef STARTUP_REFLASH
 	cancel_delayed_work_sync(&tcm->reflash_work);
 	destroy_workqueue(tcm->reflash_workqueue);
 #endif
-	/* free interrupt line */
-	if (tcm->hw_if->bdata_attn.irq_id)
-		syna_dev_release_irq(tcm);
+	syna_tcm_remove_device(tcm->tcm_dev);
 #endif
 err_request_irq:
-#if defined(TCM_CONNECT_IN_PROBE)
-	tcm->dev_disconnect(tcm);
-
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_HEATMAP)
 	heatmap_remove(&tcm->v4l2);
 err_heatmap_probe:
 #endif
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_OFFLOAD)
+err_offload_init:
 	touch_offload_cleanup(&tcm->offload);
 #endif
-
+#if defined(TCM_CONNECT_IN_PROBE)
+	tcm->dev_disconnect(tcm);
 err_connect:
 #endif
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_TBN)
@@ -3348,25 +3363,13 @@ static void syna_dev_remove(struct platform_device *pdev)
 		LOGW("Invalid handle to remove\n");
 		return;
 	}
-#if defined(ENABLE_HELPER)
-	cancel_work_sync(&tcm->helper.work);
-#endif
-
-	cancel_work_sync(&tcm->suspend_work);
-	cancel_work_sync(&tcm->resume_work);
-	cancel_work_sync(&tcm->motion_filter_work);
-	cancel_work_sync(&tcm->set_grip_mode_work);
-	cancel_work_sync(&tcm->set_palm_mode_work);
-	cancel_delayed_work_sync(&tcm->set_report_rate_work);
-
-#if IS_ENABLED(CONFIG_TOUCHSCREEN_TBN)
-	if (tcm->tbn_register_mask)
-		unregister_tbn(&tcm->tbn_register_mask);
-#endif
-
 #if defined(USE_DRM_BRIDGE)
 	syna_unregister_panel_bridge(tcm->panel_bridge);
 	tcm->panel_bridge = NULL;
+	if (tcm->connector) {
+		drm_connector_put(tcm->connector);
+		tcm->connector = NULL;
+	}
 #elif defined(ENABLE_DISP_NOTIFIER)
 #if defined(USE_DRM_PANEL_NOTIFIER)
 	if (active_panel)
@@ -3382,14 +3385,35 @@ static void syna_dev_remove(struct platform_device *pdev)
 	syna_cdev_remove_sysfs(tcm);
 #endif
 
+	/* free interrupt line */
+	if (tcm->hw_if->bdata_attn.irq_id)
+		syna_dev_release_irq(tcm);
+
+#if defined(ENABLE_HELPER)
+	cancel_work_sync(&tcm->helper.work);
+#endif
+
 #ifdef STARTUP_REFLASH
 	cancel_delayed_work_sync(&tcm->reflash_work);
 	destroy_workqueue(tcm->reflash_workqueue);
 #endif
 
-	/* free interrupt line */
-	if (tcm->hw_if->bdata_attn.irq_id)
-		syna_dev_release_irq(tcm);
+	cancel_work_sync(&tcm->suspend_work);
+	cancel_work_sync(&tcm->resume_work);
+	cancel_work_sync(&tcm->motion_filter_work);
+	cancel_work_sync(&tcm->set_grip_mode_work);
+	cancel_work_sync(&tcm->set_palm_mode_work);
+	cancel_delayed_work_sync(&tcm->set_report_rate_work);
+
+	if (tcm->event_wq) {
+		destroy_workqueue(tcm->event_wq);
+		tcm->event_wq = NULL;
+	}
+
+#if IS_ENABLED(CONFIG_TOUCHSCREEN_TBN)
+	if (tcm->tbn_register_mask)
+		unregister_tbn(&tcm->tbn_register_mask);
+#endif
 
 	/* check the connection statusm, and do disconnection */
 	if (tcm->dev_disconnect(tcm) < 0)
@@ -3418,6 +3442,7 @@ static void syna_dev_remove(struct platform_device *pdev)
 	syna_tcm_remove_device(tcm->tcm_dev);
 
 	/* release the device context */
+	platform_set_drvdata(pdev, NULL);
 	syna_pal_mem_free((void *)tcm);
 }
 
