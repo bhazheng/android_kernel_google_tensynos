@@ -112,17 +112,19 @@ static ssize_t loopback_store(struct device *dev,
 static struct device_attribute attr_loopback =
 	__ATTR_RW(loopback);
 
+struct txlink_buf {
+	char *buf;
+	ssize_t len;
+};
+
 static void iodev_showtxlink(struct io_device *iod, void *args)
 {
-	char **p = args;
+	struct txlink_buf *tb = args;
 	struct link_device *ld = get_current_link(iod);
-	ssize_t count = 0;
 
 	if (iod->io_typ == IODEV_NET && IS_CONNECTED(iod, ld))
-		count += scnprintf(*p + count, PAGE_SIZE - count,
-				"%s<->%s\n", iod->name, ld->name);
-
-	*p += count;
+		tb->len += sysfs_emit_at(tb->buf, tb->len,
+					 "%s<->%s\n", iod->name, ld->name);
 }
 
 static ssize_t txlink_show(struct device *dev,
@@ -130,11 +132,14 @@ static ssize_t txlink_show(struct device *dev,
 {
 	struct io_device *iod = dev_get_drvdata(dev);
 	struct modem_shared *msd = iod->msd;
-	char *p = buf;
+	struct txlink_buf tb = {
+		.buf = buf,
+		.len = 0,
+	};
 
-	iodevs_for_each(msd, iodev_showtxlink, &p);
+	iodevs_for_each(msd, iodev_showtxlink, &tb);
 
-	return p - buf;
+	return tb.len;
 }
 
 static ssize_t txlink_store(struct device *dev,
@@ -166,10 +171,10 @@ static ssize_t gro_option_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
 	int ret;
-	int input;
+	unsigned int input;
 
 	ret = kstrtouint(buf, 0, &input);
-	if (ret || input > MAX_GRO_OPTION) {
+	if (ret || input >= MAX_GRO_OPTION) {
 		mif_err("Error(%u) invalid value: gro support: %u\n",
 				input, gro_support);
 		return -EINVAL;
@@ -288,7 +293,6 @@ static int gather_multi_frame_sit(struct exynos_link_header *hdr, struct sk_buff
 	skb_new = dev_alloc_skb(total_len);
 	if (unlikely(!skb_new)) {
 		mif_err("ERR - alloc_skb fail\n");
-		skb_dequeue_tail(multi_q);
 		ret = -ENOMEM;
 
 		goto out;
@@ -376,11 +380,18 @@ static bool check_gro_support(struct sk_buff *skb)
 	if (gro_support == GRO_NONE)
 		return false;
 
+	if (skb->len < 1)
+		return false;
+
 	switch (skb->data[0] & 0xF0) {
 	case 0x40:
+		if (skb->len < sizeof(struct iphdr))
+			return false;
 		proto = ip_hdr(skb)->protocol;
 		break;
 	case 0x60:
+		if (skb->len < sizeof(struct ipv6hdr))
+			return false;
 		proto = ipv6_hdr(skb)->nexthdr;
 		break;
 	default:
@@ -739,6 +750,8 @@ int sipc5_init_io_device(struct io_device *iod, struct mem_link_device *mld)
 			if (ret) {
 				mif_info("%s: ERR! register_netdev fail\n", iod->name);
 				free_netdev(iod->ndev);
+				iod->ndev = NULL;
+				return ret;
 			}
 
 			vnet = netdev_priv(iod->ndev);
@@ -769,6 +782,8 @@ int sipc5_init_io_device(struct io_device *iod, struct mem_link_device *mld)
 		if (ret) {
 			mif_info("%s: ERR! register_netdev fail\n", iod->name);
 			free_netdev(iod->ndev);
+			iod->ndev = NULL;
+			return ret;
 		}
 
 		mif_debug("iod 0x%pK\n", iod);

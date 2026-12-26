@@ -530,6 +530,7 @@ static void cmd_phone_start_handler(struct mem_link_device *mld)
 	struct link_device *ld = &mld->link_dev;
 	struct modem_ctl *mc = ld->mc;
 	unsigned long flags;
+	bool notify_online = false;
 	int err;
 
 	mif_info_limited("%s: PHONE_START <- %s (%s.state:%s init_end_cnt:%d)\n",
@@ -633,12 +634,14 @@ static void cmd_phone_start_handler(struct mem_link_device *mld)
 
 	mld->state = LINK_STATE_IPC;
 	complete_all(&mc->init_cmpl);
-	modem_notify_event(MODEM_EVENT_ONLINE, mc);
+	notify_online = true;
 
 exit:
 	if (ld->sbd_ipc)
 		start_tx_timer(mld, &mld->sbd_print_timer);
 	spin_unlock_irqrestore(&mld->state_lock, flags);
+	if (notify_online)
+		modem_notify_event(MODEM_EVENT_ONLINE, mc);
 	return;
 
 capability_failed:

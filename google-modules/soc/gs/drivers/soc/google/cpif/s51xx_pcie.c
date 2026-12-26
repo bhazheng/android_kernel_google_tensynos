@@ -132,7 +132,9 @@ send_doorbell_again:
 	if (reg == 0xffffffff) {
 		count++;
 		if (count < 100) {
-			if (!in_interrupt())
+			if (!in_atomic() && !irqs_disabled())
+				usleep_range(1000, 1200); /* 1ms */
+			else if (!in_interrupt())
 				udelay(1000); /* 1ms */
 			else {
 				mif_err_limited("Can't send doorbell in interrupt mode (0x%08X)\n",

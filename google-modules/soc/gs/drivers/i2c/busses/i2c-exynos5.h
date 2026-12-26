@@ -67,5 +67,6 @@ struct exynos5_i2c {
 	int			reset_before_trans;
 	unsigned int		runtime_resumed;
 	int			nack_restart;
+	int			last_cpu;
 };
 #endif /*__I2C_EXYNOS5_H */

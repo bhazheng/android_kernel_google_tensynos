@@ -447,12 +447,17 @@ static int slg51000_pinconf_set(struct pinctrl_dev *pctldev,
 	return 0;
 }
 
+static void slg51000_of_node_put(void *data)
+{
+	of_node_put(data);
+}
+
 static int slg51000_pinctrl_probe(struct platform_device *pdev)
 {
 	int ret;
 	struct slg51000_pinctrl *slg51000_pctl;
 	struct pinctrl_dev *pctl;
-	struct device_node *dp __free(device_node) = NULL;
+	struct device_node *dp;
 	struct device_node *pinctrl_np;
 	u32 ngpios;
 
@@ -510,6 +515,9 @@ static int slg51000_pinctrl_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Failed to find %s DT node\n", pdev->name);
 		return -EINVAL;
 	}
+	ret = devm_add_action_or_reset(&pdev->dev, slg51000_of_node_put, dp);
+	if (ret)
+		return ret;
 	slg51000_pctl->gc.fwnode = of_fwnode_handle(dp);
 	if (of_property_read_u32(dp, "ngpios", &ngpios)) {
 		dev_err(&pdev->dev, "Failed to get ngpios from %s DT node\n",

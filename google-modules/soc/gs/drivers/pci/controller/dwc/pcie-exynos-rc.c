@@ -71,6 +71,7 @@ static struct separated_msi_vector sep_msi_vec[MAX_RC_NUM][PCIE_MAX_SEPA_IRQ_NUM
 /* currnet_cnt & current_cnt2 for EOM test */
 static int current_cnt;
 static int current_cnt2;
+static DEFINE_MUTEX(eom_cnt_lock);
 
 static struct pci_dev *exynos_pcie_get_pci_dev(struct dw_pcie_rp *pp);
 
@@ -149,11 +150,15 @@ unsigned char s2mpu_get_and_modify(struct exynos_pcie *exynos_pcie,
 	return val;
 }
 
+static int get_ch_num(struct pci_dev *epdev);
+
 void s2mpu_update_refcnt(struct device *dev,
 			 dma_addr_t dma_addr, size_t size, bool incr,
 			 enum dma_data_direction dir)
 {
-	struct exynos_pcie *exynos_pcie = &g_pcie_rc[WIFI_CH_NUM];
+	struct pci_dev *epdev = to_pci_dev_from_dev(dev);
+	int ch_num = get_ch_num(epdev);
+	struct exynos_pcie *exynos_pcie;
 	phys_addr_t align_addr;
 	size_t align_size;
 	unsigned char *refcnt_ptr;
@@ -161,27 +166,26 @@ void s2mpu_update_refcnt(struct device *dev,
 	unsigned char refcnt;
 	unsigned long flags;
 
+	if (ch_num < 0 || ch_num >= MAX_RC_NUM)
+		return;
+	exynos_pcie = &g_pcie_rc[ch_num];
+
 	/* Align to 4K as required by S2MPU */
 	s2mpu_get_alignment(dma_addr, size, &align_addr, &align_size);
 
-	/* Get the pointer into the ref count array used to keep track of
-	 * the number of map and unmap calls for 4K blocks
-	 * needed by the S2MPU.
-	 * This is needed because there may be a few skbs within one 4K
-	 * aligned block and we need to ensure that we don't prematurely
-	 * disable access to this skb by calling s2mpu_close.
+	/* Put lock on lookup and loop to protect phys_mem_list and
+	 * s2mpu_open/s2mpu_close for align_size over 4K.
 	 */
+	spin_lock_irqsave(&exynos_pcie->s2mpu_refcnt_lock, flags);
 	refcnt_ptr = s2mpu_get_refcnt_ptr(exynos_pcie, align_addr);
 	if (!refcnt_ptr) {
+		spin_unlock_irqrestore(&exynos_pcie->s2mpu_refcnt_lock, flags);
 		dev_err(dev,
 			"s2mpu refcnt_ptr failed addr=%pad, size=%zx\n",
 			&dma_addr, size);
 		return;
 	}
 
-	/* Put lock on while-loop to protect race condition on
-	 * s2mpu_open/s2mpu_close and the case of align_size over 4K */
-	spin_lock_irqsave(&exynos_pcie->s2mpu_refcnt_lock, flags);
 	while (align_size != 0) {
 		if (incr) {
 			refcnt = s2mpu_get_and_modify(exynos_pcie, refcnt_ptr,
@@ -194,6 +198,7 @@ void s2mpu_update_refcnt(struct device *dev,
 				ret = s2mpu_open(exynos_pcie->s2mpu,
 						 align_addr, ALIGN_SIZE, dir);
 				if (ret) {
+					*refcnt_ptr = 0;
 					dev_err(dev,
 						"s2mpu_open failed addr=%pad, size=%zx\n",
 						&dma_addr, size);
@@ -211,6 +216,7 @@ void s2mpu_update_refcnt(struct device *dev,
 				ret = s2mpu_close(exynos_pcie->s2mpu,
 						  align_addr, ALIGN_SIZE, dir);
 				if (ret) {
+					*refcnt_ptr = 1;
 					dev_err(dev,
 						"s2mpu_close failed addr=%pad, size=%zx\n",
 						&dma_addr, size);
@@ -673,7 +679,7 @@ static ssize_t exynos_pcie_eom1_show(struct device *dev, struct device_attribute
 	int i = 0, ret;
 
 	if (!eom_result) {
-		len += snprintf(buf + len, PAGE_SIZE, "eom_result structure is NULL !!!\n");
+		len += sysfs_emit_at(buf, len, "eom_result structure is NULL !!!\n");
 
 		goto exit;
 	}
@@ -682,12 +688,13 @@ static ssize_t exynos_pcie_eom1_show(struct device *dev, struct device_attribute
 	if (ret)
 		lane_width = 0;
 
+	mutex_lock(&eom_cnt_lock);
 	while (current_cnt != EOM_PH_SEL_MAX * EOM_DEF_VREF_MAX) {
-		len += snprintf(buf + len, PAGE_SIZE,
-				"%u %u %lu\n",
-				eom_result[i][current_cnt].phase,
-				eom_result[i][current_cnt].vref,
-				eom_result[i][current_cnt].err_cnt);
+		len += sysfs_emit_at(buf, len,
+				     "%u %u %lu\n",
+				     eom_result[i][current_cnt].phase,
+				     eom_result[i][current_cnt].vref,
+				     eom_result[i][current_cnt].err_cnt);
 		current_cnt++;
 		test_cnt++;
 		if (test_cnt == 100)
@@ -696,6 +703,7 @@ static ssize_t exynos_pcie_eom1_show(struct device *dev, struct device_attribute
 
 	if (current_cnt == EOM_PH_SEL_MAX * EOM_DEF_VREF_MAX)
 		current_cnt = 0;
+	mutex_unlock(&eom_cnt_lock);
 
 exit:
 	return len;
@@ -715,8 +723,10 @@ static ssize_t exynos_pcie_eom1_store(struct device *dev, struct device_attribut
 			exynos_pcie->phy_ops.phy_eom(dev, exynos_pcie->phy_base);
 
 		/* reset the counter before start eom_show() func. */
+		mutex_lock(&eom_cnt_lock);
 		current_cnt = 0;
 		current_cnt2 = 0;
+		mutex_unlock(&eom_cnt_lock);
 
 		break;
 	}
@@ -748,7 +758,7 @@ static ssize_t exynos_pcie_eom2_show(struct device *dev, struct device_attribute
 	int i = 1, ret;
 
 	if (!eom_result) {
-		len += snprintf(buf + len, PAGE_SIZE, "eom_result structure is NULL!!\n");
+		len += sysfs_emit_at(buf, len, "eom_result structure is NULL!!\n");
 
 		goto exit;
 	}
@@ -756,23 +766,24 @@ static ssize_t exynos_pcie_eom2_show(struct device *dev, struct device_attribute
 	ret = of_property_read_u32(np, "num-lanes", &lane_width);
 	if (ret) {
 		lane_width = 0;
-		len += snprintf(buf + len, PAGE_SIZE,
-				"can't get num of lanes!!\n");
+		len += sysfs_emit_at(buf, len,
+				     "can't get num of lanes!!\n");
 		goto exit;
 	}
 
 	if (lane_width == 1) {
-		len += snprintf(buf + len, PAGE_SIZE,
-				"EOM2NULL\n");
+		len += sysfs_emit_at(buf, len,
+				     "EOM2NULL\n");
 		goto exit;
 	}
 
+	mutex_lock(&eom_cnt_lock);
 	while (current_cnt2 != EOM_PH_SEL_MAX * EOM_DEF_VREF_MAX) {
-		len += snprintf(buf + len, PAGE_SIZE,
-				"%u %u %lu\n",
-				eom_result[i][current_cnt2].phase,
-				eom_result[i][current_cnt2].vref,
-				eom_result[i][current_cnt2].err_cnt);
+		len += sysfs_emit_at(buf, len,
+				     "%u %u %lu\n",
+				     eom_result[i][current_cnt2].phase,
+				     eom_result[i][current_cnt2].vref,
+				     eom_result[i][current_cnt2].err_cnt);
 		current_cnt2++;
 		test_cnt++;
 		if (test_cnt == 100)
@@ -781,6 +792,7 @@ static ssize_t exynos_pcie_eom2_show(struct device *dev, struct device_attribute
 
 	if (current_cnt2 == EOM_PH_SEL_MAX * EOM_DEF_VREF_MAX)
 		current_cnt2 = 0;
+	mutex_unlock(&eom_cnt_lock);
 
 exit:
 	return len;
@@ -1325,6 +1337,8 @@ static inline void remove_pcie_sys_file(struct device *dev)
 	struct pci_dev *pdev = to_pci_dev_from_dev(dev);
 
 	device_remove_file(dev, &dev_attr_pcie_rc_test);
+	device_remove_file(dev, &dev_attr_eom1);
+	device_remove_file(dev, &dev_attr_eom2);
 	device_remove_file(dev, &dev_attr_l12_state);
 	device_remove_file(dev, &dev_attr_link_speed);
 	device_remove_file(dev, &dev_attr_link_state);
@@ -1341,8 +1355,14 @@ static int exynos_pcie_rc_clock_enable(struct dw_pcie_rp *pp, int enable)
 	int ret = 0;
 
 	if (enable) {
-		for (i = 0; i < exynos_pcie->pcie_clk_num; i++)
+		for (i = 0; i < exynos_pcie->pcie_clk_num; i++) {
 			ret = clk_prepare_enable(clks->pcie_clks[i]);
+			if (ret) {
+				while (--i >= 0)
+					clk_disable_unprepare(clks->pcie_clks[i]);
+				break;
+			}
+		}
 	} else {
 		for (i = 0; i < exynos_pcie->pcie_clk_num; i++)
 			clk_disable_unprepare(clks->pcie_clks[i]);
@@ -2189,6 +2209,11 @@ static int exynos_pcie_rc_get_pin_state(struct platform_device *pdev,
 	return 0;
 }
 
+static void exynos_pcie_clk_put(void *data)
+{
+	clk_put(data);
+}
+
 static int exynos_pcie_rc_clock_get(struct dw_pcie_rp *pp)
 {
 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
@@ -2204,21 +2229,21 @@ static int exynos_pcie_rc_clock_get(struct dw_pcie_rp *pp)
 	total_clk_num = exynos_pcie->pcie_clk_num + exynos_pcie->phy_clk_num;
 
 	for (i = 0; i < total_clk_num; i++) {
-		if (i < exynos_pcie->pcie_clk_num) {
-			clks->pcie_clks[i] = of_clk_get(dev->of_node, i);
-			if (IS_ERR(clks->pcie_clks[i])) {
-				dev_err(dev, "Failed to get pcie clock\n");
+		struct clk *clk = of_clk_get(dev->of_node, i);
 
-				return -ENODEV;
-			}
+		if (IS_ERR(clk)) {
+			dev_err(dev, "Failed to get pcie clock\n");
+			return -ENODEV;
+		}
+		if (devm_add_action_or_reset(dev, exynos_pcie_clk_put, clk)) {
+			dev_err(dev, "Failed to register pcie clock cleanup\n");
+			return -ENOMEM;
+		}
+		if (i < exynos_pcie->pcie_clk_num) {
+			clks->pcie_clks[i] = clk;
 		} else {
 			phy_count = i - exynos_pcie->pcie_clk_num;
-			clks->phy_clks[phy_count] = of_clk_get(dev->of_node, i);
-			if (IS_ERR(clks->phy_clks[phy_count])) {
-				dev_err(dev, "Failed to get pcie clock\n");
-
-				return -ENODEV;
-			}
+			clks->phy_clks[phy_count] = clk;
 		}
 	}
 
@@ -2253,6 +2278,8 @@ static int exynos_pcie_rc_get_resource(struct platform_device *pdev,
 	int ret;
 
 	temp_rsc = platform_get_resource_byname(pdev, IORESOURCE_MEM, "elbi");
+	if (!temp_rsc)
+		return -ENODEV;
 	exynos_pcie->elbi_base_physical_addr = temp_rsc->start;
 	exynos_pcie->elbi_base = devm_ioremap_resource(&pdev->dev, temp_rsc);
 	if (IS_ERR(exynos_pcie->elbi_base)) {
@@ -2262,13 +2289,17 @@ static int exynos_pcie_rc_get_resource(struct platform_device *pdev,
 	}
 
 	temp_rsc = platform_get_resource_byname(pdev, IORESOURCE_MEM, "udbg");
-	exynos_pcie->udbg_base = devm_ioremap_resource(&pdev->dev, temp_rsc);
-	if (temp_rsc && IS_ERR(exynos_pcie->udbg_base)) {
-		ret = PTR_ERR(exynos_pcie->udbg_base);
-		return ret;
+	if (temp_rsc) {
+		exynos_pcie->udbg_base = devm_ioremap_resource(&pdev->dev, temp_rsc);
+		if (IS_ERR(exynos_pcie->udbg_base)) {
+			ret = PTR_ERR(exynos_pcie->udbg_base);
+			return ret;
+		}
 	}
 
 	temp_rsc = platform_get_resource_byname(pdev, IORESOURCE_MEM, "phy");
+	if (!temp_rsc)
+		return -ENODEV;
 	exynos_pcie->phy_base_physical_addr = temp_rsc->start;
 	exynos_pcie->phy_base = devm_ioremap_resource(&pdev->dev, temp_rsc);
 	if (IS_ERR(exynos_pcie->phy_base)) {
@@ -2278,6 +2309,8 @@ static int exynos_pcie_rc_get_resource(struct platform_device *pdev,
 	}
 
 	temp_rsc = platform_get_resource_byname(pdev, IORESOURCE_MEM, "sysreg");
+	if (!temp_rsc)
+		return -ENODEV;
 	exynos_pcie->sysreg_base = devm_ioremap_resource(&pdev->dev, temp_rsc);
 	if (IS_ERR(exynos_pcie->sysreg_base)) {
 		ret = PTR_ERR(exynos_pcie->sysreg_base);
@@ -2286,6 +2319,8 @@ static int exynos_pcie_rc_get_resource(struct platform_device *pdev,
 	}
 
 	temp_rsc = platform_get_resource_byname(pdev, IORESOURCE_MEM, "dbi");
+	if (!temp_rsc)
+		return -ENODEV;
 	exynos_pcie->rc_dbi_base = devm_ioremap_resource(&pdev->dev, temp_rsc);
 	if (IS_ERR(exynos_pcie->rc_dbi_base)) {
 		ret = PTR_ERR(exynos_pcie->rc_dbi_base);
@@ -2294,6 +2329,8 @@ static int exynos_pcie_rc_get_resource(struct platform_device *pdev,
 	}
 
 	temp_rsc = platform_get_resource_byname(pdev, IORESOURCE_MEM, "pcs");
+	if (!temp_rsc)
+		return -ENODEV;
 	exynos_pcie->phy_pcs_base = devm_ioremap_resource(&pdev->dev, temp_rsc);
 	if (IS_ERR(exynos_pcie->phy_pcs_base)) {
 		ret = PTR_ERR(exynos_pcie->phy_pcs_base);
@@ -2303,6 +2340,8 @@ static int exynos_pcie_rc_get_resource(struct platform_device *pdev,
 
 	if (exynos_pcie->use_ia) {
 		temp_rsc = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ia");
+		if (!temp_rsc)
+			return -ENODEV;
 		exynos_pcie->ia_base_physical_addr = temp_rsc->start;
 		exynos_pcie->ia_base = devm_ioremap_resource(&pdev->dev, temp_rsc);
 		if (IS_ERR(exynos_pcie->ia_base)) {
@@ -3531,6 +3570,8 @@ int exynos_pcie_rc_poweron(int ch_num)
 		logbuffer_log(exynos_pcie->log, "pcie clk enable, ret value = %d", ret);
 		if (ret) {
 			dev_err(dev, "pcie clk enable failed (%d)\n", ret);
+			if (exynos_pcie->use_pcieon_sleep)
+				pcie_is_linkup = 0;
 			return ret;
 		}
 
@@ -3609,7 +3650,7 @@ int exynos_pcie_rc_poweron(int ch_num)
 					dev_err(dev, "%s: Failed MSI initialization(%d)\n",
 						__func__, ret);
 
-					return ret;
+					goto poweron_fail;
 				}
 			}
 
@@ -4766,7 +4807,7 @@ static int exynos_pcie_msi_set_affinity(struct irq_data *irq_data, const struct 
 		return -ENODEV;
 
 	if (idata->chip->irq_set_affinity)
-		idata->chip->irq_set_affinity(idata, mask, force);
+		return idata->chip->irq_set_affinity(idata, mask, force);
 
 	return 0;
 }
@@ -4984,10 +5025,17 @@ irqreturn_t (*msi_handler[PCIE_MAX_SEPA_IRQ_NUM])(int , void *) = {
 int register_separated_msi_vector(int ch_num, irq_handler_t handler, void *context,
 		int *irq_num)
 {
-	struct exynos_pcie *exynos_pcie = &g_pcie_rc[ch_num];
-	struct dw_pcie *pci = exynos_pcie->pci;
-	struct dw_pcie_rp *pp = &pci->pp;
+	struct exynos_pcie *exynos_pcie;
+	struct dw_pcie *pci;
+	struct dw_pcie_rp *pp;
 	int i, ret;
+
+	if (ch_num < 0 || ch_num >= MAX_RC_NUM || !g_pcie_rc[ch_num].pci)
+		return -EINVAL;
+
+	exynos_pcie = &g_pcie_rc[ch_num];
+	pci = exynos_pcie->pci;
+	pp = &pci->pp;
 
 	for (i = 1; i < PCIE_MAX_SEPA_IRQ_NUM; i++) {
 		if (!sep_msi_vec[ch_num][i].is_used)
@@ -5017,6 +5065,14 @@ int register_separated_msi_vector(int ch_num, irq_handler_t handler, void *conte
 			sep_irq_name[i], pp);
 	if (ret) {
 		pr_err("failed to request MSI%d irq\n", i);
+		exynos_pcie_rc_wr_own_conf(pp, PCIE_MSI_INTR0_MASK +
+				(i * MSI_REG_CTRL_BLOCK_SIZE), 4, ~0U);
+		exynos_pcie_rc_wr_own_conf(pp, PCIE_MSI_INTR0_ENABLE +
+				(i * MSI_REG_CTRL_BLOCK_SIZE), 4, 0);
+		sep_msi_vec[ch_num][i].is_used = false;
+		sep_msi_vec[ch_num][i].context = NULL;
+		sep_msi_vec[ch_num][i].msi_irq_handler = NULL;
+		*irq_num = 0;
 
 		return ret;
 	}
@@ -5391,9 +5447,6 @@ static int exynos_pcie_rc_probe(struct platform_device *pdev)
 
 	dev_info(&pdev->dev, "## PCIe RC PROBE start\n");
 
-	if (create_pcie_sys_file(&pdev->dev))
-		dev_err(&pdev->dev, "Failed to create pcie sys file\n");
-
 	if (of_property_read_u32(np, "ch-num", &ch_num) ||
 	    ch_num < 0 || ch_num >= MAX_RC_NUM) {
 		dev_err(&pdev->dev, "Failed to parse the channel number\n");
@@ -5478,7 +5531,8 @@ static int exynos_pcie_rc_probe(struct platform_device *pdev)
 		of_node_put(s2mpu_dn);
 		if (!exynos_pcie->s2mpu) {
 			dev_err(&pdev->dev, "Failed to get S2MPU\n");
-			return -EPROBE_DEFER;
+			ret = -EPROBE_DEFER;
+			goto probe_fail_pm;
 		}
 
 		ret = setup_s2mpu_mem(&pdev->dev, exynos_pcie);
@@ -5601,13 +5655,25 @@ static int exynos_pcie_rc_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, exynos_pcie);
 
+	if (create_pcie_sys_file(&pdev->dev)) {
+		dev_err(&pdev->dev, "Failed to create pcie sys file\n");
+		remove_pcie_sys_file(&pdev->dev);
+	}
+
 probe_fail:
 	if (exynos_pcie->use_phy_isol_con)
 		exynos_pcie_phy_isolation(exynos_pcie, PCIE_PHY_ISOLATION);
 
+probe_fail_pm:
 	if (ret) {
+		pm_runtime_put_sync(&pdev->dev);
+		pm_runtime_disable(&pdev->dev);
+		if (exynos_pcie->log) {
+			logbuffer_log(exynos_pcie->log, "PCIe %d: probe failed", ch_num);
+			logbuffer_unregister(exynos_pcie->log);
+			exynos_pcie->log = NULL;
+		}
 		dev_err(&pdev->dev, "## %s: PCIe probe failed\n", __func__);
-		logbuffer_log(exynos_pcie->log, "PCIe %d: probe failed", ch_num);
 	} else {
 		dev_info(&pdev->dev, "## %s: PCIe probe success\n", __func__);
 		logbuffer_log(exynos_pcie->log, "PCIe %d: probe done", ch_num);
@@ -5619,6 +5685,7 @@ probe_fail:
 static void exynos_pcie_rc_remove(struct platform_device *pdev)
 {
 	dev_info(&pdev->dev, "%s\n", __func__);
+	remove_pcie_sys_file(&pdev->dev);
 }
 
 #if IS_ENABLED(CONFIG_PM)

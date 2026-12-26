@@ -536,36 +536,50 @@ static int s2mpg1x_gpio_probe(struct platform_device *pdev)
 	if (!pdev->dev.of_node) {
 		dev_err(&pdev->dev, "Failed to find %s DT node\n",
 			pinctrl_of_name);
-		return -EINVAL;
+		ret = -EINVAL;
+		goto err_put_dp;
 	}
 
 	ret = devm_pinctrl_register_and_init(&pdev->dev, &s2mpg1x_gpio->pctrl,
 					     s2mpg1x_gpio, &pctl);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "Failed to register pin_ctrl: %d\n", ret);
-		return ret;
+		goto err_put_pctl_np;
 	}
 
 	ret = pinctrl_enable(pctl);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "Failed to enable pin_ctrl: %d\n", ret);
-		return ret;
+		goto err_put_pctl_np;
 	}
 
 	ret = devm_gpiochip_add_data(&pdev->dev, &s2mpg1x_gpio->gc,
 				     s2mpg1x_gpio);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "Failed to register gpio_chip: %d\n", ret);
-		return ret;
+		goto err_put_pctl_np;
 	}
 
 	platform_set_drvdata(pdev, s2mpg1x_gpio);
 
 	return 0;
+
+err_put_pctl_np:
+	of_node_put(pdev->dev.of_node);
+	pdev->dev.of_node = NULL;
+err_put_dp:
+	of_node_put(dp);
+	return ret;
 }
 
 static void s2mpg1x_gpio_remove(struct platform_device *pdev)
 {
+	struct s2mpg1x_gpio *s2mpg1x_gpio = platform_get_drvdata(pdev);
+
+	of_node_put(pdev->dev.of_node);
+	pdev->dev.of_node = NULL;
+	if (s2mpg1x_gpio)
+		of_node_put(to_of_node(s2mpg1x_gpio->gc.fwnode));
 }
 
 static const struct platform_device_id s2mpg1x_gpio_id[] = {

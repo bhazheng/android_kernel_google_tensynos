@@ -366,22 +366,26 @@ static int samsung_pinmux_get_groups(struct pinctrl_dev *pctldev,
  * given a pin number that is local to a pin controller, find out the pin bank
  * and the register base of the pin bank.
  */
-static void pin_to_reg_bank(struct samsung_pinctrl_drv_data *drvdata,
+static int pin_to_reg_bank(struct samsung_pinctrl_drv_data *drvdata,
 			unsigned pin, void __iomem **reg, u32 *offset,
 			struct samsung_pin_bank **bank)
 {
 	struct samsung_pin_bank *b;
+	unsigned int i;
 
 	b = drvdata->pin_banks;
 
-	while ((pin >= b->pin_base) &&
-			((b->pin_base + b->nr_pins - 1) < pin))
-		b++;
+	for (i = 0; i < drvdata->nr_banks; i++, b++) {
+		if (pin >= b->pin_base && pin < b->pin_base + b->nr_pins) {
+			*reg = b->pctl_base + b->pctl_offset;
+			*offset = pin - b->pin_base;
+			if (bank)
+				*bank = b;
+			return 0;
+		}
+	}
 
-	*reg = b->pctl_base + b->pctl_offset;
-	*offset = pin - b->pin_base;
-	if (bank)
-		*bank = b;
+	return -EINVAL;
 }
 
 /* enable or disable a pinmux function */
@@ -401,8 +405,9 @@ static void samsung_pinmux_setup(struct pinctrl_dev *pctldev, unsigned selector,
 	func = &drvdata->pmx_functions[selector];
 	grp = &drvdata->pin_groups[group];
 
-	pin_to_reg_bank(drvdata, grp->pins[0] - drvdata->pin_base,
-			&reg, &pin_offset, &bank);
+	if (pin_to_reg_bank(drvdata, grp->pins[0] - drvdata->pin_base,
+			    &reg, &pin_offset, &bank))
+		return;
 	type = bank->type;
 	mask = (1 << type->fld_width[PINCFG_TYPE_FUNC]) - 1;
 	shift = pin_offset * type->fld_width[PINCFG_TYPE_FUNC];
@@ -453,8 +458,9 @@ static int samsung_pinconf_rw(struct pinctrl_dev *pctldev, unsigned int pin,
 	unsigned long flags;
 
 	drvdata = pinctrl_dev_get_drvdata(pctldev);
-	pin_to_reg_bank(drvdata, pin - drvdata->pin_base, &reg_base,
-					&pin_offset, &bank);
+	if (pin_to_reg_bank(drvdata, pin - drvdata->pin_base, &reg_base,
+			    &pin_offset, &bank))
+		return -EINVAL;
 	type = bank->type;
 
 	if (cfg_type >= PINCFG_TYPE_NUM || !type->fld_width[cfg_type])
@@ -467,6 +473,11 @@ static int samsung_pinconf_rw(struct pinctrl_dev *pctldev, unsigned int pin,
 
 	mask = (1 << width) - 1;
 	shift = pin_offset * width;
+	if (shift >= 32) {
+		/* Some banks have two config registers. */
+		shift -= 32;
+		reg_base += 4;
+	}
 	data = readl(reg_base + cfg_reg);
 
 	if (set) {
@@ -515,12 +526,17 @@ static int samsung_pinconf_group_set(struct pinctrl_dev *pctldev,
 	struct samsung_pinctrl_drv_data *drvdata;
 	const unsigned int *pins;
 	unsigned int cnt;
+	int ret;
 
 	drvdata = pinctrl_dev_get_drvdata(pctldev);
 	pins = drvdata->pin_groups[group].pins;
 
-	for (cnt = 0; cnt < drvdata->pin_groups[group].num_pins; cnt++)
-		samsung_pinconf_set(pctldev, pins[cnt], configs, num_configs);
+	for (cnt = 0; cnt < drvdata->pin_groups[group].num_pins; cnt++) {
+		ret = samsung_pinconf_set(pctldev, pins[cnt], configs,
+					  num_configs);
+		if (ret)
+			return ret;
+	}
 
 	return 0;
 }
@@ -534,15 +550,14 @@ static int samsung_pinconf_group_get(struct pinctrl_dev *pctldev,
 
 	drvdata = pinctrl_dev_get_drvdata(pctldev);
 	pins = drvdata->pin_groups[group].pins;
-	samsung_pinconf_get(pctldev, pins[0], config);
-	return 0;
+	return samsung_pinconf_get(pctldev, pins[0], config);
 }
 
 #ifdef CONFIG_DEBUG_FS
 /* GPIO register names */
 static char *gpio_regs[] = {"CON", "DAT", "PUD", "DRV", "CON_PDN", "PUD_PDN"};
 
-static void pin_to_reg_bank(struct samsung_pinctrl_drv_data *drvdata,
+static int pin_to_reg_bank(struct samsung_pinctrl_drv_data *drvdata,
 			unsigned int pin, void __iomem **reg, u32 *offset,
 			struct samsung_pin_bank **bank);
 
@@ -590,8 +605,9 @@ static void samsung_pinconf_dbg_show(struct pinctrl_dev *pctldev,
 	if (!drvdata->resume)
 		return;
 
-	pin_to_reg_bank(drvdata, pin - drvdata->pin_base, &reg_base,
-					&pin_offset, &bank);
+	if (pin_to_reg_bank(drvdata, pin - drvdata->pin_base, &reg_base,
+			    &pin_offset, &bank))
+		return;
 
 	raw_spin_lock_irqsave(&bank->slock, flags);
 
@@ -1006,7 +1022,8 @@ static int samsung_pinctrl_register(struct platform_device *pdev,
 	for (bank = 0; bank < drvdata->nr_banks; bank++) {
 		pin_bank = &drvdata->pin_banks[bank];
 		for (pin = 0; pin < pin_bank->nr_pins; pin++) {
-			sprintf(pin_names, "%s-%d", pin_bank->name, pin);
+			snprintf(pin_names, PIN_NAME_LENGTH, "%s-%d",
+				 pin_bank->name, pin);
 			pdesc = pindesc + pin_bank->pin_base + pin;
 			pdesc->name = pin_names;
 			pin_names += PIN_NAME_LENGTH;
@@ -1267,7 +1284,7 @@ static int samsung_pinctrl_probe(struct platform_device *pdev)
 
 	ret = platform_get_irq_optional(pdev, 0);
 	if (ret < 0 && ret != -ENXIO)
-		return ret;
+		goto err_put_banks;
 	if (ret > 0)
 		drvdata->irq = ret;
 
@@ -1459,12 +1476,15 @@ u32 exynos_eint_to_pin_num(int eint)
 	struct samsung_pin_bank *pbank;
 	int i, offset = 0;
 
+	if (list_empty(&drvdata_list))
+		return 0;
+
 	drvdata = list_first_entry(&drvdata_list,
 			struct samsung_pinctrl_drv_data, node);
 
 	for (i = 0; i < drvdata->nr_banks; i++) {
 		pbank = &drvdata->pin_banks[i];
-		if (!strncmp(pbank->name, "gpa0", strlen(pbank->name)))
+		if (!strcmp(pbank->name, "gpa0"))
 			break;
 
 		offset += pbank->nr_pins;
