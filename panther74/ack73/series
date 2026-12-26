@@ -213,3 +213,11 @@
 0192-iommu-samsung-keep-pre-probe-resources-on-the-provid.patch
 0193-soc-gs-handle-clock-deferral-and-limit-USB-wake-chan.patch
 0194-usb-xhci-exynos-scope-USB-notifications-and-hold-chi.patch
+
+# Phase 12. Panther boot and runtime fixes
+0195-arm64-dts-gs201-fix-GPS-and-Bluetooth-wake-pin-setup.patch
+0196-devfreq-gs-wait-for-each-memory-latency-monitor-befo.patch
+0197-nfc-st21nfc-serialize-PIDLE-sampling-and-state-chang.patch
+0198-google-use-typed-OF-properties-and-preserve-probe-de.patch
+0199-PCI-exynos-distinguish-optional-board-resources-from.patch
+0200-arm64-dts-gs201-match-debug-devices-to-available-har.patch

@@ -1,8 +1,19 @@
 # Panther ACK 7.4 Patch Series Catalog
 
-Total patches: **194** (`0001` to `0194`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
+Total patches: **200** (`0001` to `0200`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
 
 Apply order is defined by [series](series). The table below indexes every patch by subsystem category.
+
+## Panther boot and runtime fixes (6)
+
+| # | Patch | Commit Title | Files |
+|---:|---|---|---:|
+| 0195 | `0195-arm64-dts-gs201-fix-GPS-and-Bluetooth-wake-pin-setup.patch` | arm64: dts: gs201: fix GPS and Bluetooth wake pin setup | 2 |
+| 0196 | `0196-devfreq-gs-wait-for-each-memory-latency-monitor-befo.patch` | devfreq: gs: wait for each memory latency monitor before probe | 3 |
+| 0197 | `0197-nfc-st21nfc-serialize-PIDLE-sampling-and-state-chang.patch` | nfc: st21nfc: serialize PIDLE sampling and state changes | 1 |
+| 0198 | `0198-google-use-typed-OF-properties-and-preserve-probe-de.patch` | google: use typed OF properties and preserve probe deferral | 5 |
+| 0199 | `0199-PCI-exynos-distinguish-optional-board-resources-from.patch` | PCI: exynos: distinguish optional board resources from setup failures | 1 |
+| 0200 | `0200-arm64-dts-gs201-match-debug-devices-to-available-har.patch` | arm64: dts: gs201: match debug devices to available hardware | 2 |
 
 ## Pass 4 (12)
 
