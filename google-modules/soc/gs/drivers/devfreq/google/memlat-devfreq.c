@@ -13,6 +13,7 @@
 
 #include <linux/mod_devicetable.h>
 #include <linux/of.h>
+#include <linux/srcu.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <soc/google/cal-if.h>
@@ -29,7 +30,7 @@
 static struct device  *memlat_dev_array[CONFIG_VH_SCHED_MAX_CPU_NR];
 static struct exynos_pm_qos_request *memlat_cpu_qos_array[CONFIG_VH_SCHED_MAX_CPU_NR];
 static int memlat_cpuidle_state_aware[CONFIG_VH_SCHED_MAX_CPU_NR];
-static spinlock_t memlat_cpu_lock;
+DEFINE_STATIC_SRCU(memlat_srcu);
 
 struct device **get_memlat_dev_array(void)
 {
@@ -48,6 +49,25 @@ int *get_memlat_cpuidle_state_aware(void)
 	return memlat_cpuidle_state_aware;
 }
 EXPORT_SYMBOL_GPL(get_memlat_cpuidle_state_aware);
+
+/* A vote can sleep. Keep the request alive until the update completes. */
+void memlat_vote_idle(unsigned int cpu, unsigned int freq)
+{
+	struct exynos_pm_qos_request *req;
+	int idx;
+
+	if (cpu >= ARRAY_SIZE(memlat_cpu_qos_array))
+		return;
+
+	idx = srcu_read_lock(&memlat_srcu);
+	req = smp_load_acquire(&memlat_cpu_qos_array[cpu]);
+	if (req) {
+		exynos_pm_qos_update_request(req, freq);
+		trace_clock_set_rate(dev_name(memlat_dev_array[cpu]), freq, cpu);
+	}
+	srcu_read_unlock(&memlat_srcu, idx);
+}
+EXPORT_SYMBOL_GPL(memlat_vote_idle);
 
 static int gs_memlat_devfreq_target(struct device *parent,
 				    unsigned long *target_freq, u32 flags)
@@ -139,7 +159,7 @@ static ssize_t memlat_cpuidle_state_aware_show(struct device *dev,
 			container_of(parent, struct platform_device, dev);
 	struct exynos_devfreq_data *data = platform_get_drvdata(pdev);
 
-	count += sysfs_emit_at(buf, count, "%d\n", memlat_cpuidle_state_aware[data->cpu]);
+	count += sysfs_emit_at(buf, count, "%d\n", READ_ONCE(memlat_cpuidle_state_aware[data->cpu]));
 
 	return count;
 }
@@ -154,9 +174,14 @@ static ssize_t memlat_cpuidle_state_aware_store(struct device *dev,
 			container_of(parent, struct platform_device, dev);
 	struct exynos_devfreq_data *data = platform_get_drvdata(pdev);
 
-	ret = kstrtoint(buf, 10, &memlat_cpuidle_state_aware[data->cpu]);
+	int mode;
+
+	ret = kstrtoint(buf, 10, &mode);
 	if (ret)
 		return ret;
+	if (mode < NO_MEMLAT_CPUIDLE_STATE_AWARE || mode > DEEP_MEMLAT_CPUIDLE_STATE_AWARE)
+		return -EINVAL;
+	WRITE_ONCE(memlat_cpuidle_state_aware[data->cpu], mode);
 
 	return count;
 }
@@ -185,6 +210,8 @@ static int exynos_devfreq_parse_dt(struct device_node *np,
 		return -ENODEV;
 	if (of_property_read_u32(np, "cpu", &data->cpu))
 		return -ENODEV;
+	if (data->cpu >= ARRAY_SIZE(memlat_cpu_qos_array) || data->cpu >= nr_cpu_ids)
+		return -EINVAL;
 
 #if IS_ENABLED(CONFIG_ECT)
 	if (of_property_read_string(np, "devfreq_domain_name",
@@ -270,7 +297,6 @@ static int gs_memlat_devfreq_probe(struct platform_device *pdev)
 	data->dev = &pdev->dev;
 
 	mutex_init(&data->lock);
-	spin_lock_init(&memlat_cpu_lock);
 
 	/* parsing devfreq dts data for exynos */
 	ret = exynos_devfreq_parse_dt(data->dev->of_node, data);
@@ -313,8 +339,8 @@ static int gs_memlat_devfreq_probe(struct platform_device *pdev)
 	exynos_pm_qos_add_request(&data->sys_pm_qos_min,
 				  (int)data->pm_qos_class,
 				  data->min_freq);
-	memlat_cpu_qos_array[data->cpu] = &data->sys_pm_qos_min;
 	memlat_dev_array[data->cpu] = data->dev;
+	smp_store_release(&memlat_cpu_qos_array[data->cpu], &data->sys_pm_qos_min);
 
 	ret = sysfs_create_file(&data->devfreq->dev.kobj,
 				&dev_attr_scaling_devfreq_min.attr);
@@ -334,8 +360,8 @@ static int gs_memlat_devfreq_probe(struct platform_device *pdev)
 
 err_devfreq:
 	platform_set_drvdata(pdev, NULL);
-	dev_pm_opp_remove_all_dynamic(data->dev);
 err_init_table:
+	dev_pm_opp_remove_all_dynamic(data->dev);
 	kfree(data->devfreq_profile.freq_table);
 err_freqtable:
 err_parse_dt:
@@ -352,9 +378,17 @@ static void gs_memlat_devfreq_remove(struct platform_device *pdev)
 	sysfs_remove_file(&data->devfreq->dev.kobj,
 			  &dev_attr_scaling_devfreq_min.attr);
 
-	exynos_pm_qos_remove_request(&data->sys_pm_qos_min);
+	sysfs_remove_file(&data->devfreq->dev.kobj,
+			  &dev_attr_memlat_cpuidle_state_aware.attr);
+	WRITE_ONCE(memlat_cpuidle_state_aware[data->cpu], 0);
+	WRITE_ONCE(memlat_cpu_qos_array[data->cpu], NULL);
+	synchronize_srcu(&memlat_srcu);
+	memlat_dev_array[data->cpu] = NULL;
 
 	devfreq_remove_device(data->devfreq);
+	exynos_pm_qos_remove_request(&data->sys_pm_qos_min);
+	dev_pm_opp_remove_all_dynamic(data->dev);
+	kfree(data->devfreq_profile.freq_table);
 	platform_set_drvdata(pdev, NULL);
 	mutex_destroy(&data->lock);
 	kfree(data);
