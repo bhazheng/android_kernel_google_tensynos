@@ -439,6 +439,7 @@ static int snd_aoc_pcm_close(struct snd_soc_component *component,
 	int err;
 
 	pr_debug("%s: name %s substream %p", __func__, rtd->dai_link->name, substream);
+	free_aoc_audio_service(rtd->dai_link->name, alsa_stream->dev);
 	cancel_work_sync(&alsa_stream->free_aoc_service_work);
 	aoc_timer_stop_sync(alsa_stream);
 	atomic_set(&alsa_stream->cancel_work_active, 1);
@@ -449,16 +450,12 @@ static int snd_aoc_pcm_close(struct snd_soc_component *component,
 	}
 	atomic_set(&alsa_stream->cancel_work_active, 0);
 
-	if (mutex_lock_interruptible(&chip->audio_mutex)) {
-		pr_err("ERR: interrupted while waiting for lock\n");
-		return -EINTR;
-	}
+	mutex_lock(&chip->audio_mutex);
 
 	runtime = substream->runtime;
 	alsa_stream = runtime->private_data;
 
 	pr_debug("alsa pcm close\n");
-	free_aoc_audio_service(rtd->dai_link->name, alsa_stream->dev);
 	alsa_stream->dev = NULL;
 	/*
 	* Call stop if it's still running. This happens when app

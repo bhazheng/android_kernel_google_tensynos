@@ -312,6 +312,7 @@ static int aoc_compr_playback_open(struct snd_compr_stream *cstream)
 	struct aoc_alsa_stream *alsa_stream = NULL;
 	struct aoc_service_dev *dev = NULL;
 	struct aoc_service_dev *dev_eof = NULL;
+	bool assigned = false;
 	int idx;
 	int err;
 
@@ -370,6 +371,7 @@ static int aoc_compr_playback_open(struct snd_compr_stream *cstream)
 	runtime->private_data = alsa_stream;
 	chip->alsa_stream[idx] = alsa_stream;
 	chip->opened |= (1 << idx);
+	assigned = true;
 	alsa_stream->open = 1;
 	alsa_stream->draining = 0; // set to 1 when partial drain
 
@@ -395,15 +397,16 @@ static int aoc_compr_playback_open(struct snd_compr_stream *cstream)
 
 	return 0;
 out:
-	kfree(alsa_stream);
-	if (dev) {
+	if (dev)
 		free_aoc_audio_service(rtd->dai_link->name, dev);
+	if (dev_eof)
 		free_aoc_audio_service(AOC_COMPR_OFFLOAD_EOF_SERVICE, dev_eof);
-		dev = NULL;
-		dev_eof = NULL;
+	if (assigned) {
+		runtime->private_data = NULL;
+		chip->alsa_stream[idx] = NULL;
+		chip->opened &= ~(1 << idx);
 	}
-	chip->alsa_stream[idx] = NULL;
-	chip->opened &= ~(1 << idx);
+	kfree(alsa_stream);
 	mutex_unlock(&chip->audio_mutex);
 
 	pr_err("pcm open err=%d\n", err);
@@ -424,10 +427,7 @@ static int aoc_compr_playback_free(struct snd_compr_stream *cstream)
 	aoc_timer_stop_sync(alsa_stream);
 
 	cancel_work_sync(&alsa_stream->free_aoc_service_work);
-	if (mutex_lock_interruptible(&chip->audio_mutex)) {
-		pr_err("ERR: interrupted while waiting for lock\n");
-		return -EINTR;
-	}
+	mutex_lock(&chip->audio_mutex);
 	chip->compr_offload_stream = NULL;
 
 	pr_notice("alsa compr offload close\n");
@@ -458,6 +458,8 @@ static int aoc_compr_playback_free(struct snd_compr_stream *cstream)
 	 * TODO: no such operation for compress offload
 	 */
 	chip->opened &= ~(1 << alsa_stream->idx);
+	kfree(runtime->buffer);
+	runtime->buffer = NULL;
 	kfree(alsa_stream);
 
 	mutex_unlock(&chip->audio_mutex);
@@ -505,6 +507,7 @@ static int aoc_compr_trigger(struct snd_soc_component *component, struct snd_com
 		err = aoc_compr_offload_setup(alsa_stream, alsa_stream->compr_offload_codec);
 		if (err < 0) {
 			pr_err("ERR:%d decoder setup fail\n", err);
+			aoc_timer_stop(alsa_stream);
 			goto out;
 		}
 
@@ -513,6 +516,7 @@ static int aoc_compr_trigger(struct snd_soc_component *component, struct snd_com
 			alsa_stream->running = 1;
 		} else {
 			pr_err(" Failed to START alsa device (%d)\n", err);
+			aoc_timer_stop(alsa_stream);
 		}
 		break;
 
@@ -811,7 +815,11 @@ static int aoc_compr_set_params(struct snd_soc_component *component,
 		 params->buffer.fragment_size, params->buffer.fragments);
 
 	/* DRAM compr offload buffer size in runtime */
-	buffer_size = params->buffer.fragment_size * params->buffer.fragments;
+	if (check_mul_overflow(params->buffer.fragment_size,
+			       params->buffer.fragments, &buffer_size)) {
+		pr_err("ERR: compress offload buffer size overflow\n");
+		return -EINVAL;
+	}
 
 	pr_debug("%s buffer size: %d\n", __func__, buffer_size);
 
@@ -822,11 +830,6 @@ static int aoc_compr_set_params(struct snd_soc_component *component,
 		pr_err("ERR: not enough memory allocated for compress offload\n");
 		return -ENOMEM;
 	}
-
-	runtime->buffer = temp_data_buf;
-	alsa_stream->buffer_size = buffer_size;
-	alsa_stream->period_size = params->buffer.fragment_size;
-	alsa_stream->params_rate = params->codec.sample_rate;
 
 	/* TODO: need to double check on the AoC decoder requirements */
 	alsa_stream->channels  =  params->codec.ch_out;
@@ -842,8 +845,15 @@ static int aoc_compr_set_params(struct snd_soc_component *component,
 #endif
 	if (alsa_stream->compr_offload_codec == AUDIO_OUTPUT_DECODER_UNKNOWN) {
 		pr_err("ERR: unsupport codec %x\n", params->codec.id);
+		kfree(temp_data_buf);
 		return -EINVAL;
 	}
+
+	kfree(runtime->buffer);
+	runtime->buffer = temp_data_buf;
+	alsa_stream->buffer_size = buffer_size;
+	alsa_stream->period_size = params->buffer.fragment_size;
+	alsa_stream->params_rate = params->codec.sample_rate;
 	/* TODO: send the codec info to AoC ? */
 
 	return 0;

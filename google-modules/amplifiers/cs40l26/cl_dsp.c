@@ -137,6 +137,7 @@ static struct cl_dsp_coeff_desc *cl_dsp_get_coeff(struct cl_dsp *dsp, const char
 {
 	struct cl_dsp_coeff_desc *coeff_desc;
 	unsigned int mem_region_prefix;
+	bool found = false;
 
 	if (!dsp)
 		return ERR_PTR(-EPERM);
@@ -159,8 +160,12 @@ static struct cl_dsp_coeff_desc *cl_dsp_get_coeff(struct cl_dsp *dsp, const char
 					coeff_name, block_type);
 			return ERR_PTR(-EINVAL);
 		}
+		found = true;
 		break;
 	}
+
+	if (!found)
+		return ERR_PTR(-ENOENT);
 
 	/* verify register found in expected region */
 	switch (block_type) {
@@ -297,6 +302,7 @@ static int cl_dsp_read_wt(struct cl_dsp *dsp, int pos, int size)
 	int i, ret;
 
 	for (i = 0; i < ARRAY_SIZE(dsp->wt_desc->owt.waves); i++, entry++) {
+		word = 0;
 		ret = cl_dsp_memchunk_read(dsp, &ch, 16, &entry->flags);
 		if (ret)
 			return ret;
@@ -410,17 +416,11 @@ static int cl_dsp_coeff_header_parse(struct cl_dsp *dsp,
 static void cl_dsp_coeff_handle_info_text(struct cl_dsp *dsp, const u8 *data,
 		u32 len)
 {
-	char *info_str;
-
-	info_str = kzalloc(len, GFP_KERNEL);
-	if (!info_str)
+	if (!data || !len)
 		return;
 
-	memcpy(info_str, data, len);
-
-	dev_dbg(dsp->dev, "WMDR Info: %s\n", info_str);
-
-	kfree(info_str);
+	dev_dbg(dsp->dev, "WMDR Info: %.*s\n",
+		(int)min_t(u32, len, INT_MAX), data);
 }
 
 static int cl_dsp_wavetable_check(struct cl_dsp *dsp, const struct firmware *fw,
@@ -490,6 +490,9 @@ int cl_dsp_coeff_file_parse(struct cl_dsp *dsp, const struct firmware *fw)
 	if (!dsp)
 		return -EPERM;
 
+	if (!fw || fw->size < CL_DSP_COEFF_FILE_HEADER_SIZE)
+		return -EINVAL;
+
 	dev = dsp->dev;
 
 	*wt_date = '\0';
@@ -506,11 +509,30 @@ int cl_dsp_coeff_file_parse(struct cl_dsp *dsp, const struct firmware *fw)
 		return ret;
 
 	while (pos < fw->size) {
+		u32 aligned_len;
+
+		if (fw->size - pos < CL_DSP_COEFF_DBLK_HEADER_SIZE) {
+			dev_err(dev, "Truncated coefficient block header\n");
+			return -EINVAL;
+		}
 		memcpy(data_block.header.data, &fw->data[pos],
 				CL_DSP_COEFF_DBLK_HEADER_SIZE);
 		pos += CL_DSP_COEFF_DBLK_HEADER_SIZE;
 
 		data_len = data_block.header.data_len;
+		if (data_len > U32_MAX - 3 ||
+		    fw->size - pos < data_len) {
+			dev_err(dev, "Invalid coefficient block length: %u\n",
+				data_len);
+			return -EINVAL;
+		}
+		aligned_len = (data_len + 3) & ~CL_DSP_ALIGN;
+		if (fw->size - pos < aligned_len) {
+			dev_err(dev, "Truncated coefficient block payload: %u\n",
+				data_len);
+			return -EINVAL;
+		}
+
 		data_block.payload = kvmalloc(data_len, GFP_KERNEL);
 		if (!data_block.payload)
 			return -ENOMEM;
@@ -550,7 +572,8 @@ int cl_dsp_coeff_file_parse(struct cl_dsp *dsp, const struct firmware *fw)
 				goto err_free;
 			}
 
-			wt_found = (algo_id == (dsp->wt_desc->id & 0xFFFF));
+			wt_found = dsp->wt_desc &&
+				   (algo_id == (dsp->wt_desc->id & 0xFFFF));
 		}
 
 		switch (data_block.header.block_type) {
@@ -633,12 +656,12 @@ int cl_dsp_coeff_file_parse(struct cl_dsp *dsp, const struct firmware *fw)
 		}
 
 		/* Blocks are word-aligned */
-		pos += (data_len + 3) & ~CL_DSP_ALIGN;
+		pos += aligned_len;
 
 		kvfree(data_block.payload);
 	}
 
-	if (wt_found) {
+	if (wt_found && dsp->wt_desc) {
 		if (*wt_date != '\0')
 			strscpy(dsp->wt_desc->wt_date, wt_date,
 					CL_DSP_WMDR_DATE_LEN);
@@ -685,7 +708,7 @@ static int cl_dsp_algo_parse(struct cl_dsp *dsp, const unsigned char *data)
 	}
 	algo_name_len = (u8) (val & CL_DSP_BYTE_MASK);
 
-	algo_name = kzalloc(algo_name_len, GFP_KERNEL);
+	algo_name = kzalloc((size_t)algo_name_len + 1, GFP_KERNEL);
 	if (!algo_name)
 		return -ENOMEM;
 
@@ -750,10 +773,21 @@ static int cl_dsp_algo_parse(struct cl_dsp *dsp, const unsigned char *data)
 		}
 
 		coeff_desc->parent_id = algo_id;
-		coeff_desc->parent_name = algo_name;
+		coeff_desc->parent_name = devm_kstrdup(dsp->dev, algo_name,
+						       GFP_KERNEL);
+		if (!coeff_desc->parent_name) {
+			ret = -ENOMEM;
+			goto err_free;
+		}
 		coeff_desc->block_offset = block_offset;
 		coeff_desc->block_type = block_type;
 
+		if (*(data + pos) >= CL_DSP_COEFF_NAME_LEN_MAX) {
+			dev_err(dsp->dev, "Coefficient name too long: %u\n",
+				*(data + pos));
+			ret = -EINVAL;
+			goto err_free;
+		}
 		memcpy(coeff_desc->name, data + pos + 1, *(data + pos));
 		coeff_desc->name[*(data + pos)] = '\0';
 
@@ -761,7 +795,7 @@ static int cl_dsp_algo_parse(struct cl_dsp *dsp, const unsigned char *data)
 				CL_DSP_COEFF_NAME_LEN_SIZE, &coeff_name_len);
 		if (ret) {
 			dev_err(dsp->dev, "Failed to read data\n");
-			return ret;
+			goto err_free;
 		}
 		pos += CL_DSP_WORD_ALIGN(coeff_name_len);
 
@@ -770,7 +804,7 @@ static int cl_dsp_algo_parse(struct cl_dsp *dsp, const unsigned char *data)
 				&coeff_fullname_len);
 		if (ret) {
 			dev_err(dsp->dev, "Failed to read data\n");
-			return ret;
+			goto err_free;
 		}
 		pos += CL_DSP_WORD_ALIGN(coeff_fullname_len);
 
@@ -779,7 +813,7 @@ static int cl_dsp_algo_parse(struct cl_dsp *dsp, const unsigned char *data)
 
 		if (ret) {
 			dev_err(dsp->dev, "Failed to read data\n");
-			return ret;
+			goto err_free;
 		}
 		pos += CL_DSP_WORD_ALIGN(coeff_desc_len);
 
@@ -787,7 +821,7 @@ static int cl_dsp_algo_parse(struct cl_dsp *dsp, const unsigned char *data)
 				CL_DSP_COEFF_FLAGS_SIZE, &coeff_flags);
 		if (ret) {
 			dev_err(dsp->dev, "Failed to read data\n");
-			return ret;
+			goto err_free;
 		}
 		pos += CL_DSP_COEFF_FLAGS_SIZE;
 
@@ -795,7 +829,7 @@ static int cl_dsp_algo_parse(struct cl_dsp *dsp, const unsigned char *data)
 				&coeff_len);
 		if (ret) {
 			dev_err(dsp->dev, "Failed to read data\n");
-			return ret;
+			goto err_free;
 		}
 		pos += CL_DSP_COEFF_LEN_SIZE;
 
@@ -1041,18 +1075,11 @@ static int cl_dsp_header_parse(struct cl_dsp *dsp,
 static void cl_dsp_handle_info_text(struct cl_dsp *dsp,
 		const u8 *data, u32 len)
 {
-	char *info_str;
-
-	info_str = kzalloc(len, GFP_KERNEL);
-	if (!info_str)
-		/* info block is empty or memory not allocated */
+	if (!data || !len)
 		return;
 
-	memcpy(info_str, data, len);
-
-	dev_info(dsp->dev, "WMFW Info: %s\n", info_str);
-
-	kfree(info_str);
+	dev_info(dsp->dev, "WMFW Info: %.*s\n",
+		 (int)min_t(u32, len, INT_MAX), data);
 }
 
 int cl_dsp_firmware_parse(struct cl_dsp *dsp, const struct firmware *fw,
@@ -1066,6 +1093,9 @@ int cl_dsp_firmware_parse(struct cl_dsp *dsp, const struct firmware *fw,
 
 	if (!dsp)
 		return -EPERM;
+
+	if (!fw || fw->size < CL_DSP_FW_FILE_HEADER_SIZE)
+		return -EINVAL;
 
 	dev = dsp->dev;
 
@@ -1081,15 +1111,35 @@ int cl_dsp_firmware_parse(struct cl_dsp *dsp, const struct firmware *fw,
 	}
 
 	while (pos < fw->size) {
+		u32 data_len, aligned_len;
+
+		if (fw->size - pos < CL_DSP_DBLK_HEADER_SIZE) {
+			dev_err(dev, "Truncated firmware block header\n");
+			return -EINVAL;
+		}
 		memcpy(data_block.header.data, &fw->data[pos],
 				CL_DSP_DBLK_HEADER_SIZE);
 
 		pos += CL_DSP_DBLK_HEADER_SIZE;
 
-		data_block.payload =
-			kvmalloc(data_block.header.data_len, GFP_KERNEL);
-		memcpy(data_block.payload, &fw->data[pos],
-				data_block.header.data_len);
+		data_len = data_block.header.data_len;
+		if (data_len > U32_MAX - 3 || fw->size - pos < data_len) {
+			dev_err(dev, "Invalid firmware block length: %u\n",
+				data_len);
+			return -EINVAL;
+		}
+		aligned_len = (data_len + 3) & ~CL_DSP_ALIGN;
+		if (fw->size - pos < aligned_len) {
+			dev_err(dev, "Truncated firmware block payload: %u\n",
+				data_len);
+			return -EINVAL;
+		}
+
+		data_block.payload = kvmalloc(data_len, GFP_KERNEL);
+		if (!data_block.payload)
+			return -ENOMEM;
+
+		memcpy(data_block.payload, &fw->data[pos], data_len);
 
 		switch (data_block.header.block_type) {
 		case CL_DSP_WMFW_INFO_TYPE:
@@ -1148,7 +1198,7 @@ int cl_dsp_firmware_parse(struct cl_dsp *dsp, const struct firmware *fw,
 		}
 
 		/* Blocks are word-aligned */
-		pos += (data_block.header.data_len + 3) & ~CL_DSP_ALIGN;
+		pos += aligned_len;
 
 		kvfree(data_block.payload);
 	}
@@ -1177,9 +1227,9 @@ int cl_dsp_wavetable_create(struct cl_dsp *dsp, unsigned int id,
 		return -ENOMEM;
 
 	wt_desc->id = id;
-	strscpy(wt_desc->wt_name_xm, wt_name_xm, strlen(wt_name_xm) + 1);
-	strscpy(wt_desc->wt_name_ym, wt_name_ym, strlen(wt_name_ym) + 1);
-	strscpy(wt_desc->wt_file, wt_file, strlen(wt_file) + 1);
+	strscpy(wt_desc->wt_name_xm, wt_name_xm, sizeof(wt_desc->wt_name_xm));
+	strscpy(wt_desc->wt_name_ym, wt_name_ym, sizeof(wt_desc->wt_name_ym));
+	strscpy(wt_desc->wt_file, wt_file, sizeof(wt_desc->wt_file));
 
 	dsp->wt_desc = wt_desc;
 

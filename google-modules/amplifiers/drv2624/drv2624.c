@@ -229,9 +229,12 @@ static int drv2624_get_mode(struct drv2624_data *drv2624)
 	return drv2624_reg_read(drv2624, DRV2624_REG_MODE) & WORKMODE_MASK;
 }
 
+static DEFINE_SPINLOCK(drv2624_work_mode_lock);
+
 static int drv2624_stop(struct drv2624_data *drv2624)
 {
 	int nResult = 0, mode = 0;
+	unsigned long flags;
 
 	nResult = drv2624_reg_read(drv2624, DRV2624_REG_MODE);
 	if (nResult < 0)
@@ -248,7 +251,9 @@ static int drv2624_stop(struct drv2624_data *drv2624)
 		dev_dbg(drv2624->dev, "%s\n", __func__);
 		drv2624_disable_irq(drv2624);
 		nResult = drv2624_set_go_bit(drv2624, STOP);
+		spin_lock_irqsave(&drv2624_work_mode_lock, flags);
 		drv2624->work_mode = WORK_IDLE;
+		spin_unlock_irqrestore(&drv2624_work_mode_lock, flags);
 		drv2624->vibrator_playing = false;
 		pm_relax(drv2624->dev);
 	}
@@ -290,8 +295,12 @@ static void drv2624_haptics_work(struct work_struct *work)
 		drv2624_disable_irq(drv2624);
 		pm_relax(drv2624->dev);
 	} else {
+		unsigned long flags;
+
 		drv2624->led_dev.brightness = LED_FULL;
+		spin_lock_irqsave(&drv2624_work_mode_lock, flags);
 		drv2624->work_mode |= WORK_VIBRATOR;
+		spin_unlock_irqrestore(&drv2624_work_mode_lock, flags);
 	}
 
 	mutex_unlock(&drv2624->lock);
@@ -316,14 +325,20 @@ static void vibrator_work_routine(struct work_struct *work)
 	    container_of(work, struct drv2624_data, vibrator_work);
 	unsigned char mode = MODE_RTP;
 	unsigned char status;
+	unsigned char work_mode;
+	unsigned long flags;
 	int ret = 0;
 
 	mutex_lock(&drv2624->lock);
 
-	dev_dbg(drv2624->dev, "%s, afer mnWorkMode=0x%x\n",
-		__func__, drv2624->work_mode);
+	spin_lock_irqsave(&drv2624_work_mode_lock, flags);
+	work_mode = drv2624->work_mode;
+	spin_unlock_irqrestore(&drv2624_work_mode_lock, flags);
 
-	if (drv2624->work_mode & WORK_IRQ) {
+	dev_dbg(drv2624->dev, "%s, afer mnWorkMode=0x%x\n",
+		__func__, work_mode);
+
+	if (work_mode & WORK_IRQ) {
 		ret = drv2624_reg_read(drv2624, DRV2624_REG_STATUS);
 		if (ret >= 0)
 			drv2624->int_status = ret;
@@ -379,7 +394,7 @@ static void vibrator_work_routine(struct work_struct *work)
 							     DRV2624_REG_CAL_BEMF);
 					drv2624->auto_cal_result.cal_gain =
 					    drv2624_reg_read(drv2624,
-							     DRV2624_REG_CAL_COMP)
+							     DRV2624_REG_LOOP_CONTROL)
 					    & BEMFGAIN_MASK;
 					dev_dbg(drv2624->dev,
 						"AutoCal : Comp=0x%x, Bemf=0x%x, Gain=0x%x\n",
@@ -418,12 +433,17 @@ static void vibrator_work_routine(struct work_struct *work)
 			pm_relax(drv2624->dev);
 		}
 
+		spin_lock_irqsave(&drv2624_work_mode_lock, flags);
 		drv2624->work_mode &= ~WORK_IRQ;
+		work_mode = drv2624->work_mode;
+		spin_unlock_irqrestore(&drv2624_work_mode_lock, flags);
 	}
 
-	if (drv2624->work_mode & WORK_VIBRATOR) {
+	if (work_mode & WORK_VIBRATOR) {
 		drv2624_stop(drv2624);
+		spin_lock_irqsave(&drv2624_work_mode_lock, flags);
 		drv2624->work_mode &= ~WORK_VIBRATOR;
+		spin_unlock_irqrestore(&drv2624_work_mode_lock, flags);
 	}
 err:
 
@@ -517,9 +537,9 @@ static void drv2624_firmware_load(const struct firmware *fw, void *context)
 	if (fw) {
 		buffer = fw->data;
 		size = fw->size;
-		if (size > 1024) {
+		if (size < sizeof(struct drv2624_fw_header) || size > 1024) {
 			dev_err(drv2624->dev,
-				"%s, ERROR!! firmware size %d too big\n",
+				"%s, ERROR!! invalid firmware size %d\n",
 				__func__, size);
 		} else {
 			memcpy(&drv2624->fw_header, buffer,
@@ -733,8 +753,11 @@ static void dev_init_platform_data(struct drv2624_data *drv2624)
 static irqreturn_t drv2624_irq_handler(int irq, void *dev_id)
 {
 	struct drv2624_data *drv2624 = (struct drv2624_data *)dev_id;
+	unsigned long flags;
 
+	spin_lock_irqsave(&drv2624_work_mode_lock, flags);
 	drv2624->work_mode |= WORK_IRQ;
+	spin_unlock_irqrestore(&drv2624_work_mode_lock, flags);
 
 	schedule_work(&drv2624->vibrator_work);
 
@@ -1741,10 +1764,17 @@ static int drv2624_i2c_probe(struct i2c_client *client)
 	if ((drv2624->device_id & 0xf0) != DRV2624_ID) {
 		dev_err(drv2624->dev, "%s, device_id(0x%x) fail\n",
 			__func__, drv2624->device_id);
+		err = -ENODEV;
 		goto drv2624_i2c_probe_err;
 	}
 
 	dev_init_platform_data(drv2624);
+
+	drv2624_plat_data = drv2624;
+
+	err = haptics_init(drv2624);
+	if (err)
+		goto drv2624_i2c_probe_err;
 
 	if (gpio_is_valid(drv2624->plat_data.gpio_int)) {
 		err = devm_gpio_request_one(&client->dev,
@@ -1754,7 +1784,7 @@ static int drv2624_i2c_probe(struct i2c_client *client)
 			dev_err(drv2624->dev,
 				"%s: GPIO %d request INT error\n",
 				__func__, drv2624->plat_data.gpio_int);
-			goto drv2624_i2c_probe_err;
+			goto drv2624_i2c_probe_err_led;
 		}
 
 		gpio_direction_input(drv2624->plat_data.gpio_int);
@@ -1764,25 +1794,21 @@ static int drv2624_i2c_probe(struct i2c_client *client)
 
 		err = devm_request_threaded_irq(&client->dev, drv2624->irq,
 						drv2624_irq_handler, NULL,
-						IRQF_TRIGGER_FALLING,
+						IRQF_TRIGGER_FALLING |
+						IRQF_NO_AUTOEN,
 						client->name, drv2624);
 
 		if (err < 0) {
 			dev_err(drv2624->dev, "request_irq failed, %d\n", err);
-			goto drv2624_i2c_probe_err;
+			goto drv2624_i2c_probe_err_led;
 		}
-		drv2624_disable_irq(drv2624);
+		drv2624_reg_write(drv2624,
+				  DRV2624_REG_INT_ENABLE, INT_MASK_ALL);
 	}
-
-	drv2624_plat_data = drv2624;
-
-	err = haptics_init(drv2624);
-	if (err)
-		goto drv2624_i2c_probe_err;
 
 	err = sysfs_create_group(&drv2624->dev->kobj, &drv2624_fs_attr_group);
 	if (err)
-		goto drv2624_i2c_probe_err;
+		goto drv2624_i2c_probe_err_irq;
 
 	request_firmware_nowait(THIS_MODULE, FW_ACTION_UEVENT, "drv2624.bin",
 				&client->dev, GFP_KERNEL, drv2624,
@@ -1792,6 +1818,11 @@ static int drv2624_i2c_probe(struct i2c_client *client)
 
 	return 0;
 
+drv2624_i2c_probe_err_irq:
+	if (drv2624->irq)
+		devm_free_irq(&client->dev, drv2624->irq, drv2624);
+drv2624_i2c_probe_err_led:
+	led_classdev_unregister(&drv2624->led_dev);
 drv2624_i2c_probe_err:
 
 	dev_err(drv2624->dev, "%s failed, err=%d\n", __func__, err);
@@ -1802,8 +1833,12 @@ static void drv2624_i2c_remove(struct i2c_client *client)
 {
 	struct drv2624_data *drv2624 = i2c_get_clientdata(client);
 
+	if (drv2624->irq)
+		devm_free_irq(&client->dev, drv2624->irq, drv2624);
+
 	cancel_work_sync(&drv2624->vibrator_work);
 	cancel_work_sync(&drv2624->work);
+	cancel_work_sync(&drv2624->stop_work);
 
 	led_classdev_unregister(&drv2624->led_dev);
 	sysfs_remove_group (&drv2624->dev->kobj, &drv2624_fs_attr_group);

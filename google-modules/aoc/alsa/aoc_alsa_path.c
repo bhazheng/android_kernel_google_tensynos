@@ -1983,7 +1983,7 @@ const struct snd_soc_dapm_widget aoc_widget[] = {
 	/* BE */
 	SND_SOC_DAPM_AIF_OUT("I2S_0_RX", "I2S_0_RX", 0, SND_SOC_NOPM, 0, 0),
 	SND_SOC_DAPM_AIF_OUT("I2S_1_RX", "I2S_1_RX", 0, SND_SOC_NOPM, 0, 0),
-	SND_SOC_DAPM_AIF_OUT("I2S_2_RX", "I2S_1_RX", 0, SND_SOC_NOPM, 0, 0),
+	SND_SOC_DAPM_AIF_OUT("I2S_2_RX", "I2S_2_RX", 0, SND_SOC_NOPM, 0, 0),
 	SND_SOC_DAPM_AIF_OUT("TDM_0_RX", "TDM_0_RX", 0, SND_SOC_NOPM, 0, 0),
 	SND_SOC_DAPM_AIF_OUT("TDM_1_RX", "TDM_1_RX", 0, SND_SOC_NOPM, 0, 0),
 	SND_SOC_DAPM_AIF_OUT("BT_RX", "BT_RX", 0, SND_SOC_NOPM, 0, 0),
@@ -2397,7 +2397,7 @@ static int aoc_cmp_probe(struct snd_soc_component *comp)
 	snd_soc_dapm_ignore_suspend(dapm, "HW_SINK");
 	snd_soc_dapm_ignore_suspend(dapm, "HW_SOURCE");
 err:
-	return 0;
+	return ret;
 }
 
 static const struct snd_soc_component_driver aoc_component = {

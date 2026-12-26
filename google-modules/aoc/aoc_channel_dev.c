@@ -8,6 +8,7 @@
 #define pr_fmt(fmt) "aoc_chan: " fmt
 
 #include <linux/fs.h>
+#include <linux/idr.h>
 #include <linux/kref.h>
 #include <linux/kthread.h>
 #include <linux/list.h>
@@ -28,7 +29,7 @@
 
 static int aocc_major = -1;
 static int aocc_major_dev;
-static unsigned int aocc_next_minor; /* protected by aocc_devices_lock */
+static DEFINE_IDA(aocc_minor_ida);
 static struct class *aocc_class;
 static long received_msg_count = 0;
 static long sent_msg_count = 0;
@@ -44,6 +45,7 @@ struct chan_prvdata {
 struct aocc_device_entry {
 	struct device *aocc_device;
 	struct aoc_service_dev *service;
+	int minor;
 	struct list_head list;
 	struct kref refcount;
 	int sh_mem_doorbell_count;
@@ -378,6 +380,7 @@ static char *aocc_devnode(const struct device *dev, umode_t *mode)
 static int create_character_device(struct aoc_service_dev *dev)
 {
 	int rc = 0;
+	int minor;
 	struct aocc_device_entry *new_entry;
 
 	new_entry = kmalloc(sizeof(*new_entry), GFP_KERNEL);
@@ -386,9 +389,15 @@ static int create_character_device(struct aoc_service_dev *dev)
 		goto err_kmalloc;
 	}
 
+	minor = ida_alloc_range(&aocc_minor_ida, 0, 255, GFP_KERNEL);
+	if (minor < 0) {
+		rc = minor;
+		goto err_ida;
+	}
+
 	mutex_lock(&aocc_devices_lock);
 	new_entry->aocc_device = device_create(aocc_class, &dev->dev,
-					       MKDEV(aocc_major, aocc_next_minor), NULL,
+					       MKDEV(aocc_major, minor), NULL,
 					       "acd-%s", dev_name(&dev->dev));
 	if (IS_ERR(new_entry->aocc_device)) {
 		pr_err("device_create failed: %ld\n", PTR_ERR(new_entry->aocc_device));
@@ -397,7 +406,7 @@ static int create_character_device(struct aoc_service_dev *dev)
 	}
 	get_device(&dev->dev);
 	new_entry->service = dev;
-	aocc_next_minor++;
+	new_entry->minor = minor;
 	kref_init(&new_entry->refcount);
 	list_add(&new_entry->list, &aocc_devices_list);
 	mutex_unlock(&aocc_devices_lock);
@@ -405,6 +414,8 @@ static int create_character_device(struct aoc_service_dev *dev)
 
 err_device_create:
 	mutex_unlock(&aocc_devices_lock);
+	ida_free(&aocc_minor_ida, minor);
+err_ida:
 	kfree(new_entry);
 err_kmalloc:
 	return rc;
@@ -885,11 +896,11 @@ static int aocc_remove(struct aoc_service_dev *dev)
 			list_del_init(&entry->list);
 			put_device(&entry->service->dev);
 			device_destroy(aocc_class, entry->aocc_device->devt);
+			ida_free(&aocc_minor_ida, entry->minor);
 			kref_put(&entry->refcount, aocc_device_entry_release);
 			break;
 		}
 	}
-	aocc_next_minor = 0;
 	mutex_unlock(&aocc_devices_lock);
 
 	if (doorbell_entry) {
@@ -903,6 +914,7 @@ static int aocc_remove(struct aoc_service_dev *dev)
 static void cleanup_resources(void)
 {
 	aoc_driver_unregister(&aoc_chan_driver);
+	ida_destroy(&aocc_minor_ida);
 
 	if (aocc_class) {
 		class_destroy(aocc_class);
