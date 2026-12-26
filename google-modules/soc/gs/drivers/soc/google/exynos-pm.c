@@ -42,7 +42,9 @@ static void exynos_show_wakeup_reason_eint(void)
 	exynos_pmu_read(pm_info->eint_wakeup_mask_offset[1], &eint_wakeup_mask[1]);
 	exynos_pmu_read(pm_info->eint_wakeup_mask_offset[2], &eint_wakeup_mask[2]);
 
-	for (i = 0; i < pm_info->num_gpa; i++) {
+	for (i = 0; i < pm_info->num_gpa && gpa_idx < ARRAY_SIZE(gpa_mask); i++) {
+		unsigned int prev_gpa_cnt = gpa_cnt;
+
 		if (i * 8 < pm_info->num_eint)
 			ext_int_pend = __raw_readl(EXYNOS_EINT_PEND(pm_info->eint_base, i * 8));
 		else
@@ -50,22 +52,33 @@ static void exynos_show_wakeup_reason_eint(void)
 								    i * 8 - pm_info->num_eint));
 
 		shift_cnt = pm_info->gpa_use[i];
-		ext_int_pend = ext_int_pend << (32 - shift_cnt);
-		ext_int_pend = ext_int_pend >> (32 - shift_cnt);
+		if (!shift_cnt || shift_cnt > 32)
+			continue;
 
-		gpa_mask[gpa_idx] |= ext_int_pend << gpa_cnt;
+		if (shift_cnt < 32) {
+			ext_int_pend = ext_int_pend << (32 - shift_cnt);
+			ext_int_pend = ext_int_pend >> (32 - shift_cnt);
+		}
+
+		gpa_mask[gpa_idx] |= ext_int_pend << prev_gpa_cnt;
 		gpa_cnt += shift_cnt;
 
-		if (gpa_cnt > 32) {
-			shift_cnt = gpa_cnt - 32 + 1;
-			ext_int_pend = ext_int_pend << (32 - pm_info->gpa_use[i]);
-			ext_int_pend = ext_int_pend >> (32 - pm_info->gpa_use[i] + shift_cnt);
-			gpa_mask[++gpa_idx] |= ext_int_pend;
-			gpa_cnt = pm_info->gpa_use[i] - shift_cnt;
+		if (gpa_cnt >= 32) {
+			if (gpa_idx + 1 >= ARRAY_SIZE(gpa_mask)) {
+				gpa_cnt = 32;
+				break;
+			}
+			gpa_idx++;
+			if (gpa_cnt > 32) {
+				gpa_mask[gpa_idx] |= ext_int_pend >> (32 - prev_gpa_cnt);
+				gpa_cnt -= 32;
+			} else {
+				gpa_cnt = 0;
+			}
 		}
 	}
 
-	for (i = 0; i < gpa_idx; i++) {
+	for (i = 0; i <= gpa_idx && i < ARRAY_SIZE(gpa_mask); i++) {
 		for_each_set_bit(bit, &gpa_mask[i], 32) {
 			u32 gpio;
 			int irq;
@@ -127,11 +140,13 @@ static void exynos_show_wakeup_reason_sysint(unsigned int stat,
 			continue;
 
 		if (str_idx) {
-			str_idx += strscpy(wake_reason + str_idx, ",",
-					   MAX_SUSPEND_ABORT_LEN - str_idx);
+			str_idx += scnprintf(wake_reason + str_idx,
+					     MAX_SUSPEND_ABORT_LEN - str_idx,
+					     ",");
 		}
-		str_idx += strscpy(wake_reason + str_idx, ws_names->name[bit],
-				   MAX_SUSPEND_ABORT_LEN - str_idx);
+		str_idx += scnprintf(wake_reason + str_idx,
+				     MAX_SUSPEND_ABORT_LEN - str_idx,
+				     "%s", ws_names->name[bit]);
 		if ((wakeup_stat_id == 0 && bit == WS_BIT_MAILBOX_AOC2AP) ||
 		    (wakeup_stat_id == 1 && bit == WS2_BIT_MAILBOX_AOCA322AP)) {
 			aoc_id = __raw_readl(pm_info->mbox_aoc + SHARED_SR0);
@@ -514,12 +529,12 @@ static int exynos_pm_drvinit(struct platform_device *pdev)
 	int ret;
 
 	pm_info = devm_kzalloc(dev, sizeof(*pm_info), GFP_KERNEL);
-	if (IS_ERR(pm_info))
-		return PTR_ERR(pm_info);
+	if (!pm_info)
+		return -ENOMEM;
 
 	pm_dbg = devm_kzalloc(dev, sizeof(*pm_dbg), GFP_KERNEL);
-	if (IS_ERR(pm_dbg))
-		return PTR_ERR(pm_dbg);
+	if (!pm_dbg)
+		return -ENOMEM;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	pm_info->eint_base = devm_ioremap_resource(dev, res);
@@ -570,6 +585,8 @@ static int exynos_pm_drvinit(struct platform_device *pdev)
 	} else if (ret > 0) {
 		pm_info->num_gpa = ret;
 		pm_info->gpa_use = devm_kcalloc(dev, ret, sizeof(unsigned int), GFP_KERNEL);
+		if (!pm_info->gpa_use)
+			return -ENOMEM;
 		of_property_read_u32_array(np, "gpa-use", pm_info->gpa_use, ret);
 	}
 
@@ -605,6 +622,8 @@ static int exynos_pm_drvinit(struct platform_device *pdev)
 		pm_info->num_wakeup_stat = ret;
 		pm_info->wakeup_stat_offset = devm_kcalloc(dev, ret, sizeof(unsigned int),
 							   GFP_KERNEL);
+		if (!pm_info->wakeup_stat_offset)
+			return -ENOMEM;
 		of_property_read_u32_array(np, "wakeup_stat_offset",
 					   pm_info->wakeup_stat_offset, ret);
 	}
@@ -617,6 +636,8 @@ static int exynos_pm_drvinit(struct platform_device *pdev)
 		pm_info->num_wakeup_int_en = ret;
 		pm_info->wakeup_int_en_offset = devm_kcalloc(dev, ret, sizeof(unsigned int),
 							     GFP_KERNEL);
+		if (!pm_info->wakeup_int_en_offset)
+			return -ENOMEM;
 		of_property_read_u32_array(np, "wakeup_int_en_offset",
 					   pm_info->wakeup_int_en_offset, ret);
 	}
@@ -627,6 +648,8 @@ static int exynos_pm_drvinit(struct platform_device *pdev)
 		WARN_ON(1);
 	} else if (ret > 0) {
 		pm_info->wakeup_int_en = devm_kcalloc(dev, ret, sizeof(unsigned int), GFP_KERNEL);
+		if (!pm_info->wakeup_int_en)
+			return -ENOMEM;
 		of_property_read_u32_array(np, "wakeup_int_en",
 					   pm_info->wakeup_int_en, ret);
 	}
@@ -637,6 +660,8 @@ static int exynos_pm_drvinit(struct platform_device *pdev)
 	} else if (ret > 0) {
 		pm_info->usbl2_wakeup_int_en = devm_kcalloc(dev, ret, sizeof(unsigned int),
 							    GFP_KERNEL);
+		if (!pm_info->usbl2_wakeup_int_en)
+			return -ENOMEM;
 		of_property_read_u32_array(np, "usbl2_wakeup_int_en",
 					   pm_info->usbl2_wakeup_int_en, ret);
 	}
@@ -649,6 +674,8 @@ static int exynos_pm_drvinit(struct platform_device *pdev)
 		pm_info->num_eint_wakeup_mask = ret;
 		pm_info->eint_wakeup_mask_offset = devm_kcalloc(dev, ret, sizeof(unsigned int),
 								GFP_KERNEL);
+		if (!pm_info->eint_wakeup_mask_offset)
+			return -ENOMEM;
 		of_property_read_u32_array(np, "eint_wakeup_mask_offset",
 					   pm_info->eint_wakeup_mask_offset, ret);
 	}

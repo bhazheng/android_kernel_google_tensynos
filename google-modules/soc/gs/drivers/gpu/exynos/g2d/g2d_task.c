@@ -209,6 +209,7 @@ static void g2d_schedule_task(struct g2d_task *task)
 	 */
 	ret = pm_runtime_get_sync(g2d_dev->dev);
 	if (ret < 0) {
+		pm_runtime_put_noidle(g2d_dev->dev);
 		perrfndev(g2d_dev, "Failed to enable power (%d)", ret);
 		goto err_pm;
 	}
@@ -322,6 +323,20 @@ void g2d_show_task_status(struct g2d_device *g2d_dev)
 	}
 }
 
+static bool g2d_task_available(struct g2d_device *g2d_dev,
+			       struct list_head *taskfree)
+{
+	unsigned long flags;
+	bool avail;
+
+	spin_lock_irqsave(&g2d_dev->lock_task, flags);
+	avail = !list_empty(taskfree) &&
+		(g2d_queued_task_count(g2d_dev) < max_queued);
+	spin_unlock_irqrestore(&g2d_dev->lock_task, flags);
+
+	return avail;
+}
+
 struct g2d_task *g2d_get_free_task(struct g2d_device *g2d_dev,
 				   struct g2d_context *g2d_ctx, bool hwfc)
 {
@@ -363,8 +378,7 @@ struct g2d_task *g2d_get_free_task(struct g2d_device *g2d_dev,
 
 		g2d_stamp_task(NULL, G2D_STAMP_STATE_PENDING, num_queued);
 		wait_event(g2d_dev->queued_wait,
-			   !list_empty(taskfree) &&
-			   (g2d_queued_task_count(g2d_dev) < max_queued));
+			   g2d_task_available(g2d_dev, taskfree));
 
 		perrfndev(g2d_dev,
 			  "wait to resolve contension for %d us",
@@ -433,15 +447,24 @@ void g2d_destroy_tasks(struct g2d_device *g2d_dev)
 	unsigned long flags;
 
 	spin_lock_irqsave(&g2d_dev->lock_task, flags);
-
 	task = g2d_dev->tasks;
+	g2d_dev->tasks = NULL;
+	spin_unlock_irqrestore(&g2d_dev->lock_task, flags);
+
 	while (task) {
 		next = task->next;
 
-		list_del(&task->node);
+		timer_delete_sync(&task->hw_timer);
+		timer_delete_sync(&task->fence_timer);
 
-		dma_unmap_page_attrs(task->g2d_dev->dev, task->cmd_addr,
-				     G2D_CMD_LIST_SIZE, DMA_TO_DEVICE, DMA_ATTR_SKIP_CPU_SYNC);
+		spin_lock_irqsave(&g2d_dev->lock_task, flags);
+		list_del(&task->node);
+		spin_unlock_irqrestore(&g2d_dev->lock_task, flags);
+
+		if (task->cmd_addr)
+			dma_unmap_page_attrs(task->g2d_dev->dev, task->cmd_addr,
+					     G2D_CMD_LIST_SIZE, DMA_TO_DEVICE,
+					     DMA_ATTR_SKIP_CPU_SYNC);
 
 		__free_pages(task->cmd_page, get_order(G2D_CMD_LIST_SIZE));
 
@@ -450,8 +473,6 @@ void g2d_destroy_tasks(struct g2d_device *g2d_dev)
 
 		task = next;
 	}
-
-	spin_unlock_irqrestore(&g2d_dev->lock_task, flags);
 
 	kthread_destroy_worker(g2d_dev->completion_workq);
 	kthread_destroy_worker(g2d_dev->schedule_workq);

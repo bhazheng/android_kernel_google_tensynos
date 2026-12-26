@@ -53,6 +53,7 @@ static struct pm_qos_request exynos_int_qos;
 #endif
 
 static struct bts_device *btsdev;
+static struct dentry *bts_debugfs_dir;
 
 static unsigned int bus1_to_int_freq(unsigned int freq)
 {
@@ -184,7 +185,7 @@ static void bts_set(unsigned int scen, unsigned int index)
 	struct bts_info *info = btsdev->bts_list;
 	int ret;
 
-	if (!info[index].ops->set_bts || !info[index].pd_on)
+	if (!info[index].ops->set_bts || !info[index].pd_on || !info[index].stat)
 		return;
 
 	/* Check scenario set exists */
@@ -231,7 +232,7 @@ int bts_get_bwindex(const char *name)
 
 	spin_lock(&btsdev->lock);
 
-	for (index = 0; bw[index].name && (index < btsdev->num_bts);
+	for (index = 0; (index < btsdev->num_bts) && bw[index].name;
 	     index++) {
 		if (!strcmp(bw[index].name, name)) {
 			ret = index;
@@ -428,7 +429,7 @@ EXPORT_SYMBOL_GPL(bts_del_scenario);
 static int exynos_bts_hwstatus_open_show(struct seq_file *buf, void *d)
 {
 	struct bts_info info;
-	struct bts_stat stat;
+	struct bts_stat stat = {};
 	int ret, i;
 
 	/* Check BTS setting */
@@ -439,8 +440,10 @@ static int exynos_bts_hwstatus_open_show(struct seq_file *buf, void *d)
 			continue;
 		if (!info.pd_on)
 			continue;
-		if (info.type == SCI_BTS)
+		if (info.type == SCI_BTS && info.stat)
 			stat = *info.stat;
+		else
+			memset(&stat, 0, sizeof(stat));
 
 		if (!info.ops->get_bts)
 			continue;
@@ -486,8 +489,8 @@ static int exynos_bts_bw_open_show(struct seq_file *buf, void *d)
 	int i;
 
 	rt_mutex_lock(&btsdev->mutex_lock);
-	for (i = 0; (btsdev->bts_bw[i].name != NULL) &&
-		(i < btsdev->num_bts); i++) {
+	for (i = 0; (i < btsdev->num_bts) &&
+		(btsdev->bts_bw[i].name != NULL); i++) {
 		seq_printf(
 			buf,
 			"%s:\tRead: %.8u Write: %.8u Peak %.8u RT %.8u\n",
@@ -518,8 +521,8 @@ static int exynos_bts_bw_hist_open_show(struct seq_file *buf, void *d)
 			bw_trip[i]);
 	}
 	seq_printf(buf, ">%u\n", bw_trip[i - 1]);
-	for (i = 0; (btsdev->bts_bw[i].name != NULL) &&
-		(i < btsdev->num_bts); i++) {
+	for (i = 0; (i < btsdev->num_bts) &&
+		(btsdev->bts_bw[i].name != NULL); i++) {
 		seq_printf(
 			buf,
 			"%s:\t",
@@ -541,8 +544,8 @@ static int exynos_bts_bw_hist_open_show(struct seq_file *buf, void *d)
 	}
 	seq_printf(buf, ">%u\n", bw_trip[i - 1]);
 
-	for (i = 0; (btsdev->bts_bw[i].name != NULL) &&
-		(i < btsdev->num_bts); i++) {
+	for (i = 0; (i < btsdev->num_bts) &&
+		(btsdev->bts_bw[i].name != NULL); i++) {
 		seq_printf(
 			buf,
 			"%s:\t",
@@ -564,8 +567,8 @@ static int exynos_bts_bw_hist_open_show(struct seq_file *buf, void *d)
 			bw_trip[i]);
 	}
 	seq_printf(buf, ">%u\n", bw_trip[i - 1]);
-	for (i = 0; (btsdev->bts_bw[i].name != NULL) &&
-		(i < btsdev->num_bts); i++) {
+	for (i = 0; (i < btsdev->num_bts) &&
+		(btsdev->bts_bw[i].name != NULL); i++) {
 		seq_printf(
 			buf,
 			"%s:\t",
@@ -587,8 +590,8 @@ static int exynos_bts_bw_hist_open_show(struct seq_file *buf, void *d)
 	}
 	seq_printf(buf, ">%u\n", bw_trip[i - 1]);
 
-	for (i = 0; (btsdev->bts_bw[i].name != NULL) &&
-		(i < btsdev->num_bts); i++) {
+	for (i = 0; (i < btsdev->num_bts) &&
+		(btsdev->bts_bw[i].name != NULL); i++) {
 		seq_printf(
 			buf,
 			"%s:\t",
@@ -629,8 +632,8 @@ static ssize_t bts_stats_show(struct device *dev, struct device_attribute *attr,
 	}
 	ret += scnprintf(buf + ret, PAGE_SIZE - ret, ">%u\n", bw_trip[i - 1]);
 
-	for (i = 0; (btsdev->bts_bw[i].name != NULL) &&
-		(i < btsdev->num_bts); i++) {
+	for (i = 0; (i < btsdev->num_bts) &&
+		(btsdev->bts_bw[i].name != NULL); i++) {
 		ret += scnprintf(
 			buf + ret,
 			PAGE_SIZE - ret,
@@ -657,8 +660,8 @@ static ssize_t bts_stats_show(struct device *dev, struct device_attribute *attr,
 	}
 	ret += scnprintf(buf + ret, PAGE_SIZE - ret, ">%u\n", bw_trip[i - 1]);
 
-	for (i = 0; (btsdev->bts_bw[i].name != NULL) &&
-		(i < btsdev->num_bts); i++) {
+	for (i = 0; (i < btsdev->num_bts) &&
+		(btsdev->bts_bw[i].name != NULL); i++) {
 		ret += scnprintf(
 			buf + ret,
 			PAGE_SIZE - ret,
@@ -728,7 +731,7 @@ static ssize_t exynos_bts_scenario_write(struct file *file,
 		return -EINVAL;
 	}
 
-	if (scen >= btsdev->num_scen) {
+	if (scen < 0 || scen >= btsdev->num_scen) {
 		pr_err("%s: Index should be in range of (0 ~ %d). input=(%d)\n",
 		       __func__, btsdev->num_scen - 1, scen);
 		return -EINVAL;
@@ -745,7 +748,7 @@ static ssize_t exynos_bts_scenario_write(struct file *file,
 static int exynos_bts_qos_open_show(struct seq_file *buf, void *d)
 {
 	struct bts_info *info = btsdev->bts_list;
-	struct bts_stat stat;
+	struct bts_stat stat = {};
 	int ret, i;
 
 	for (i = 0; i < btsdev->num_bts; i++) {
@@ -755,8 +758,10 @@ static int exynos_bts_qos_open_show(struct seq_file *buf, void *d)
 		spin_lock(&btsdev->lock);
 
 		if (info[i].pd_on) {
-			if (info[i].type == SCI_BTS)
+			if (info[i].type == SCI_BTS && info[i].stat)
 				stat = *info[i].stat;
+			else
+				memset(&stat, 0, sizeof(stat));
 
 			ret = info[i].ops->get_qos(info[i].va_base, &stat);
 			if (!stat.bypass)
@@ -788,7 +793,7 @@ static ssize_t exynos_bts_qos_write(struct file *file,
 	ssize_t buf_size;
 
 	struct bts_info *info = btsdev->bts_list;
-	struct bts_stat stat;
+	struct bts_stat stat = {};
 	int ret, index, bypass, ar, aw;
 
 	buf_size = simple_write_to_buffer(buf, sizeof(buf) - 1, ppos, user_buf,
@@ -805,13 +810,13 @@ static ssize_t exynos_bts_qos_write(struct file *file,
 		return -EINVAL;
 	}
 
-	if (index >= btsdev->num_bts) {
+	if (index < 0 || index >= btsdev->num_bts) {
 		pr_err("%s: IP index should be in range of (0~%d). input=(%d)\n",
 		       __func__, btsdev->num_bts - 1, index);
 		return -EINVAL;
 	}
 
-	if (info[index].type == SCI_BTS)
+	if (info[index].type == SCI_BTS && info[index].stat)
 		stat = *info[index].stat;
 
 	if (bypass == 0)
@@ -878,7 +883,7 @@ static ssize_t exynos_bts_mo_write(struct file *file,
 	ssize_t buf_size;
 
 	struct bts_info *info = btsdev->bts_list;
-	struct bts_stat stat;
+	struct bts_stat stat = {};
 	int ret, index, rmo, wmo;
 
 	buf_size = simple_write_to_buffer(buf, sizeof(buf) - 1, ppos, user_buf,
@@ -895,7 +900,7 @@ static ssize_t exynos_bts_mo_write(struct file *file,
 		return -EINVAL;
 	}
 
-	if (index >= btsdev->num_bts) {
+	if (index < 0 || index >= btsdev->num_bts) {
 		pr_err("%s: IP index should be in range of (0 ~ %d). input=(%d)\n",
 		       __func__, btsdev->num_bts - 1, index);
 		return -EINVAL;
@@ -962,7 +967,7 @@ static ssize_t exynos_bts_urgent_write(struct file *file,
 	ssize_t buf_size;
 
 	struct bts_info *info = btsdev->bts_list;
-	struct bts_stat stat;
+	struct bts_stat stat = {};
 	int ret, index, on, th_r, th_w, ex_on;
 
 	buf_size = simple_write_to_buffer(buf, sizeof(buf) - 1, ppos, user_buf,
@@ -979,7 +984,7 @@ static ssize_t exynos_bts_urgent_write(struct file *file,
 		return -EINVAL;
 	}
 
-	if (index >= btsdev->num_bts) {
+	if (index < 0 || index >= btsdev->num_bts) {
 		pr_err("%s: IP index should be in range of (0 ~ %d). input=(%d)\n",
 		       __func__, btsdev->num_bts - 1, index);
 		return -EINVAL;
@@ -1056,7 +1061,7 @@ static ssize_t exynos_bts_blocking_write(struct file *file,
 	ssize_t buf_size;
 
 	struct bts_info *info = btsdev->bts_list;
-	struct bts_stat stat;
+	struct bts_stat stat = {};
 	int ret, index, on, full_r, full_w, busy_r, busy_w, max0_r, max0_w,
 		max1_r, max1_w;
 
@@ -1077,7 +1082,7 @@ static ssize_t exynos_bts_blocking_write(struct file *file,
 		return -EINVAL;
 	}
 
-	if (index >= btsdev->num_bts) {
+	if (index < 0 || index >= btsdev->num_bts) {
 		pr_err("%s: IP index should be in range of (0 ~ %d). input=(%d)\n",
 		       __func__, btsdev->num_bts - 1, index);
 		return -EINVAL;
@@ -1223,14 +1228,14 @@ static ssize_t exynos_bts_vc_write(struct file *file,
 			continue;
 		if (!info.ops->set_vc)
 			continue;
-		if (cnt == vc_num)
-			break;
+		if (cnt == vc_num) {
+			info.ops->set_vc(info.va_base, value);
+			return buf_size;
+		}
 		cnt++;
 	}
 
-	info.ops->set_vc(info.va_base, value);
-
-	return buf_size;
+	return -EINVAL;
 }
 
 static const struct file_operations debug_bts_hwstatus_fops = {
@@ -1317,6 +1322,8 @@ int exynos_bts_debugfs_init(void)
 	den = debugfs_create_dir("bts", NULL);
 	if (IS_ERR(den))
 		return -ENOMEM;
+
+	bts_debugfs_dir = den;
 
 	debugfs_create_file("status", 0440, den, NULL,
 			    &debug_bts_hwstatus_fops);
@@ -1477,7 +1484,7 @@ static int bts_parse_data(struct device_node *np, struct bts_device *data)
 
 	map_cnt = of_property_count_elems_of_size(np, "bus1_int_map",
 						    sizeof(u32));
-	if (map_cnt <= 0 || map_cnt % NUM_COLS) {
+	if (map_cnt <= 0 || map_cnt % NUM_COLS || map_cnt > OF_DATA_NUM_MAX) {
 		ret = -ENODEV;
 		goto err;
 	}
@@ -1598,7 +1605,8 @@ static int bts_parse_data(struct device_node *np, struct bts_device *data)
 			if (IS_ERR(info[i].va_base)) {
 				dev_err(data->dev,
 					"failed to ioremap register\n");
-				ret = -ENOMEM;
+				ret = PTR_ERR(info[i].va_base);
+				goto err;
 			}
 			ret = of_address_to_resource(child_np, 1, &res);
 			if (!ret) {
@@ -1608,7 +1616,8 @@ static int bts_parse_data(struct device_node *np, struct bts_device *data)
 				if (IS_ERR(info[i].stat->qos_va_base)) {
 					dev_err(data->dev,
 						"failed to ioremap register\n");
-					ret = -ENOMEM;
+					ret = PTR_ERR(info[i].stat->qos_va_base);
+					goto err;
 				}
 			}
 		}
@@ -1706,6 +1715,8 @@ static int bts_probe(struct platform_device *pdev)
 	if (strcmp(pdev->name, "exynos-bts")) {
 		dev_err(btsdev->dev,
 			"failed to get bts data from device tree\n");
+		devm_kfree(&pdev->dev, btsdev);
+		btsdev = NULL;
 		return -ENOENT;
 	}
 
@@ -1713,7 +1724,8 @@ static int bts_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(btsdev->dev, "failed to parse data (err=%d)\n",
 			ret);
-		devm_kfree(btsdev->dev, btsdev);
+		devm_kfree(&pdev->dev, btsdev);
+		btsdev = NULL;
 		return ret;
 	}
 	spin_lock_init(&btsdev->lock);
@@ -1724,7 +1736,8 @@ static int bts_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(btsdev->dev, "failed to initialize (err=%d)\n",
 			ret);
-		devm_kfree(btsdev->dev, btsdev);
+		devm_kfree(&pdev->dev, btsdev);
+		btsdev = NULL;
 		return ret;
 	}
 
@@ -1750,7 +1763,17 @@ static int bts_probe(struct platform_device *pdev)
 static void bts_remove(struct platform_device *pdev)
 {
 	unregister_syscore(&exynos_bts_syscore);
+	debugfs_remove_recursive(bts_debugfs_dir);
+	bts_debugfs_dir = NULL;
+#if IS_ENABLED(CONFIG_EXYNOS_PM_QOS)
+	exynos_pm_qos_remove_request(&exynos_mif_qos);
+	exynos_pm_qos_remove_request(&exynos_int_qos);
+#else
+	pm_qos_remove_request(&exynos_mif_qos);
+	pm_qos_remove_request(&exynos_int_qos);
+#endif
 	devm_kfree(&pdev->dev, btsdev);
+	btsdev = NULL;
 	platform_set_drvdata(pdev, NULL);
 }
 

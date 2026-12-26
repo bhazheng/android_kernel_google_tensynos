@@ -280,7 +280,10 @@ static void print_available_dm_data(struct exynos_dm_device *dm)
 
 static int exynos_dm_index_validate(int index)
 {
-	if (index < 0) {
+	if (!exynos_dm)
+		return -ENODEV;
+
+	if (index < 0 || index >= exynos_dm->domain_count) {
 		dev_err(exynos_dm->dev, "invalid dm_index (%d)\n", index);
 		return -EINVAL;
 	}
@@ -323,9 +326,10 @@ static int exynos_dm_parse_dt(struct device_node *np, struct exynos_dm_device *d
 		if (of_property_read_u32(child_np, "dm-index", &index))
 			return -ENODEV;
 
-		ret = exynos_dm_index_validate(index);
-		if (ret)
-			return ret;
+		if (index < 0 || index >= dm->domain_count) {
+			dev_err(dm->dev, "invalid dm_index (%d)\n", index);
+			return -EINVAL;
+		}
 
 		if (of_property_read_string(child_np, "available", &available))
 			return -ENODEV;
@@ -478,8 +482,8 @@ int register_exynos_dm_constraint_table(int dm_type,
 					struct exynos_dm_constraint *constraint_list)
 {
 	struct exynos_dm_constraint *sub_constraint_list;
-	struct exynos_dm_data *driver = &exynos_dm->dm_data[dm_type];
-	struct exynos_dm_data *constraint = &exynos_dm->dm_data[constraint_list->dm_constraint];
+	struct exynos_dm_data *driver;
+	struct exynos_dm_data *constraint;
 	int i, ret = 0;
 
 	ret = exynos_dm_index_validate(dm_type);
@@ -506,6 +510,9 @@ int register_exynos_dm_constraint_table(int dm_type,
 		dev_err(exynos_dm->dev, "No frequency table for constraint\n");
 		return -EINVAL;
 	}
+
+	driver = &exynos_dm->dm_data[dm_type];
+	constraint = &exynos_dm->dm_data[constraint_list->dm_constraint];
 
 	mutex_lock(&exynos_dm->lock);
 
@@ -616,7 +623,13 @@ int unregister_exynos_dm_constraint_table(int dm_type,
 		list_del(&sub_constraint_list->constraint_domain);
 		kfree(sub_constraint_list->freq_table);
 		kfree(sub_constraint_list);
+		constraint_list->sub_constraint = NULL;
 	}
+
+	if (constraint_list->constraint_type == CONSTRAINT_MIN &&
+	    !exynos_dm_index_validate(constraint_list->dm_constraint) &&
+	    exynos_dm->dm_data[constraint_list->dm_constraint].indegree > 0)
+		exynos_dm->dm_data[constraint_list->dm_constraint].indegree--;
 
 	list_del(&constraint_list->driver_domain);
 	list_del(&constraint_list->constraint_domain);
@@ -781,6 +794,10 @@ int policy_update_call_to_DM(int dm_type, u32 min_freq, u32 max_freq)
 	dbg_snapshot_dm((int)dm_type, min_freq, max_freq, pre_time, time);
 #endif
 
+	ret = exynos_dm_index_validate(dm_type);
+	if (ret)
+		return ret;
+
 	pre = sched_clock();
 	mutex_lock(&exynos_dm->lock);
 	before = sched_clock();
@@ -938,6 +955,12 @@ int DM_CALL(int dm_type, unsigned long *target_freq)
 #if IS_ENABLED(CONFIG_DEBUG_SNAPSHOT)
 	dbg_snapshot_dm((int)dm_type, *target_freq, 1, pre_time, time);
 #endif
+
+	ret = exynos_dm_index_validate(dm_type);
+	if (ret) {
+		ATRACE_END();
+		return ret;
+	}
 
 	pre = sched_clock();
 	mutex_lock(&exynos_dm->lock);

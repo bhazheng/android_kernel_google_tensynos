@@ -491,7 +491,7 @@ static struct exynos_pm_qos_constraints tpu_freq_min_constraints = {
 	.list = PLIST_HEAD_INIT(tpu_freq_min_constraints.list),
 	.target_value = 0,
 	.default_value = 0,
-	.type = EXYNOS_PM_QOS_MIN,
+	.type = EXYNOS_PM_QOS_MAX,
 	.notifiers = &tpu_freq_min_notifier,
 	.lock = __SPIN_LOCK_UNLOCKED(tpu_freq_min_constraints.lock),
 };
@@ -506,7 +506,7 @@ static struct exynos_pm_qos_constraints tpu_freq_max_constraints = {
 	.list = PLIST_HEAD_INIT(tpu_freq_max_constraints.list),
 	.target_value = INT_MAX,
 	.default_value = INT_MAX,
-	.type = EXYNOS_PM_QOS_MAX,
+	.type = EXYNOS_PM_QOS_MIN,
 	.notifiers = &tpu_freq_max_notifier,
 	.lock = __SPIN_LOCK_UNLOCKED(tpu_freq_max_constraints.lock),
 };
@@ -555,7 +555,7 @@ static inline int exynos_pm_qos_get_value(struct exynos_pm_qos_constraints *c)
 	int total_value = 0;
 
 	if (plist_head_empty(&c->list))
-		return c->no_constraint_value;
+		return c->default_value;
 
 	switch (c->type) {
 	case EXYNOS_PM_QOS_MIN:
@@ -592,6 +592,9 @@ s32 exynos_pm_qos_read_value(struct exynos_pm_qos_constraints *c)
 int exynos_pm_qos_read_req_value(int pm_qos_class, struct exynos_pm_qos_request *req)
 {
 	struct plist_node *p;
+
+	if (pm_qos_class <= 0 || pm_qos_class >= EXYNOS_PM_QOS_NUM_CLASSES)
+		return -EINVAL;
 
 	spin_lock(&exynos_pm_qos_array[pm_qos_class]->constraints->lock);
 	plist_for_each(p, &exynos_pm_qos_array[pm_qos_class]->constraints->list) {
@@ -681,6 +684,9 @@ int exynos_pm_qos_update_target(struct exynos_pm_qos_constraints *c, struct plis
  */
 int exynos_pm_qos_request(int exynos_pm_qos_class)
 {
+	if (exynos_pm_qos_class <= 0 || exynos_pm_qos_class >= EXYNOS_PM_QOS_NUM_CLASSES)
+		return EXYNOS_PM_QOS_DEFAULT_VALUE;
+
 	return exynos_pm_qos_read_value(exynos_pm_qos_array[exynos_pm_qos_class]->constraints);
 }
 EXPORT_SYMBOL_GPL(exynos_pm_qos_request);
@@ -757,6 +763,12 @@ void exynos_pm_qos_add_request_trace(const char *func, unsigned int line,
 {
 	if (!req) /*guard against callers passing in null */
 		return;
+
+	if (exynos_pm_qos_class <= 0 || exynos_pm_qos_class >= EXYNOS_PM_QOS_NUM_CLASSES) {
+		WARN(1, "%s called with invalid pm_qos_class %d\n", __func__,
+		     exynos_pm_qos_class);
+		return;
+	}
 
 	if (exynos_pm_qos_request_active(req)) {
 		WARN(1, "%s called for already added request\n", __func__);
@@ -880,6 +892,7 @@ void exynos_pm_qos_remove_request(struct exynos_pm_qos_request *req)
 	}
 
 	cancel_delayed_work_sync(&req->work);
+	cancel_work_sync(&req->async_vote.work);
 
 	class = req->exynos_pm_qos_class;
 	exynos_pm_qos_update_target(exynos_pm_qos_array[class]->constraints,
@@ -904,6 +917,9 @@ int exynos_pm_qos_add_notifier(int exynos_pm_qos_class, struct notifier_block *n
 	int retval;
 	struct exynos_pm_qos_constraints *constraints;
 
+	if (exynos_pm_qos_class <= 0 || exynos_pm_qos_class >= EXYNOS_PM_QOS_NUM_CLASSES)
+		return -EINVAL;
+
 	constraints = exynos_pm_qos_array[exynos_pm_qos_class]->constraints;
 
 	retval = blocking_notifier_chain_register(constraints->notifiers,
@@ -925,6 +941,9 @@ int exynos_pm_qos_remove_notifier(int exynos_pm_qos_class, struct notifier_block
 {
 	int retval;
 	struct exynos_pm_qos_constraints *constraints;
+
+	if (exynos_pm_qos_class <= 0 || exynos_pm_qos_class >= EXYNOS_PM_QOS_NUM_CLASSES)
+		return -EINVAL;
 
 	constraints = exynos_pm_qos_array[exynos_pm_qos_class]->constraints;
 

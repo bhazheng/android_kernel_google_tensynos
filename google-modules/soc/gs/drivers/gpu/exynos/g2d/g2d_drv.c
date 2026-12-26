@@ -40,10 +40,6 @@ static int g2d_update_priority(struct g2d_context *ctx, enum g2d_priority priori
 	if (ctx->priority == priority)
 		return 0;
 
-	atomic_dec(&g2d_dev->prior_stats[ctx->priority]);
-	atomic_inc(&g2d_dev->prior_stats[priority]);
-	ctx->priority = priority;
-
 	/*
 	 * check lower priority task in use, and return EBUSY
 	 * for higher priority to avoid waiting lower task completion
@@ -56,6 +52,10 @@ static int g2d_update_priority(struct g2d_context *ctx, enum g2d_priority priori
 			return -EBUSY;
 		}
 	}
+
+	atomic_dec(&g2d_dev->prior_stats[ctx->priority]);
+	atomic_inc(&g2d_dev->prior_stats[priority]);
+	ctx->priority = priority;
 
 	spin_unlock_irqrestore(&g2d_dev->lock_task, flags);
 
@@ -200,6 +200,7 @@ static __u32 get_hw_version(struct g2d_device *g2d_dev, __u32 *version)
 
 	ret = pm_runtime_get_sync(g2d_dev->dev);
 	if (ret < 0) {
+		pm_runtime_put_noidle(g2d_dev->dev);
 		perrdev(g2d_dev, "Failed to enable power (%d)", ret);
 		return ret;
 	}
@@ -599,6 +600,8 @@ static int g2d_parse_dt(struct g2d_device *g2d_dev)
 	len = of_property_count_u32_elems(dev->of_node, "g2d_dvfs_table");
 	if (len <= 0)
 		g2d_dev->dvfs_table_cnt = ARRAY_SIZE(g2d_default_dvfs_table);
+	else if (len < 2 || len % 2)
+		return -EINVAL;
 	else
 		g2d_dev->dvfs_table_cnt = len / 2;
 
@@ -607,12 +610,12 @@ static int g2d_parse_dt(struct g2d_device *g2d_dev)
 	if (!g2d_dev->dvfs_table)
 		return -ENOMEM;
 
-	if (len < 0)
+	if (len <= 0)
 		memcpy(g2d_dev->dvfs_table, g2d_default_dvfs_table,
 		       sizeof(struct g2d_dvfs_table) * g2d_dev->dvfs_table_cnt);
-	else
-		of_property_read_u32_array(dev->of_node, "g2d_dvfs_table",
-					   (unsigned int *)g2d_dev->dvfs_table, len);
+	else if (of_property_read_u32_array(dev->of_node, "g2d_dvfs_table",
+					   (unsigned int *)g2d_dev->dvfs_table, len))
+		return -EINVAL;
 
 	if (of_property_read_u32(dev->of_node, "dvfs_int", &g2d_dev->dvfs_int))
 		g2d_dev->dvfs_int = 0;
@@ -656,6 +659,9 @@ int g2d_itmon_notifier(struct notifier_block *nb, unsigned long action, void *nb
 	struct g2d_task *task;
 	static int called_count;
 	bool is_power_on = false, is_g2d_itmon = true;
+
+	if (!itmon_info)
+		return NOTIFY_DONE;
 
 	if (g2d_itmon_check(g2d_dev, itmon_info->port, "itmon,port"))
 		is_power_on = true;
@@ -831,7 +837,7 @@ static int g2d_probe(struct platform_device *pdev)
 		goto err_dt;
 
 	of_id = of_match_node(of_g2d_match, pdev->dev.of_node);
-	if (of_id->data) {
+	if (of_id && of_id->data) {
 		const struct g2d_device_data *devdata = of_id->data;
 
 		g2d_dev->caps = devdata->caps;
@@ -948,12 +954,23 @@ static void g2d_shutdown(struct platform_device *pdev)
 static void g2d_remove(struct platform_device *pdev)
 {
 	struct g2d_device *g2d_dev = platform_get_drvdata(pdev);
+	struct iommu_domain *domain;
 
 	g2d_destroy_debug(g2d_dev);
+
+	cancel_delayed_work_sync(&g2d_dev->dwork);
+#if IS_ENABLED(CONFIG_EXYNOS_ITMON)
+	itmon_notifier_chain_unregister(&g2d_dev->itmon_nb);
+#endif
+	unregister_pm_notifier(&g2d_dev->pm_notifier);
 
 	g2d_shutdown(pdev);
 
 	g2d_destroy_tasks(g2d_dev);
+
+	domain = iommu_get_domain_for_dev(&pdev->dev);
+	if (domain)
+		iommu_set_fault_handler(domain, NULL, NULL);
 
 	misc_deregister(&g2d_dev->misc[0]);
 	misc_deregister(&g2d_dev->misc[1]);
@@ -984,7 +1001,7 @@ static int g2d_runtime_suspend(struct device *dev)
 #endif
 
 static const struct dev_pm_ops g2d_pm_ops = {
-	SET_RUNTIME_PM_OPS(NULL, g2d_runtime_resume, g2d_runtime_suspend)
+	SET_RUNTIME_PM_OPS(g2d_runtime_suspend, g2d_runtime_resume, NULL)
 };
 
 static struct platform_driver g2d_driver = {

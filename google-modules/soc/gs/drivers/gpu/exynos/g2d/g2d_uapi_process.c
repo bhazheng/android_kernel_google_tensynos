@@ -96,7 +96,14 @@ static int g2d_prepare_buffer(struct g2d_device *g2d_dev,
 static struct dma_buf *g2d_get_hwfc_dmabuf(struct g2d_context *ctx,
 					   struct g2d_task *task)
 {
-	struct dma_buf *dmabuf = ctx->hwfc_info->bufs[g2d_task_id(task)];
+	int idx = g2d_task_id(task);
+	struct dma_buf *dmabuf;
+
+	if (!ctx->hwfc_info || idx < 0 || idx >= ctx->hwfc_info->buffer_count ||
+	    !ctx->hwfc_info->bufs[idx])
+		return ERR_PTR(-EINVAL);
+
+	dmabuf = ctx->hwfc_info->bufs[idx];
 
 	get_dma_buf(dmabuf);
 
@@ -201,15 +208,31 @@ static int g2d_get_userptr(struct g2d_task *task,
 			   enum dma_data_direction dir)
 {
 	struct device *dev = task->g2d_dev->dev;
-	unsigned long begin = PFN_DOWN(data->userptr);
-	unsigned long end = PFN_UP(data->userptr + data->length);
-	unsigned long page_off = data->userptr & ~PAGE_MASK;
-	unsigned int nr_pages = (unsigned int)(end - begin);
+	unsigned long end_addr;
+	unsigned long begin;
+	unsigned long end;
+	unsigned long page_off;
+	unsigned int nr_pages;
 	unsigned int flags = FOLL_FORCE;
 	struct sg_table *sgt;
 	struct frame_vector *vec;
 	struct page **pages;
 	int ret = -ENOMEM;
+
+	if (!data->length ||
+	    check_add_overflow((unsigned long)data->userptr,
+			       (unsigned long)data->length, &end_addr))
+		return -EINVAL;
+
+	begin = PFN_DOWN(data->userptr);
+	end = PFN_UP(end_addr);
+	if (end <= begin)
+		return -EINVAL;
+
+	page_off = data->userptr & ~PAGE_MASK;
+	nr_pages = (unsigned int)(end - begin);
+	if (!nr_pages)
+		return -EINVAL;
 
 	if (dir != DMA_TO_DEVICE)
 		flags |= FOLL_WRITE;
@@ -236,7 +259,8 @@ static int g2d_get_userptr(struct g2d_task *task,
 		goto err_nr_frames;
 	}
 
-	ret = sg_alloc_table_from_pages(sgt, pages, nr_pages, page_off, data->length, 0);
+	ret = sg_alloc_table_from_pages(sgt, pages, nr_pages, page_off,
+					data->length, GFP_KERNEL);
 	if (ret)
 		goto userptr_fail_sgtable;
 
@@ -509,7 +533,7 @@ static int g2d_get_target(struct g2d_device *g2d_dev, struct g2d_context *ctx,
 				ptask = ptask->next;
 				continue;
 			}
-			if ((g2d_task_id(task) == task->bufidx) && !is_task_state_idle(ptask)) {
+			if ((g2d_task_id(ptask) == task->bufidx) && !is_task_state_idle(ptask)) {
 				perrfndev(g2d_dev, "The %d task is not idle", task->bufidx);
 
 				spin_unlock_irqrestore(&task->g2d_dev->lock_task, flags);

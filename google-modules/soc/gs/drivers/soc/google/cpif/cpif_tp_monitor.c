@@ -472,7 +472,7 @@ static void tpmon_set_rps(struct tpmon_data *data)
 		if (!iod->ndev)
 			continue;
 
-		for (i = 0; i < num_queue; i++) {
+		for (i = 0; i < min(num_queue, iod->ndev->num_rx_queues); i++) {
 			len = scnprintf(mask, MAX_RPS_STRING, "%x",
 					rxq_mask[i]);
 
@@ -579,7 +579,6 @@ static void tpmon_set_irq_affinity_mbox(struct tpmon_data *data)
 	q_cpu = kzalloc(sizeof(u32) * num_queue, GFP_KERNEL);
 	if (!q_cpu)
 		return;
-	}
 
 	val = tpmon_get_curr_level(data);
 	tpmon_get_cpu_per_queue(val, q_cpu, num_queue, false);
@@ -901,19 +900,26 @@ void tpmon_add_rx_bytes(struct sk_buff *skb)
 	u16 proto = 0;
 	unsigned long flags;
 
-	switch (ip_hdr(skb)->version) {
-	case 4:
-		proto = ip_hdr(skb)->protocol;
-		break;
-	case 6:
-		proto = ipv6_hdr(skb)->nexthdr;
-		if (proto == IPPROTO_FRAGMENT)
-			proto = skb->data[sizeof(struct ipv6hdr)];
-		break;
-	default:
-		mif_err_limited("Non IPv4/IPv6 packet:0x%x\n",
-			ip_hdr(skb)->version);
-		break;
+	int nh_off = skb_network_offset(skb);
+
+	if (nh_off >= 0 && skb_headlen(skb) >= nh_off + sizeof(struct iphdr)) {
+		switch (ip_hdr(skb)->version) {
+		case 4:
+			proto = ip_hdr(skb)->protocol;
+			break;
+		case 6:
+			if (skb_headlen(skb) >= nh_off + sizeof(struct ipv6hdr)) {
+				proto = ipv6_hdr(skb)->nexthdr;
+				if (proto == IPPROTO_FRAGMENT &&
+				    skb_headlen(skb) > nh_off + sizeof(struct ipv6hdr))
+					proto = skb_network_header(skb)[sizeof(struct ipv6hdr)];
+			}
+			break;
+		default:
+			mif_err_limited("Non IPv4/IPv6 packet:0x%x\n",
+				ip_hdr(skb)->version);
+			break;
+		}
 	}
 
 	spin_lock_irqsave(&tpmon->lock, flags);
@@ -1344,7 +1350,7 @@ static ssize_t set_user_level_store(struct device *dev,
 	}
 
 	ret = sscanf(buf, "%19s %i", name, &level);
-	if (ret < 1)
+	if (ret != 2)
 		return -EINVAL;
 
 	mif_info("Change %s to %d(0x%x)\n", name, level, level);
@@ -1443,6 +1449,7 @@ static int tpmon_set_cpufreq(struct tpmon_data *data)
 			data->extra_data, qos_type, PM_QOS_DEFAULT_VALUE);
 #endif
 	}
+	cpufreq_cpu_put(policy);
 #endif /* CONFIG_CPU_FREQ */
 
 	return 0;
@@ -1629,6 +1636,9 @@ static int tpmon_parse_dt(struct device_node *np, struct cpif_tpmon *tpmon)
 		for_each_child_of_node(child_np, boost_np) {
 			if (count >= MAX_TPMON_DATA) {
 				mif_err("count is full:%d\n", count);
+				of_node_put(boost_np);
+				of_node_put(child_np);
+				of_node_put(tpmon_np);
 				return -EINVAL;
 			}
 
@@ -1675,6 +1685,9 @@ static int tpmon_parse_dt(struct device_node *np, struct cpif_tpmon *tpmon)
 				mif_err("%s measure error:%d %d\n",
 					data->name, count, data->measure);
 				spin_unlock_irqrestore(&tpmon->lock, flags);
+				of_node_put(boost_np);
+				of_node_put(child_np);
+				of_node_put(tpmon_np);
 				return -EINVAL;
 			}
 			list_add_tail(&data->data_node, &tpmon->all_data_list);
@@ -1688,6 +1701,7 @@ static int tpmon_parse_dt(struct device_node *np, struct cpif_tpmon *tpmon)
 		}
 	}
 
+	of_node_put(tpmon_np);
 	return 0;
 }
 
@@ -1772,6 +1786,8 @@ int tpmon_create(struct platform_device *pdev, struct link_device *ld)
 					__WQ_LEGACY | WQ_MEM_RECLAIM | WQ_UNBOUND, 1);
 	if (!tpmon->boost_wq) {
 		mif_err("create_workqueue() boost_wq error\n");
+		destroy_workqueue(tpmon->monitor_wq);
+		tpmon->monitor_wq = NULL;
 		ret = -EINVAL;
 		goto create_error;
 	}

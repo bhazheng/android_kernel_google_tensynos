@@ -374,7 +374,8 @@ static int fill_elf(struct sscd_segment *elf, struct sscd_segment *segs,
 
 static void free_report(struct sscd_device *sdev)
 {
-	if (sdev->report_flags & SSCD_ELFHDR_MASK && sdev->nsegs > 1)
+	if ((sdev->report_flags & SSCD_ELFHDR_MASK) && sdev->segs &&
+	    sdev->nsegs > 1)
 		kfree(sdev->segs[1].addr);
 
 	kfree(sdev->segs);
@@ -491,7 +492,7 @@ static int sscd_report(struct platform_device *pdev, struct sscd_segment *segs,
 	}
 
 	/* preserve crash info */
-	strscpy_pad(sdev->crash_hdr.crashinfo, crash_info,
+	strscpy_pad(sdev->crash_hdr.crashinfo, crash_info ? crash_info : "N/A",
 		sizeof(sdev->crash_hdr.crashinfo));
 
 	/* check if active reader exists */
@@ -751,6 +752,11 @@ static int sscoredump_probe(struct platform_device *pdev)
 	struct sscd_device *sdev;
 	struct sscd_platform_data *pdata = dev_get_platdata(&pdev->dev);
 
+	if (!pdata) {
+		dev_err(&pdev->dev, "Platform data not supplied\n");
+		return -ENODEV;
+	}
+
 	sdev = kzalloc(sizeof(*sdev), GFP_KERNEL);
 	if (!sdev)
 		return -ENOMEM;
@@ -818,9 +824,12 @@ static void sscoredump_remove(struct platform_device *pdev)
 	struct sscd_device *sdev = platform_get_drvdata(pdev);
 	int minor;
 
+	if (!sdev)
+		return;
+
 	dev_info(&sdev->dev, "remove");
 
-	if (!sdev && atomic_read(&sdev->report_active))
+	if (atomic_read(&sdev->report_active))
 		return;
 
 	minor = MINOR(sdev->chrdev.dev);
