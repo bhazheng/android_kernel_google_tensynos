@@ -545,4 +545,4 @@ module_exit(power_keys_exit);
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Samsung Electronics");
 MODULE_DESCRIPTION("Keyboard driver for s2mpg12");
-MODULE_ALIAS("platform:s2mpg12 Power key");
+MODULE_ALIAS("platform:s2mpg12-power-keys");

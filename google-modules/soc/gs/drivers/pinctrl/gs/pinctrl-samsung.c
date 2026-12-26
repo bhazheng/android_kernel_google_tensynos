@@ -749,6 +749,40 @@ static int samsung_gpio_direction_output(struct gpio_chip *gc, unsigned offset,
 	return ret;
 }
 
+/* gpiolib gpio_get_direction callback function. */
+static int samsung_gpio_get_direction(struct gpio_chip *gc, unsigned int offset)
+{
+	struct samsung_pin_bank *bank = gpiochip_get_data(gc);
+	const struct samsung_pin_bank_type *type = bank->type;
+	void __iomem *reg;
+	u32 data, mask, shift;
+	unsigned long flags;
+
+	/*
+	 * TrustZone-protected GSA pinctrl blocks (GSACORE/GSACTRL) have no AP IRQ
+	 * and trigger an SError if their CON registers are read from NS-EL1.
+	 */
+	if (!bank->drvdata->irq)
+		return GPIO_LINE_DIRECTION_IN;
+
+	reg = bank->pctl_base + bank->pctl_offset
+			+ type->reg_offset[PINCFG_TYPE_FUNC];
+
+	mask = (1 << type->fld_width[PINCFG_TYPE_FUNC]) - 1;
+	shift = offset * type->fld_width[PINCFG_TYPE_FUNC];
+	if (shift >= 32) {
+		shift -= 32;
+		reg += 4;
+	}
+
+	raw_spin_lock_irqsave(&bank->slock, flags);
+	data = (readl(reg) >> shift) & mask;
+	raw_spin_unlock_irqrestore(&bank->slock, flags);
+
+	return (data == PIN_CON_FUNC_OUTPUT) ?
+			GPIO_LINE_DIRECTION_OUT : GPIO_LINE_DIRECTION_IN;
+}
+
 /*
  * gpiolib gpio_to_irq callback function. Creates a mapping between a GPIO pin
  * and a virtual IRQ, if not already present.
@@ -1047,6 +1081,7 @@ static const struct gpio_chip samsung_gpiolib_chip = {
 	.get = samsung_gpio_get,
 	.direction_input = samsung_gpio_direction_input,
 	.direction_output = samsung_gpio_direction_output,
+	.get_direction = samsung_gpio_get_direction,
 	.to_irq = samsung_gpio_to_irq,
 	.owner = THIS_MODULE,
 };
