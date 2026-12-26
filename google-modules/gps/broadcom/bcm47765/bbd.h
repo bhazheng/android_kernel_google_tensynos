@@ -197,7 +197,7 @@ struct bbd_callbacks {
 extern void	bbd_register(void *ext_data, struct bbd_callbacks *pcallbacks);
 extern int	bbd_mcu_reset(void);
 extern struct bbd_device *bbd_init(struct device *dev, bool legacy_patch);
-extern void bbd_exit(struct device *dev);
+extern void bbd_exit(struct bbd_device *bbd);
 extern void bcm_ssi_debug(struct device *dev, int type, bool value);
 
 #endif /* __BBD_H__ */

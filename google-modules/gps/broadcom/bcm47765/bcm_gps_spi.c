@@ -1576,7 +1576,7 @@ static void bcm_spi_remove(struct spi_device *spi)
 	}
 
 	/* Free everything */
-	bbd_exit(&spi->dev);
+	bbd_exit(priv->bbd);
 
 	/* Clean ssr dump driver */
 	platform_device_unregister(&priv->sscd_dev);
