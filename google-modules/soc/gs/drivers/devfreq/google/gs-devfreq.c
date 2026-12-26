@@ -885,14 +885,15 @@ static ssize_t time_in_state_show(struct device *dev,
 
 	mutex_lock(&data->lock);
 	err = exynos_devfreq_update_status(data);
-	if (err)
-		return 0;
+	if (err) {
+		mutex_unlock(&data->lock);
+		return err;
+	}
 
 	for (i = 0; i < max_state; i++) {
-		len += sprintf(buf + len, "%8lu",
-				devfreq->profile->freq_table[i]);
-		len += sprintf(buf + len, "%10u\n",
-			jiffies_to_msecs(data->time_in_state[i]));
+		len += sysfs_emit_at(buf, len, "%8lu%10u\n",
+				     devfreq->profile->freq_table[i],
+				     jiffies_to_msecs(data->time_in_state[i]));
 	}
 	mutex_unlock(&data->lock);
 	return len;
