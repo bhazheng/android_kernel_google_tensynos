@@ -2849,25 +2849,10 @@ static int syna_register_panel_bridge(struct syna_tcm *tcm)
 
 static void syna_unregister_panel_bridge(struct drm_bridge *bridge)
 {
-	struct drm_bridge *node;
-
 	if (!bridge)
 		return;
+	/* Bridges are auto-detached during encoder cleanup on Linux 7.4. */
 	drm_bridge_remove(bridge);
-
-	if (!bridge->dev) /* not attached */
-		return;
-
-	drm_modeset_lock(&bridge->dev->mode_config.connection_mutex, NULL);
-	list_for_each_entry(node, &bridge->encoder->bridge_chain, chain_node)
-		if (node == bridge) {
-			if (bridge->funcs->detach)
-				bridge->funcs->detach(bridge);
-			list_del(&bridge->chain_node);
-			break;
-		}
-	drm_modeset_unlock(&bridge->dev->mode_config.connection_mutex);
-	bridge->dev = NULL;
 }
 #endif
 
@@ -3381,6 +3366,7 @@ static void syna_dev_remove(struct platform_device *pdev)
 
 #if defined(USE_DRM_BRIDGE)
 	syna_unregister_panel_bridge(tcm->panel_bridge);
+	tcm->panel_bridge = NULL;
 #elif defined(ENABLE_DISP_NOTIFIER)
 #if defined(USE_DRM_PANEL_NOTIFIER)
 	if (active_panel)

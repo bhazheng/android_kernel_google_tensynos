@@ -1217,26 +1217,11 @@ static int register_panel_bridge(struct fts_ts_data *ts)
 
 static void unregister_panel_bridge(struct drm_bridge *bridge)
 {
-    struct drm_bridge *node;
-
     if (!bridge)
         return;
     FTS_FUNC_ENTER();
+    /* Bridges are auto-detached during encoder cleanup on Linux 7.4. */
     drm_bridge_remove(bridge);
-
-    if (!bridge->dev) /* not attached */
-        return;
-
-    drm_modeset_lock(&bridge->dev->mode_config.connection_mutex, NULL);
-    list_for_each_entry(node, &bridge->encoder->bridge_chain, chain_node)
-        if (node == bridge) {
-            if (bridge->funcs->detach)
-                bridge->funcs->detach(bridge);
-            list_del(&bridge->chain_node);
-            break;
-        }
-    drm_modeset_unlock(&bridge->dev->mode_config.connection_mutex);
-    bridge->dev = NULL;
     FTS_FUNC_EXIT();
 }
 #endif
@@ -3313,6 +3298,7 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
 #endif
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
     unregister_panel_bridge(ts_data->panel_bridge);
+    ts_data->panel_bridge = NULL;
 #endif
 
     if (ts_data->ts_workqueue)
