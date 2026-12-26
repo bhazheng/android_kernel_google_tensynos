@@ -4115,6 +4115,11 @@ dhd_event_logtrace_process_items(dhd_info_t *dhd)
 			 * Primary interface n/w device
 			 */
 			if (ifid == DHD_DUMMY_INFO_IF) {
+				if (!dhd->iflist[0] || !dhd->iflist[0]->net) {
+					DHD_ERROR(("primary interface unavailable. dropping logtrace pkt.\n"));
+					PKTFREE_CTRLBUF(dhdp->osh, skb, FALSE);
+					continue;
+				}
 				skb = PKTTONATIVE(dhdp->osh, skb);
 				skb->dev = dhd->iflist[0]->net;
 			}
@@ -4375,11 +4380,17 @@ dhd_sendup_info_buf(dhd_pub_t *dhdp, uint8 *msg)
 	dhd_info_t *dhd = dhdp->info;
 	uint8 *pktdata = NULL;
 
-	if (!msg)
+	if (!msg || !dhd || !dhd->iflist[0] || !dhd->iflist[0]->net)
 		return;
 
 	/* msg = |infobuf_ver(u32)|info_buf_payload_hdr_t|msgtrace_hdr_t|<var len data>| */
 	infobuf = (info_buf_payload_hdr_t *)(msg + sizeof(uint32));
+	if (ltoh16(infobuf->length) >
+		(D2HRING_EDL_ITEMSIZE - sizeof(info_buf_payload_hdr_t) - sizeof(uint32))) {
+		DHD_ERROR(("%s: invalid infobuf length %u\n",
+			__FUNCTION__, ltoh16(infobuf->length)));
+		return;
+	}
 	pktsize = (uint32)(ltoh16(infobuf->length) + sizeof(info_buf_payload_hdr_t) +
 			sizeof(uint32));
 	pkt = PKTGET(dhdp->osh, pktsize, FALSE);
@@ -6922,7 +6933,7 @@ dhd_open(struct net_device *net)
 
 	DHD_ERROR(("%s: ENTER\n", __FUNCTION__));
 
-	if (OSL_ATOMIC_READ(dhdp->osh, &reboot_in_progress) >= 0) {
+	if (OSL_ATOMIC_READ(dhd->pub.osh, &reboot_in_progress) >= 0) {
 		DHD_ERROR(("%s: failed to open. reboot in progress", __FUNCTION__));
 		return BCME_ERROR;
 	}
@@ -14220,6 +14231,15 @@ void dhd_detach(dhd_pub_t *dhdp)
 		dhd_os_dbg_detach(dhdp);
 	}
 
+	/* Clear the watchdog timer before freeing primary interface. */
+	DHD_GENERAL_LOCK(&dhd->pub, flags);
+	timer_valid = dhd->wd_timer_valid;
+	dhd->wd_timer_valid = FALSE;
+	DHD_GENERAL_UNLOCK(&dhd->pub, flags);
+	if (timer_valid)
+		timer_delete_sync(&dhd->timer);
+	DHD_STOP_RPM_TIMER(&dhd->pub);
+
 	/* delete all interfaces, start with virtual  */
 	if (dhd->dhd_state & DHD_ATTACH_STATE_ADD_IF) {
 		int i = 1;
@@ -14276,6 +14296,7 @@ void dhd_detach(dhd_pub_t *dhdp)
 			dhd_if_del_sta_list(ifp);
 
 			MFREE(dhd->pub.osh, dhd->iflist[0], sizeof(*ifp));
+			dhd->iflist[0] = NULL;
 			ifp = NULL;
 #ifdef WL_CFG80211
 			if (cfg && cfg->wdev) {
@@ -14284,15 +14305,6 @@ void dhd_detach(dhd_pub_t *dhdp)
 #endif
 		}
 	}
-
-	/* Clear the watchdog timer */
-	DHD_GENERAL_LOCK(&dhd->pub, flags);
-	timer_valid = dhd->wd_timer_valid;
-	dhd->wd_timer_valid = FALSE;
-	DHD_GENERAL_UNLOCK(&dhd->pub, flags);
-	if (timer_valid)
-		timer_delete_sync(&dhd->timer);
-	DHD_STOP_RPM_TIMER(&dhd->pub);
 
 #ifdef BCMDBUS
 	tasklet_kill(&dhd->tasklet);
@@ -14626,6 +14638,7 @@ dhd_free(dhd_pub_t *dhdp)
 					i, ptr->max_idx, buf_size));
 
 				MFREE(dhdp->osh, dhdp->reorder_bufs[i], buf_size);
+				dhdp->reorder_bufs[i] = NULL;
 			}
 		}
 
@@ -14699,6 +14712,7 @@ dhd_clear(dhd_pub_t *dhdp)
 					i, ptr->max_idx, buf_size));
 
 				MFREE(dhdp->osh, dhdp->reorder_bufs[i], buf_size);
+				dhdp->reorder_bufs[i] = NULL;
 			}
 		}
 
@@ -15882,12 +15896,6 @@ dhd_net_bus_devreset(struct net_device *dev, uint8 flag)
 
 	dhd->pub.p2p_disc_busy_cnt = 0;
 
-	if (ret == BCME_NOMEM) {
-		DHD_ERROR(("%s: skip collect dump in case of BCME_NOMEM\n",
-				__FUNCTION__));
-		return BCME_ERROR;
-	}
-
 	if ((ret == BCME_NOMEM) || (ret == BCME_NOTFOUND)) {
 		DHD_ERROR(("%s: skip collect dump in case of BCME_NOMEM or BCME_NOTFOUND\n",
 				__FUNCTION__));
@@ -16778,6 +16786,7 @@ dhd_dev_set_whitelist_ssid(struct net_device *dev, wl_ssid_whitelist_t *ssid_whi
 		if (flush) {
 			ssid_whitelist = &whitelist_ssid_flush;
 			ssid_whitelist->ssid_count = 0;
+			len = sizeof(whitelist_ssid_flush);
 		} else {
 			DHD_ERROR(("%s : Nothing to do here\n", __FUNCTION__));
 			return BCME_BADARG;
@@ -17165,11 +17174,19 @@ _dhd_apf_read_filter_data(struct net_device *ndev, uint32 filter_id, u8* buf, ui
 
 	/* Get APF filter data from the dongle */
 	cmd_len = sizeof(cmd);
+	if (buf_len < (cmd_len + sizeof(filter_id))) {
+		DHD_ERROR(("%s: buf_len=%d too small for command and filter_id\n",
+			__FUNCTION__, buf_len));
+		return -EINVAL;
+	}
 	ret = memcpy_s(buf, buf_len, cmd, cmd_len);
 	if (unlikely(ret)) {
 		return ret;
 	}
-	*(buf + cmd_len) = htod32(filter_id);
+	{
+		uint32 id = htod32(filter_id);
+		memcpy(buf + cmd_len, &id, sizeof(id));
+	}
 	ret = dhd_wl_ioctl_cmd(dhdp, WLC_GET_VAR, buf, buf_len, FALSE, ifidx);
 	if (unlikely(ret)) {
 		DHD_ERROR(("%s: failed to read APF filter data, id=%d, ret=%d\n", __FUNCTION__,
@@ -17503,6 +17520,9 @@ extern dhd_pub_t *link_recovery;
 void dhd_host_recover_link(void)
 {
 	DHD_ERROR(("****** %s ******\n", __FUNCTION__));
+	if (!link_recovery) {
+		return;
+	}
 	link_recovery->hang_reason = HANG_REASON_PCIE_LINK_DOWN_RC_DETECT;
 	dhd_bus_set_linkdown(link_recovery, TRUE);
 	dhd_os_send_hang_message(link_recovery);

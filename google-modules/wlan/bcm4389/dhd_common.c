@@ -7420,7 +7420,8 @@ wl_iw_parse_data_tlv(char** list_str, void *dst, int dst_size, const char token,
 	uint16 short_temp;
 	uint32 int_temp;
 
-	if ((list_str == NULL) || (*list_str == NULL) ||(bytes_left == NULL) || (*bytes_left < 0)) {
+	if ((list_str == NULL) || (*list_str == NULL) || (bytes_left == NULL) ||
+		(*bytes_left < 0) || (dst == NULL) || (dst_size < 0) || (input_size < 0)) {
 		DHD_ERROR(("%s error paramters\n", __FUNCTION__));
 		return -1;
 	}
@@ -7429,6 +7430,11 @@ wl_iw_parse_data_tlv(char** list_str, void *dst, int dst_size, const char token,
 	/* Clean all dest bytes */
 	memset(dst, 0, dst_size);
 	if (*bytes_left > 0) {
+		if (*bytes_left < (1 + input_size) || dst_size < input_size) {
+			DHD_ERROR(("%s invalid length left=%d dst_size=%d input_size=%d\n",
+				__FUNCTION__, *bytes_left, dst_size, input_size));
+			return -1;
+		}
 
 		if (str[0] != token) {
 			DHD_TRACE(("%s NOT Type=%d get=%d left_parse=%d \n",
@@ -7443,12 +7449,14 @@ wl_iw_parse_data_tlv(char** list_str, void *dst, int dst_size, const char token,
 			memcpy(dst, str, input_size);
 		}
 		else if (input_size == 2) {
-			memcpy(dst, (char *)htod16(memcpy(&short_temp, str, input_size)),
-				input_size);
+			memcpy(&short_temp, str, input_size);
+			short_temp = htod16(short_temp);
+			memcpy(dst, &short_temp, input_size);
 		}
 		else if (input_size == 4) {
-			memcpy(dst, (char *)htod32(memcpy(&int_temp, str, input_size)),
-				input_size);
+			memcpy(&int_temp, str, input_size);
+			int_temp = htod32(int_temp);
+			memcpy(dst, &int_temp, input_size);
 		}
 
 		*bytes_left -= input_size;

@@ -659,9 +659,12 @@ wl_cfg80211_add_iw_ie(struct bcm_cfg80211 *cfg, struct net_device *ndev, s32 bss
 	/* Now, add the IE to the buffer */
 	ie_setbuf->ie_buffer.ie_list[0].ie_data.id = DOT11_MNG_INTERWORKING_ID;
 	ie_setbuf->ie_buffer.ie_list[0].ie_data.len = data_len;
-	/* Returning void here as max data_len can be 8 */
-	(void)memcpy_s((uchar *)&ie_setbuf->ie_buffer.ie_list[0].ie_data.data[0], sizeof(uint8),
-		data, data_len);
+	if (memcpy_s((uchar *)&ie_setbuf->ie_buffer.ie_list[0].ie_data.data[0], data_len,
+		data, data_len) != BCME_OK) {
+		WL_ERR(("Failed to copy interworking IE data\n"));
+		MFREE(cfg->osh, ie_setbuf, buf_len);
+		return BCME_ERROR;
+	}
 
 	if ((err = wldev_iovar_setbuf_bsscfg(ndev, "ie", ie_setbuf, buf_len,
 			cfg->ioctl_buf, WLC_IOCTL_MAXLEN, bssidx, &cfg->ioctl_buf_sync))
@@ -2024,7 +2027,7 @@ wl_run_escan(struct bcm_cfg80211 *cfg, struct net_device *ndev,
 					else
 						continue;
 				}
-				if (j > CH_MAX_2G_CHANNEL) {
+				if (j >= CH_MAX_2G_CHANNEL) {
 					WL_ERR(("Index %d exceeds max 2.4GHz channels %d"
 						" and previous 5G connected channel\n",
 						j, CH_MAX_2G_CHANNEL));
@@ -2088,6 +2091,7 @@ wl_run_escan(struct bcm_cfg80211 *cfg, struct net_device *ndev,
 
 		if (wl_scan_prep(cfg, scan_params, params_size, request) < 0) {
 			WL_ERR(("scan_prep failed\n"));
+			MFREE(cfg->osh, params, params_size);
 			err = -EINVAL;
 			goto exit;
 		}

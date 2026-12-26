@@ -10384,7 +10384,7 @@ int wl_android_priv_cmd(struct net_device *net, struct ifreq *ifr)
 	}
 
 #ifdef CONFIG_COMPAT
-	if (is_compat_task()) {
+	if (in_compat_syscall()) {
 		compat_android_wifi_priv_cmd compat_priv_cmd;
 		if (copy_from_user(&compat_priv_cmd, ifr->ifr_data,
 			sizeof(compat_android_wifi_priv_cmd))) {
@@ -12065,7 +12065,7 @@ wl_android_twt_status_query(struct net_device *dev, char *command, int total_len
 	if (dtoh16(result.version) == WL_TWT_CMD_STATUS_VERSION_1) {
 		DHD_ERROR(("status query ver %d, \n", dtoh16(result.version)));
 		ret = wl_android_twt_status_display_v1(&result, command, total_len);
-		return ret;
+		goto exit;
 	} else {
 		ret = BCME_UNSUPPORTED;
 		DHD_ERROR(("Version 1 unsupported. ver %d, \n", dtoh16(result.version)));
@@ -14591,6 +14591,10 @@ int wl_cfg80211_wbtext_table_config(struct net_device *ndev, char *data,
 	char *start_addr = NULL;
 	u8 ioctl_buf[WLC_IOCTL_SMLEN];
 
+	if (slen == 0) {
+		WL_ERR(("%s: Empty command data\n", __func__));
+		return -EINVAL;
+	}
 	data[slen] = '\0';
 	btcfg = (wnm_bss_select_factor_cfg_t *)MALLOCZ(cfg->osh,
 		(sizeof(*btcfg) + sizeof(*btcfg) * WL_FACTOR_TABLE_MAX_LIMIT));
@@ -14632,17 +14636,32 @@ int wl_cfg80211_wbtext_table_config(struct net_device *ndev, char *data,
 			goto exit;
 		}
 		memcpy(btcfg, ioctl_buf, sizeof(*btcfg));
+		if (btcfg->count > WL_FACTOR_TABLE_MAX_LIMIT ||
+			((btcfg->count + 1) * sizeof(*btcfg) > sizeof(ioctl_buf))) {
+			WL_ERR(("Invalid wnm_bss_select_table count=%u\n", btcfg->count));
+			err = -EINVAL;
+			goto exit;
+		}
 		memcpy(btcfg, ioctl_buf, (btcfg->count+1) * sizeof(*btcfg));
 
-		bytes_written += snprintf(command + bytes_written, total_len - bytes_written,
-					"No of entries in table: %d\n", btcfg->count);
-		bytes_written += snprintf(command + bytes_written, total_len - bytes_written,
+		if (total_len > 0) {
+			bytes_written += scnprintf(command + bytes_written,
+				total_len - bytes_written,
+				"No of entries in table: %d\n", btcfg->count);
+		}
+		if (bytes_written < total_len) {
+			bytes_written += scnprintf(command + bytes_written,
+				total_len - bytes_written,
 				"%s factor table\n",
 				(btcfg->type == WNM_BSS_SELECT_TYPE_RSSI) ? "RSSI" : "CU");
-		bytes_written += snprintf(command + bytes_written, total_len - bytes_written,
-					"low\thigh\tfactor\n");
-		for (i = 0; i <= btcfg->count-1; i++) {
-			bytes_written += snprintf(command + bytes_written,
+		}
+		if (bytes_written < total_len) {
+			bytes_written += scnprintf(command + bytes_written,
+				total_len - bytes_written,
+				"low\thigh\tfactor\n");
+		}
+		for (i = 0; i < btcfg->count && bytes_written < total_len; i++) {
+			bytes_written += scnprintf(command + bytes_written,
 				total_len - bytes_written, "%d\t%d\t%d\n", btcfg->params[i].low,
 				btcfg->params[i].high, btcfg->params[i].factor);
 		}

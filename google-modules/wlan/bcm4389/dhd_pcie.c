@@ -2773,14 +2773,6 @@ dhdpcie_bus_remove_prep(dhd_bus_t *bus)
 	bus->dhd->busstate = DHD_BUS_DOWN;
 	DHD_GENERAL_UNLOCK(bus->dhd, flags);
 
-#ifdef PCIE_INB_DW
-	/* De-Initialize the lock to serialize Device Wake Inband activities */
-	if (bus->inb_lock) {
-		osl_spin_lock_deinit(bus->dhd->osh, bus->inb_lock);
-		bus->inb_lock = NULL;
-	}
-#endif
-
 	dhd_os_sdlock(bus->dhd);
 
 	if (bus->sih && !bus->dhd->dongle_isolation) {
@@ -2975,6 +2967,13 @@ dhdpcie_bus_release(dhd_bus_t *bus)
 			 * So dhdpcie_bus_release_dongle should be called only after the dhd_detach.
 			 */
 			dhd_detach(bus->dhd);
+#ifdef PCIE_INB_DW
+			/* De-initialize inband device wake lock after IRQ and detach stop. */
+			if (bus->inb_lock) {
+				osl_spin_lock_deinit(bus->dhd->osh, bus->inb_lock);
+				bus->inb_lock = NULL;
+			}
+#endif
 			dhdpcie_bus_release_dongle(bus, osh, dongle_isolation, TRUE);
 #if defined(__linux__)
 			DHD_ERROR(("%s: disable pcie dev\n", __FUNCTION__));
@@ -3035,7 +3034,7 @@ void
 dhdpcie_bus_release_dongle(dhd_bus_t *bus, osl_t *osh, bool dongle_isolation, bool reset_flag)
 {
 	DHD_TRACE(("%s: Enter bus->dhd %p bus->dhd->dongle_reset %d \n", __FUNCTION__,
-		bus->dhd, bus->dhd->dongle_reset));
+		bus->dhd, bus->dhd ? bus->dhd->dongle_reset : 0));
 
 	if ((bus->dhd && bus->dhd->dongle_reset) && reset_flag) {
 		goto fail;
@@ -5864,9 +5863,8 @@ int
 BCMFASTPATH(dhd_bus_txdata)(struct dhd_bus *bus, void *txp, uint8 ifidx)
 {
 	uint16 flowid;
-#ifdef IDLE_TX_FLOW_MGMT
-	uint8	node_status;
-#endif /* IDLE_TX_FLOW_MGMT */
+	uint8 node_status;
+	bool node_active;
 	flow_queue_t *queue;
 	flow_ring_node_t *flow_ring_node;
 	unsigned long flags;
@@ -5883,14 +5881,16 @@ BCMFASTPATH(dhd_bus_txdata)(struct dhd_bus *bus, void *txp, uint8 ifidx)
 	}
 
 	flowid = DHD_PKT_GET_FLOWID(txp);
+	if (DHD_FLOW_RING_INV_ID(bus->dhd, flowid)) {
+		DHD_ERROR(("%s: Invalid flowid %d\n", __FUNCTION__, flowid));
+		ret = BCME_ERROR;
+		goto toss;
+	}
 
 	flow_ring_node = DHD_FLOW_RING(bus->dhd, flowid);
 
-	DHD_TRACE(("%s: pkt flowid %d, status %d active %d\n",
-		__FUNCTION__, flowid, flow_ring_node->status, flow_ring_node->active));
-
 	DHD_FLOWRING_LOCK(flow_ring_node->lock, flags);
-	if ((flowid > bus->dhd->max_tx_flowid) ||
+	if (
 #ifdef IDLE_TX_FLOW_MGMT
 		(!flow_ring_node->active))
 #else
@@ -5899,12 +5899,13 @@ BCMFASTPATH(dhd_bus_txdata)(struct dhd_bus *bus, void *txp, uint8 ifidx)
 		(flow_ring_node->status == FLOW_RING_STATUS_STA_FREEING))
 #endif /* IDLE_TX_FLOW_MGMT */
 	{
+		node_status = flow_ring_node->status;
+		node_active = flow_ring_node->active;
 		DHD_FLOWRING_UNLOCK(flow_ring_node->lock, flags);
 		DHD_INFO(("%s: Dropping pkt flowid %d, status %d active %d\n",
-			__FUNCTION__, flowid, flow_ring_node->status,
-			flow_ring_node->active));
+			__FUNCTION__, flowid, node_status, node_active));
 		ret = BCME_ERROR;
-			goto toss;
+		goto toss;
 	}
 
 #ifdef IDLE_TX_FLOW_MGMT
@@ -5968,12 +5969,13 @@ BCMFASTPATH(dhd_bus_txdata)(struct dhd_bus *bus, void *txp, uint8 ifidx)
 		txp_pend = txp;
 #endif /* defined(BCM_ROUTER_DHD) && defined(HNDCTF */
 
+	node_status = flow_ring_node->status;
+	node_active = flow_ring_node->active;
 	DHD_FLOWRING_UNLOCK(flow_ring_node->lock, flags);
 
-	if (flow_ring_node->status) {
+	if (node_status) {
 		DHD_INFO(("%s: Enq pkt flowid %d, status %d active %d\n",
-		    __FUNCTION__, flowid, flow_ring_node->status,
-		    flow_ring_node->active));
+		    __FUNCTION__, flowid, node_status, node_active));
 		if (txp_pend) {
 			txp = txp_pend;
 			goto toss;
@@ -14762,6 +14764,7 @@ dhd_bus_flow_ring_create_response(dhd_bus_t *bus, uint16 flowid, int32 status)
 		DHD_ERROR(("%s: invalid flowid:%d alloc_max:%d fid_max:%d\n",
 			__FUNCTION__, flowid, bus->dhd->num_h2d_rings,
 			bus->dhd->max_tx_flowid));
+		return;
 	}
 
 	flow_ring_node = DHD_FLOW_RING(bus->dhd, flowid);
@@ -14869,6 +14872,7 @@ dhd_bus_flow_ring_delete_response(dhd_bus_t *bus, uint16 flowid, uint32 status)
 		DHD_ERROR(("%s: invalid flowid:%d alloc_max:%d fid_max:%d\n",
 			__FUNCTION__, flowid, bus->dhd->num_h2d_rings,
 			bus->dhd->max_tx_flowid));
+		return;
 	}
 
 	flow_ring_node = DHD_FLOW_RING(bus->dhd, flowid);
@@ -14952,6 +14956,7 @@ dhd_bus_flow_ring_flush_response(dhd_bus_t *bus, uint16 flowid, uint32 status)
 		DHD_ERROR(("%s: invalid flowid:%d alloc_max:%d fid_max:%d\n",
 			__FUNCTION__, flowid, bus->dhd->num_h2d_rings,
 			bus->dhd->max_tx_flowid));
+		return;
 	}
 
 	flow_ring_node = DHD_FLOW_RING(bus->dhd, flowid);

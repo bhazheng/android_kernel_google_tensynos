@@ -454,7 +454,7 @@ wl_cfgvendor_set_rand_mac_oui(struct wiphy *wiphy,
 		goto exit;
 	}
 
-	if (len <= 0) {
+	if (len < (int)NLA_HDRLEN) {
 		WL_ERR(("invalid len %d\n", len));
 		goto exit;
 	}
@@ -462,7 +462,7 @@ wl_cfgvendor_set_rand_mac_oui(struct wiphy *wiphy,
 	type = nla_type(data);
 
 	if (type == ANDR_WIFI_ATTRIBUTE_RANDOM_MAC_OUI) {
-		if (nla_len(data) != DOT11_OUI_LEN) {
+		if (len < (int)(NLA_HDRLEN + DOT11_OUI_LEN) || nla_len(data) != DOT11_OUI_LEN) {
 			WL_ERR(("nla_len not matched.\n"));
 			goto exit;
 		}
@@ -490,13 +490,17 @@ wl_cfgvendor_set_nodfs_flag(struct wiphy *wiphy,
 		return -EINVAL;
 	}
 
-	if (len <= 0) {
+	if (len < (int)NLA_HDRLEN) {
 		WL_ERR(("invalid len %d\n", len));
 		return -EINVAL;
 	}
 
 	type = nla_type(data);
 	if (type == ANDR_WIFI_ATTRIBUTE_NODFS_SET) {
+		if (nla_len(data) < (int)sizeof(u32)) {
+			WL_ERR(("invalid nla_len %d\n", nla_len(data)));
+			return -EINVAL;
+		}
 		nodfs = nla_get_u32(data);
 		err = dhd_dev_set_nodfs(bcmcfg_to_prmry_ndev(cfg), nodfs);
 	}
@@ -2626,7 +2630,7 @@ static int wl_cfgvendor_enable_lazy_roam(struct wiphy *wiphy,
 		return -EINVAL;
 	}
 
-	if (len <= 0) {
+	if (len < (int)NLA_HDRLEN) {
 		WL_ERR(("invaild len %d\n", len));
 		return -EINVAL;
 	}
@@ -2634,6 +2638,10 @@ static int wl_cfgvendor_enable_lazy_roam(struct wiphy *wiphy,
 	type = nla_type(data);
 
 	if (type == GSCAN_ATTRIBUTE_LAZY_ROAM_ENABLE) {
+		if (nla_len(data) < (int)sizeof(u32)) {
+			WL_ERR(("invalid nla_len %d\n", nla_len(data)));
+			return -EINVAL;
+		}
 		lazy_roam_enable_flag = nla_get_u32(data);
 
 		err = dhd_dev_lazy_roam_enable(bcmcfg_to_prmry_ndev(cfg),
@@ -9665,8 +9673,8 @@ static int wl_cfgvendor_start_mkeep_alive(struct wiphy *wiphy, struct wireless_d
 	uint8 *ip_pkt = NULL;
 	uint16 ip_pkt_len = 0;
 	uint16 ether_type = ETHERTYPE_IP;
-	uint8 src_mac[ETHER_ADDR_LEN];
-	uint8 dst_mac[ETHER_ADDR_LEN];
+	uint8 src_mac[ETHER_ADDR_LEN] = {0};
+	uint8 dst_mac[ETHER_ADDR_LEN] = {0};
 	uint32 period_msec = 0;
 	const struct nlattr *iter;
 	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
@@ -9682,9 +9690,24 @@ static int wl_cfgvendor_start_mkeep_alive(struct wiphy *wiphy, struct wireless_d
 		type = nla_type(iter);
 		switch (type) {
 			case MKEEP_ALIVE_ATTRIBUTE_ID:
+				if (nla_len(iter) < (int)sizeof(uint8)) {
+					ret = BCME_BADARG;
+					goto exit;
+				}
 				mkeep_alive_id = nla_get_u8(iter);
+#ifdef DHD_CLEANUP_KEEP_ALIVE
+				if (mkeep_alive_id >= (sizeof(cfg->mkeep_alive_avail) * 8)) {
+					WL_ERR(("Invalid mkeep_alive_id: %u\n", mkeep_alive_id));
+					ret = BCME_BADARG;
+					goto exit;
+				}
+#endif /* DHD_CLEANUP_KEEP_ALIVE */
 				break;
 			case MKEEP_ALIVE_ATTRIBUTE_IP_PKT_LEN:
+				if (nla_len(iter) < (int)sizeof(uint16)) {
+					ret = BCME_BADARG;
+					goto exit;
+				}
 				ip_pkt_len = nla_get_u16(iter);
 				if (ip_pkt_len > MKEEP_ALIVE_IP_PKT_MAX) {
 					ret = BCME_BADARG;
@@ -9702,6 +9725,12 @@ static int wl_cfgvendor_start_mkeep_alive(struct wiphy *wiphy, struct wireless_d
 					WL_ERR(("ip packet length is 0\n"));
 					goto exit;
 				}
+				if (nla_len(iter) < (int)ip_pkt_len) {
+					ret = BCME_BADARG;
+					WL_ERR(("ip packet nla_len %d < %u\n",
+						nla_len(iter), ip_pkt_len));
+					goto exit;
+				}
 				ip_pkt = (u8 *)MALLOCZ(cfg->osh, ip_pkt_len);
 				if (ip_pkt == NULL) {
 					ret = BCME_NOMEM;
@@ -9711,15 +9740,31 @@ static int wl_cfgvendor_start_mkeep_alive(struct wiphy *wiphy, struct wireless_d
 				memcpy(ip_pkt, (u8*)nla_data(iter), ip_pkt_len);
 				break;
 			case MKEEP_ALIVE_ATTRIBUTE_SRC_MAC_ADDR:
+				if (nla_len(iter) < ETHER_ADDR_LEN) {
+					ret = BCME_BADARG;
+					goto exit;
+				}
 				memcpy(src_mac, nla_data(iter), ETHER_ADDR_LEN);
 				break;
 			case MKEEP_ALIVE_ATTRIBUTE_DST_MAC_ADDR:
+				if (nla_len(iter) < ETHER_ADDR_LEN) {
+					ret = BCME_BADARG;
+					goto exit;
+				}
 				memcpy(dst_mac, nla_data(iter), ETHER_ADDR_LEN);
 				break;
 			case MKEEP_ALIVE_ATTRIBUTE_PERIOD_MSEC:
+				if (nla_len(iter) < (int)sizeof(uint32)) {
+					ret = BCME_BADARG;
+					goto exit;
+				}
 				period_msec = nla_get_u32(iter);
 				break;
 			case MKEEP_ALIVE_ATTRIBUTE_ETHER_TYPE:
+				if (nla_len(iter) < (int)sizeof(uint16)) {
+					ret = BCME_BADARG;
+					goto exit;
+				}
 				ether_type = nla_get_u16(iter);
 				if (!((ether_type == ETHERTYPE_IP) ||
 						(ether_type == ETHERTYPE_IPV6))) {
@@ -10167,6 +10212,11 @@ wl_cfgvendor_set_p2p_rand_mac(struct wiphy *wiphy,
 	int err = 0;
 	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
 	int type;
+	if (!data || len < (int)NLA_HDRLEN || nla_len(data) != ETHER_ADDR_LEN) {
+		WL_ERR(("invalid data or nla_len\n"));
+		err = -EINVAL;
+		goto exit;
+	}
 	WL_DBG(("%s, wdev->iftype = %d\n", __FUNCTION__, wdev->iftype));
 	WL_INFORM_MEM(("randomized p2p_dev_addr - "MACDBG"\n", MAC2STRDBG(nla_data(data))));
 
@@ -10175,11 +10225,6 @@ wl_cfgvendor_set_p2p_rand_mac(struct wiphy *wiphy,
 	type = nla_type(data);
 
 	if (type == BRCM_ATTR_DRIVER_RAND_MAC) {
-		if (nla_len(data) != ETHER_ADDR_LEN) {
-			WL_ERR(("nla_len not matched.\n"));
-			err = -EINVAL;
-			goto exit;
-		}
 
 		if (wdev->iftype != NL80211_IFTYPE_P2P_DEVICE) {
 			WL_ERR(("wrong interface type , wdev->iftype=%d\n", wdev->iftype));
@@ -10242,9 +10287,19 @@ wl_cfgvendor_thermal_mitigation(struct wiphy *wiphy,
 	nla_for_each_attr(iter, data, len, rem) {
 		type = nla_type(iter);
 		if (type == ANDR_WIFI_ATTRIBUTE_THERMAL_MITIGATION) {
+			if (nla_len(iter) < (int)sizeof(u32)) {
+				WL_ERR(("invalid nla_len %d\n", nla_len(iter)));
+				err = -EINVAL;
+				goto exit;
+			}
 			set_thermal_mode = nla_get_u32(iter);
 			WL_INFORM_MEM(("got thermal mode = %d\n", set_thermal_mode));
 		} else if (type == ANDR_WIFI_ATTRIBUTE_THERMAL_COMPLETION_WINDOW) {
+			if (nla_len(iter) < (int)sizeof(u32)) {
+				WL_ERR(("invalid nla_len %d\n", nla_len(iter)));
+				err = -EINVAL;
+				goto exit;
+			}
 			delay_win = nla_get_u32(iter);
 			WL_INFORM_MEM(("got delay_win = %d\n", delay_win));
 		} else {
