@@ -38,6 +38,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/component.h>
 #include <linux/iommu.h>
+#include <linux/unaligned.h>
 
 #include <video/mipi_display.h>
 
@@ -218,6 +219,7 @@ static int dsim_phy_power_on(struct dsim_device *dsim)
 		ret = phy_power_on(dsim->res.phy_ex);
 		if (ret) {
 			dsim_err(dsim, "failed to enable ext dphy(%d)\n", ret);
+			phy_power_off(dsim->res.phy);
 			return ret;
 		}
 	}
@@ -591,15 +593,25 @@ static void dsim_encoder_disable(struct drm_encoder *encoder, struct drm_atomic_
 		} else if (exynos_crtc_state->bypass) {
 			/* in bypass mode dsim should get fully disabled */
 			_dsim_disable(dsim);
+			mutex_lock(&dsim->state_lock);
 			dsim->state = DSIM_STATE_BYPASS;
+			mutex_unlock(&dsim->state_lock);
 		} else {
 			/* during regular self refresh just need to go into runtime idle */
 			pm_runtime_put_sync(dsim->dev);
 		}
 	} else {
+		bool was_bypass = false;
+
+		mutex_lock(&dsim->state_lock);
 		if (dsim->state == DSIM_STATE_BYPASS) {
-			pm_runtime_set_suspended(dsim->dev);
 			dsim->state = DSIM_STATE_SUSPEND;
+			was_bypass = true;
+		}
+		mutex_unlock(&dsim->state_lock);
+
+		if (was_bypass) {
+			pm_runtime_set_suspended(dsim->dev);
 		} else if (was_in_self_refresh) {
 			/* get extra ref count dropped when going into self refresh */
 			pm_runtime_get_sync(dsim->dev);
@@ -1755,7 +1767,7 @@ static u32 dsim_get_panel_id(const char *name)
 		!hex2bin(panel_id, p, PANEL_ID_LENGTH)) ||
 		(strlen(p) == (LEGACY_PANEL_ID_LENGTH * 2) &&
 		!hex2bin(panel_id + 1, p, LEGACY_PANEL_ID_LENGTH))) {
-		return __builtin_bswap32(*(u32*)panel_id);
+		return get_unaligned_be32(panel_id);
 	}
 
 	return INVALID_PANEL_ID;
@@ -1980,8 +1992,9 @@ static int dsim_remap_regs(struct dsim_device *dsim)
 	int i, ret = 0;
 
 	i = of_property_match_string(np, "reg-names", "dsi");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		pr_err("failed to get dsi resource\n");
+		ret = -EINVAL;
 		goto err;
 	}
 	dsim->res.regs = ioremap(res.start, resource_size(&res));
@@ -1993,9 +2006,10 @@ static int dsim_remap_regs(struct dsim_device *dsim)
 	dsim_regs_desc_init(dsim->res.regs, res.start, "dsi", REGS_DSIM_DSI, dsim->id);
 
 	i = of_property_match_string(np, "reg-names", "dphy");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		pr_err("failed to get dphy resource\n");
-		goto err;
+		ret = -EINVAL;
+		goto err_dsi;
 	}
 
 	dsim->res.phy_regs = ioremap(res.start, resource_size(&res));
@@ -2008,9 +2022,10 @@ static int dsim_remap_regs(struct dsim_device *dsim)
 			dsim->id);
 
 	i = of_property_match_string(np, "reg-names", "dphy-extra");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		pr_err("failed to get dphy resource\n");
-		goto err_dsi;
+		ret = -EINVAL;
+		goto err_phy;
 	}
 	dsim->res.phy_regs_ex = ioremap(res.start, resource_size(&res));
 	if (!dsim->res.phy_regs_ex)
@@ -2019,24 +2034,34 @@ static int dsim_remap_regs(struct dsim_device *dsim)
 			REGS_DSIM_PHY_BIAS, dsim->id);
 
 	np = of_find_compatible_node(NULL, NULL, "samsung,exynos9-disp_ss");
+	if (!np) {
+		dsim_err(dsim, "failed to find disp_ss node\n");
+		ret = -ENODEV;
+		goto err_dphy_ext;
+	}
 	i = of_property_match_string(np, "reg-names", "sys");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		dsim_err(dsim, "failed to get sys resource\n");
+		of_node_put(np);
+		ret = -EINVAL;
 		goto err_dphy_ext;
 	}
 	dsim->res.ss_reg_base = ioremap(res.start, resource_size(&res));
 	if (!dsim->res.ss_reg_base) {
 		dsim_err(dsim, "failed to map sysreg-disp address.");
+		of_node_put(np);
 		ret = -ENOMEM;
 		goto err_dphy_ext;
 	}
 	dsim_regs_desc_init(dsim->res.ss_reg_base, res.start, np->name, REGS_DSIM_SYS,
 			dsim->id);
+	of_node_put(np);
 
 	return ret;
 
 err_dphy_ext:
 	iounmap(dsim->res.phy_regs_ex);
+err_phy:
 	iounmap(dsim->res.phy_regs);
 err_dsi:
 	iounmap(dsim->res.regs);

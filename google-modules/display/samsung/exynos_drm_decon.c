@@ -83,7 +83,7 @@ static void decon_seamless_mode_set(struct exynos_drm_crtc *exynos_crtc,
 				    struct drm_crtc_state *old_crtc_state);
 static int decon_request_te_irq(struct exynos_drm_crtc *exynos_crtc,
 				const struct drm_connector_state *conn_state);
-static void decon_request_tout_irq(struct decon_device *decon);
+static int decon_request_tout_irq(struct decon_device *decon);
 static bool decon_check_fs_pending_locked(struct decon_device *decon);
 
 #ifdef CONFIG_BOARD_EMULATOR
@@ -253,8 +253,10 @@ void decon_enable_tout_irq(struct decon_device *decon, bool enable)
 		   enable, atomic_read(&decon->tout_ref));
 
 	if (enable) {
-		if (atomic_inc_return(&decon->tout_ref) == 1)
-			decon_request_tout_irq(decon);
+		if (atomic_inc_return(&decon->tout_ref) == 1) {
+			if (decon_request_tout_irq(decon))
+				atomic_dec(&decon->tout_ref);
+		}
 	} else {
 		int ret = atomic_dec_if_positive(&decon->tout_ref);
 		if (!ret) {
@@ -857,7 +859,7 @@ static void decon_disable_win(struct decon_device *decon, int win_id)
 	 * disabled, not the newly requested one. Only disable the old window if it
 	 * was previously connected and it's not going to be used by any other plane.
 	 */
-	if ((win_id < MAX_WIN_PER_DECON) && !decon_is_win_used(crtc->state, win_id))
+	if ((win_id >= 0) && (win_id < MAX_WIN_PER_DECON) && !decon_is_win_used(crtc->state, win_id))
 		decon_reg_set_win_enable(decon->id, win_id, 0);
 }
 
@@ -1789,6 +1791,7 @@ static void decon_disable(struct exynos_drm_crtc *crtc)
 			devm_free_irq(decon->dev, decon->irq_te, decon);
 			decon->irq_te = -1;
 			decon->te_gpio = 0;
+			atomic_set(&decon->te_ref, 0);
 		}
 	}
 
@@ -2443,8 +2446,9 @@ static int decon_remap_regs(struct decon_device *decon)
 	int i, ret = 0;
 
 	i = of_property_match_string(np, "reg-names", "main");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		decon_err(decon, "failed to get main resource\n");
+		ret = -EINVAL;
 		goto err;
 	}
 	decon->regs.regs = ioremap(res.start, resource_size(&res));
@@ -2457,17 +2461,20 @@ static int decon_remap_regs(struct decon_device *decon)
 			decon->id);
 
 	np = of_find_compatible_node(NULL, NULL, "samsung,exynos9-disp_ss");
-	if (IS_ERR_OR_NULL(np)) {
+	if (!np) {
 		decon_err(decon, "failed to find disp_ss node");
-		ret = PTR_ERR(np);
+		ret = -ENODEV;
 		goto err_main;
 	}
 	i = of_property_match_string(np, "reg-names", "sys");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		decon_err(decon, "failed to get sys resource\n");
+		of_node_put(np);
+		ret = -EINVAL;
 		goto err_main;
 	}
 	decon->regs.ss_regs = ioremap(res.start, resource_size(&res));
+	of_node_put(np);
 	if (!decon->regs.ss_regs) {
 		decon_err(decon, "failed to map sysreg-disp address.");
 		ret = -ENOMEM;
@@ -2546,6 +2553,10 @@ static int decon_request_te_irq(struct exynos_drm_crtc *exynos_crtc,
 	else
 		return -EINVAL;
 	irq = gpio_to_irq(te_gpio);
+	if (irq < 0) {
+		decon_err(decon, "invalid TE irq (%d) for gpio %d\n", irq, te_gpio);
+		return irq;
+	}
 
 	decon_debug(decon, "TE irq number(%d)\n", irq);
 	irq_set_status_flags(irq, IRQ_DISABLE_UNLAZY);
@@ -2577,19 +2588,29 @@ end:
 	return IRQ_HANDLED;
 }
 
-static void decon_request_tout_irq(struct decon_device *decon)
+static int decon_request_tout_irq(struct decon_device *decon)
 {
 	int irq = gpio_to_irq(decon->tout_gpio);
+	int ret;
+
+	if (irq < 0) {
+		decon_warn(decon, "invalid tout (te2) irq (%d) for gpio %d\n",
+			   irq, decon->tout_gpio);
+		return irq;
+	}
 
 	irq_set_status_flags(irq, IRQ_DISABLE_UNLAZY);
-	if (!devm_request_irq(decon->dev, irq, decon_tout_irq_handler,
-			      IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
-			      "exynos-crtc-0", decon)) {
+	ret = devm_request_irq(decon->dev, irq, decon_tout_irq_handler,
+			       IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
+			       "exynos-crtc-0", decon);
+	if (!ret) {
 		decon->irq_tout = irq;
 		decon_info(decon, "requested irq for tout (te2)\n");
 	} else {
 		decon_warn(decon, "failed to request irq for tout (te2)\n");
 	}
+
+	return ret;
 }
 
 static int decon_register_irqs(struct decon_device *decon)
@@ -2722,6 +2743,12 @@ static int decon_probe(struct platform_device *pdev)
 	if (ret)
 		goto err;
 
+	if (decon->id >= MAX_DECON_CNT) {
+		decon_err(decon, "invalid decon id %u\n", decon->id);
+		ret = -EINVAL;
+		goto err;
+	}
+
 	decon_drvdata[decon->id] = decon;
 
 	spin_lock_init(&decon->slock);
@@ -2729,7 +2756,7 @@ static int decon_probe(struct platform_device *pdev)
 
 	ret = decon_init_resources(decon);
 	if (ret)
-		goto err;
+		goto err_regs;
 
 	/* set drvdata */
 	platform_set_drvdata(pdev, decon);
@@ -2740,7 +2767,7 @@ static int decon_probe(struct platform_device *pdev)
 	if (IS_ERR(decon->thread)) {
 		decon_err(decon, "failed to run display thread\n");
 		ret = PTR_ERR(decon->thread);
-		goto err;
+		goto err_kthread;
 	}
 	sched_setscheduler_nocheck(decon->thread, SCHED_FIFO, &param);
 
@@ -2760,10 +2787,23 @@ static int decon_probe(struct platform_device *pdev)
 
 	ret = component_add(dev, &decon_component_ops);
 	if (ret)
-		goto err;
+		goto err_component;
 
 	decon_info(decon, "successfully probed");
+	return 0;
 
+err_component:
+	if (decon->state == DECON_STATE_HANDOVER)
+		pm_runtime_put(decon->dev);
+	pm_runtime_disable(decon->dev);
+	exynos_hibernation_destroy(decon->hibernation);
+	kthread_stop(decon->thread);
+err_kthread:
+	__decon_unmap_regs(decon);
+	iounmap(decon->regs.ss_regs);
+	iounmap(decon->regs.regs);
+err_regs:
+	decon_drvdata[decon->id] = NULL;
 err:
 	return ret;
 }
@@ -2845,7 +2885,7 @@ static int decon_atomic_suspend(struct decon_device *decon)
 	int ret = 0;
 
 	if (!decon) {
-		decon_err(decon, "%s: decon is not ready\n", __func__);
+		pr_err("%s: decon is not ready\n", __func__);
 		return -EINVAL;
 	}
 	drm_modeset_acquire_init(&ctx, 0);
@@ -2866,7 +2906,7 @@ static int decon_atomic_resume(struct decon_device *decon)
 	int ret = 0;
 
 	if (!decon) {
-		decon_err(decon, "%s: decon is not ready\n", __func__);
+		pr_err("%s: decon is not ready\n", __func__);
 		return -EINVAL;
 	}
 	drm_modeset_acquire_init(&ctx, 0);

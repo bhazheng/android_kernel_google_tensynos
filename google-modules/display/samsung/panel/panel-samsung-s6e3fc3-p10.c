@@ -594,8 +594,8 @@ static void s6e3fc3_p10_set_dimming_on(struct exynos_panel *exynos_panel,
 	const struct exynos_panel_mode *pmode = exynos_panel->current_mode;
 
 	exynos_panel->dimming_on = dimming_on;
-	if (pmode->exynos_mode.is_lp_mode) {
-		dev_info(exynos_panel->dev,"in lp mode, skip to update\n");
+	if (!pmode || pmode->exynos_mode.is_lp_mode) {
+		dev_info(exynos_panel->dev, "in lp mode or no current mode, skip to update\n");
 		return;
 	}
 	s6e3fc3_p10_update_wrctrld(exynos_panel);

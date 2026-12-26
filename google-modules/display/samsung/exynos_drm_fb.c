@@ -494,16 +494,22 @@ static void exynos_atomic_bts_post_update(struct drm_device *dev,
 			 * applied in hardware for debugging purposes.
 			 * plane order == dpp channel order
 			 */
-			for (j = 0; j < MAX_PLANE; ++j) {
+			for (j = 0; j < decon->dpp_cnt; ++j) {
+				int k;
+
 				dpp = decon->dpp[j];
-				if (dpp->win_id >= MAX_PLANE)
+				if (!dpp || dpp->win_id >= MAX_WIN_PER_DECON)
 					continue;
 
-				win_config =
-					&decon->bts.win_config[dpp->win_id];
-				if (win_config->state == DPU_WIN_STATE_BUFFER &&
-						win_config->is_comp)
-					dpp->comp_src = win_config->comp_src;
+				for (k = 0; k < MAX_WIN_PER_DECON; ++k) {
+					win_config = &decon->bts.win_config[k];
+					if (win_config->state == DPU_WIN_STATE_BUFFER &&
+					    win_config->is_comp &&
+					    win_config->dpp_id == dpp->id) {
+						dpp->comp_src = win_config->comp_src;
+						break;
+					}
+				}
 			}
 
 			decon->bts.ops->update_bw(decon, true);
