@@ -221,3 +221,7 @@
 0198-google-use-typed-OF-properties-and-preserve-probe-de.patch
 0199-PCI-exynos-distinguish-optional-board-resources-from.patch
 0200-arm64-dts-gs201-match-debug-devices-to-available-har.patch
+0201-arm64-dts-gs201-correct-the-WLAN-wake-pin-on-GPA6.patch
+0202-drm-samsung-stop-vblank-before-releasing-the-TE-inte.patch
+0203-spi-match-GPS-and-touch-aliases-and-use-the-default-.patch
+0204-soc-google-initialize-secure-logging-only-when-EL3-s.patch

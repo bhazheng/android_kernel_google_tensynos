@@ -1,10 +1,10 @@
 # Panther ACK 7.4 Patch Series Catalog
 
-Total patches: **200** (`0001` to `0200`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
+Total patches: **204** (`0001` to `0204`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
 
 Apply order is defined by [series](series). The table below indexes every patch by subsystem category.
 
-## Panther boot and runtime fixes (6)
+## Panther boot and runtime fixes (10)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -14,6 +14,10 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0198 | `0198-google-use-typed-OF-properties-and-preserve-probe-de.patch` | google: use typed OF properties and preserve probe deferral | 5 |
 | 0199 | `0199-PCI-exynos-distinguish-optional-board-resources-from.patch` | PCI: exynos: distinguish optional board resources from setup failures | 1 |
 | 0200 | `0200-arm64-dts-gs201-match-debug-devices-to-available-har.patch` | arm64: dts: gs201: match debug devices to available hardware | 2 |
+| 0201 | `0201-arm64-dts-gs201-correct-the-WLAN-wake-pin-on-GPA6.patch` | arm64: dts: gs201: correct the WLAN wake pin on GPA6 | 1 |
+| 0202 | `0202-drm-samsung-stop-vblank-before-releasing-the-TE-inte.patch` | drm: samsung: stop vblank before releasing the TE interrupt | 2 |
+| 0203 | `0203-spi-match-GPS-and-touch-aliases-and-use-the-default-.patch` | spi: match GPS and touch aliases and use the default GPS pin state | 2 |
+| 0204 | `0204-soc-google-initialize-secure-logging-only-when-EL3-s.patch` | soc: google: initialize secure logging only when EL3 supports it | 1 |
 
 ## Pass 4 (12)
 
