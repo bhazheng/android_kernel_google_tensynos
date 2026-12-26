@@ -97,7 +97,6 @@ static void bbd_exit_stat(struct bbd_device *bbd)
 
 	bbd_disable_stat(bbd);
 	if (stat1hz->workq) {
-		flush_workqueue(stat1hz->workq);
 		destroy_workqueue(stat1hz->workq);
 		stat1hz->workq = 0;
 	}
