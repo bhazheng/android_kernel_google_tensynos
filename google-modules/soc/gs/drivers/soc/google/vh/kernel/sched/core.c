@@ -193,8 +193,28 @@ void vh_scheduler_tick_pixel_mod(void *data, struct rq *rq)
 	if (check_rt)
 		check_migrate_rt_task(rq, donor);
 
-	/* Should be really done when capacity change */
-	update_auto_fits_capacity();
+	/* Only recompute when a CPU capacity or headroom mode changes */
+	{
+		static unsigned long last_cap[CONFIG_VH_SCHED_MAX_CPU_NR];
+		static bool last_auto_dvfs;
+		unsigned long cur_cap[CONFIG_VH_SCHED_MAX_CPU_NR];
+		bool cur_auto_dvfs = static_branch_likely(&auto_dvfs_headroom_enable);
+		bool changed = (cur_auto_dvfs != READ_ONCE(last_auto_dvfs));
+		int cpu;
+		int max_cpu = min(pixel_cpu_num, CONFIG_VH_SCHED_MAX_CPU_NR);
+
+		for (cpu = 0; cpu < max_cpu; cpu++) {
+			cur_cap[cpu] = capacity_orig_of(cpu);
+			if (cur_cap[cpu] != READ_ONCE(last_cap[cpu]))
+				changed = true;
+		}
+		if (unlikely(changed)) {
+			update_auto_fits_capacity();
+			for (cpu = 0; cpu < max_cpu; cpu++)
+				WRITE_ONCE(last_cap[cpu], cur_cap[cpu]);
+			WRITE_ONCE(last_auto_dvfs, cur_auto_dvfs);
+		}
+	}
 
 	/*
 	 * Update our performance counters for profiling per

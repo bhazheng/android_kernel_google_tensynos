@@ -562,7 +562,7 @@ void migrate_vendor_group_util(struct task_struct *p, unsigned int old, unsigned
 	int cpu = task_cpu(p);
 	unsigned long irqflags;
 	unsigned long util_avg, util_sum;
-	unsigned long util_est;
+	unsigned long util_est = 0;
 	int old_mapping, new_mapping;
 
 	old_mapping = get_utilization_group(p, old);
@@ -571,25 +571,19 @@ void migrate_vendor_group_util(struct task_struct *p, unsigned int old, unsigned
 	if (old_mapping == new_mapping)
 		return;
 
+	//remove util from old group
+	raw_spin_lock_irqsave(&vendor_cfs_util[old_mapping][cpu].lock, irqflags);
 	if (old_mapping == UG_BG) {
 		util_avg = min(vendor_cfs_util[old_mapping][cpu].avg.util_avg, p->se.avg.util_avg);
 		util_sum = min(vendor_cfs_util[old_mapping][cpu].avg.util_sum, p->se.avg.util_sum);
-
+		vendor_cfs_util[old_mapping][cpu].avg.util_avg -= util_avg;
+		vendor_cfs_util[old_mapping][cpu].avg.util_sum -= util_sum;
 	} else {
 		util_avg = p->se.avg.util_avg;
 		util_sum = p->se.avg.util_sum;
 	}
-
-	if (likely(sched_feat(UTIL_EST)))
-		util_est = min(vendor_cfs_util[old_mapping][cpu].util_est, _task_util_est(p));
-
-	//remove util from old group
-	raw_spin_lock_irqsave(&vendor_cfs_util[old_mapping][cpu].lock, irqflags);
-	if (old_mapping == UG_BG) {
-		vendor_cfs_util[old_mapping][cpu].avg.util_avg -= util_avg;
-		vendor_cfs_util[old_mapping][cpu].avg.util_sum -= util_sum;
-	}
 	if (likely(sched_feat(UTIL_EST))) {
+		util_est = min(vendor_cfs_util[old_mapping][cpu].util_est, _task_util_est(p));
 		if (p->on_rq)
 			vendor_cfs_util[old_mapping][cpu].util_est -= util_est;
 	}
@@ -1166,8 +1160,12 @@ static inline unsigned long get_wakeup_energy(int cpu, int opp_level)
 	unsigned long irqflags;
 	raw_spin_lock_irqsave(&vendor_sched_pixel_em_lock, irqflags);
 	idle_em_snapshot = READ_ONCE(vendor_sched_pixel_idle_em);
-	if (idle_em_snapshot) {
-		energy = idle_em_snapshot->cpu_to_cluster[cpu]->idle_opps[opp_level].energy;
+	if (idle_em_snapshot && cpu >= 0 && cpu < pixel_cpu_num &&
+	    idle_em_snapshot->cpu_to_cluster[cpu]) {
+		struct pixel_em_cluster *cluster = idle_em_snapshot->cpu_to_cluster[cpu];
+
+		if (opp_level >= 0 && opp_level < cluster->num_opps)
+			energy = cluster->idle_opps[opp_level].energy;
 	}
 	raw_spin_unlock_irqrestore(&vendor_sched_pixel_em_lock, irqflags);
 	return energy;
@@ -1175,7 +1173,9 @@ static inline unsigned long get_wakeup_energy(int cpu, int opp_level)
 #endif
 
 #if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
-static void energy_voltage_scaling(unsigned long *energy)
+static void energy_voltage_scaling(unsigned long *energy,
+				   const int *voltage_levels,
+				   const unsigned long *cluster_energies)
 {
 
 	unsigned long scaled_energy;
@@ -1187,17 +1187,21 @@ static void energy_voltage_scaling(unsigned long *energy)
 		struct pixel_em_profile *profile = READ_ONCE(*profile_ptr_snapshot);
 		if (profile) {
 			struct pixel_em_cluster *source_cluster, *target_cluster;
-			int i, j;
+			int i, j, target_id;
 			unsigned long scaling_factor;
 
-			for (cluster_id = 0; cluster_id < profile->num_clusters; cluster_id++) {
+			for (cluster_id = 0; cluster_id < profile->num_clusters &&
+			     cluster_id < CONFIG_VH_SCHED_MAX_CPU_NR; cluster_id++) {
 				source_cluster = &profile->clusters[cluster_id];
 				if (source_cluster->voltage_scaling_target != -1) {
 					target_cluster = profile->cpu_to_cluster[source_cluster->
 							 voltage_scaling_target];
+					target_id = target_cluster - profile->clusters;
+					if (target_id < 0 || target_id >= CONFIG_VH_SCHED_MAX_CPU_NR)
+						continue;
 
-					i = source_cluster->voltage_level;
-					j = target_cluster->voltage_level;
+					i = voltage_levels[cluster_id];
+					j = voltage_levels[target_id];
 
 					if (i >= source_cluster->num_opps ||
 					    j >= target_cluster->num_opps)
@@ -1209,7 +1213,7 @@ static void energy_voltage_scaling(unsigned long *energy)
 					 * (source_cluster->voltage / target_cluster->voltag)^2.
 					 */
 					if (source_cluster->scaling_factor_table &&
-					    target_cluster->energy &&
+					    cluster_energies[target_id] &&
 					    (source_cluster->opps[i].voltage >
 					     target_cluster->opps[j].voltage +
 					     VOLTAGE_SCALING_THRESHOLD)) {
@@ -1218,10 +1222,10 @@ static void energy_voltage_scaling(unsigned long *energy)
 							*(source_cluster->scaling_factor_table +
 							  i * target_cluster->num_opps + j);
 
-						scaled_energy = (target_cluster->energy *
+						scaled_energy = (cluster_energies[target_id] *
 							scaling_factor) >> SCHED_CAPACITY_SHIFT;
 
-						*energy = *energy - target_cluster->energy +
+						*energy = *energy - cluster_energies[target_id] +
 							  scaled_energy;
 					}
 				}
@@ -1233,7 +1237,11 @@ static void energy_voltage_scaling(unsigned long *energy)
 
 static inline unsigned long em_cpu_energy_pixel_mod(struct em_perf_domain *pd,
 				unsigned long max_util, unsigned long sum_util, bool count_idle,
-				int dst_cpu)
+				int dst_cpu
+#if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
+				, int *voltage_levels, unsigned long *cluster_energies
+#endif
+				)
 {
 	unsigned long freq, scale_cpu;
 	struct em_perf_state *ps;
@@ -1276,8 +1284,15 @@ static inline unsigned long em_cpu_energy_pixel_mod(struct em_perf_domain *pd,
 				energy = opp->cost * sum_util;
 
 #if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
-				cluster->voltage_level = i;
-				cluster->energy = energy;
+				{
+					int cluster_id = cluster - profile->clusters;
+
+					if (cluster_id >= 0 &&
+					    cluster_id < CONFIG_VH_SCHED_MAX_CPU_NR) {
+						voltage_levels[cluster_id] = i;
+						cluster_energies[cluster_id] = energy;
+					}
+				}
 #endif
 
 				if (count_idle) {
@@ -1324,6 +1339,10 @@ compute_energy(struct task_struct *p, int dst_cpu, struct perf_domain *pd, unsig
 	struct task_struct *tsk;
 	int cpu;
 	bool count_idle;
+#if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
+	int voltage_levels[CONFIG_VH_SCHED_MAX_CPU_NR] = { 0 };
+	unsigned long cluster_energies[CONFIG_VH_SCHED_MAX_CPU_NR] = { 0 };
+#endif
 
 	for (; pd; pd = pd->next) {
 		struct cpumask *pd_mask = perf_domain_span(pd);
@@ -1374,11 +1393,15 @@ compute_energy(struct task_struct *p, int dst_cpu, struct perf_domain *pd, unsig
 		count_idle = cpumask_test_cpu(dst_cpu, pd_mask) && exit_lat > C1_EXIT_LATENCY;
 
 		energy += em_cpu_energy_pixel_mod(pd->em_pd, max_util, sum_util, count_idle,
-						  dst_cpu);
+						  dst_cpu
+#if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
+						  , voltage_levels, cluster_energies
+#endif
+						  );
 	}
 
 #if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
-	energy_voltage_scaling(&energy);
+	energy_voltage_scaling(&energy, voltage_levels, cluster_energies);
 #endif
 
 	trace_sched_compute_energy(p, dst_cpu, energy);
@@ -1513,8 +1536,8 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 	unsigned long spare_cap, target_max_spare_cap = 0;
 	unsigned long task_importance = ((p->prio <= DEFAULT_PRIO) ? p_util_min : 0) + p_util_max;
 	unsigned int exit_lat, pd_best_exit_lat, best_exit_lat;
-	bool is_idle, task_fits, util_fits;
-	bool idle_target_found = false, importance_target_found = false;
+	bool is_idle, task_fits = false, util_fits;
+	bool importance_target_found = false;
 	bool prefer_idle = get_prefer_idle(p);
 	unsigned long capacity, wake_util, cpu_importance, pd_least_cpu_importantce;
 #if IS_ENABLED(CONFIG_USE_GROUP_THROTTLE)
@@ -1546,6 +1569,8 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 	for (; pd; pd = pd->next) {
 		unsigned long util_min = p_util_min, util_max = p_util_max;
 		unsigned long rq_util_min, rq_util_max;
+		bool idle_target_found = false;
+		bool pd_idle_fits = false, pd_unimportant_fits = false;
 		pd_max_spare_cap_running_rt = 0;
 		pd_max_spare_cap = 0;
 		pd_max_packing_spare_cap = 0;
@@ -1659,6 +1684,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 					/* The first idle cpu will always fall into this case. */
 					if (exit_lat < pd_best_exit_lat) {
 						pd_best_idle_cpu = i;
+						pd_idle_fits = task_fits;
 						pd_best_exit_lat = exit_lat;
 					} else if (exit_lat == pd_best_exit_lat) {
 						/*
@@ -1666,8 +1692,10 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 						 * the last cpu if pd_best_idle_cpu != prev_cpu.
 						 */
 						if (i == prev_cpu ||
-						    (pd_best_idle_cpu != prev_cpu && this_cpu % 2))
+						    (pd_best_idle_cpu != prev_cpu && this_cpu % 2)) {
 							pd_best_idle_cpu = i;
+							pd_idle_fits = task_fits;
+						}
 					}
 
 					idle_target_found = true;
@@ -1698,6 +1726,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 						pd_least_cpu_importantce = cpu_importance;
 						pd_max_unimportant_spare_cap = spare_cap;
 						pd_most_unimportant_cpu = i;
+						pd_unimportant_fits = task_fits;
 						importance_target_found = true;
 
 						/* Only keep the highest cpu */
@@ -1713,6 +1742,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 						if (spare_cap >= pd_max_unimportant_spare_cap) {
 							pd_max_unimportant_spare_cap = spare_cap;
 							pd_most_unimportant_cpu = i;
+							pd_unimportant_fits = task_fits;
 							importance_target_found = true;
 
 							/* Only keep the highest cpu */
@@ -1837,7 +1867,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 
 		/* set the best_idle_cpu of each cluster */
 		if (pd_best_idle_cpu != -1) {
-			if (task_fits) {
+			if (pd_idle_fits) {
 				cpumask_set_cpu(pd_best_idle_cpu, &cm[IDLE_FIT]);
 			} else {
 				cpumask_set_cpu(pd_best_idle_cpu, &cm[IDLE_UNFIT]);
@@ -1846,7 +1876,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 
 		/* set the best_important_cpu of each cluster */
 		if (pd_most_unimportant_cpu != -1) {
-			if (task_fits) {
+			if (pd_unimportant_fits) {
 				cpumask_set_cpu(pd_most_unimportant_cpu, &cm[UNIMPORTANT_FIT]);
 			} else {
 				cpumask_set_cpu(pd_most_unimportant_cpu, &cm[UNIMPORTANT_UNFIT]);
@@ -2038,30 +2068,35 @@ unsigned long map_util_freq_pixel_mod(unsigned long util, unsigned long freq,
 				bool efficient = true;
 				int i;
 
-				if (!static_branch_likely(&use_em_for_freq_mapping)) {
+				if (unlikely(!cluster || !cluster->num_opps)) {
 					freq = freq * util / cap;
-					freq = map_scaling_freq(cpu, freq);
-				}
+				} else {
+					if (!static_branch_likely(&use_em_for_freq_mapping)) {
+						freq = freq * util / cap;
+						freq = map_scaling_freq(cpu, freq);
+					}
 
-				for (i = 0; i < cluster->num_opps; i++) {
-					opp = &cluster->opps[i];
+					for (i = 0; i < cluster->num_opps; i++) {
+						opp = &cluster->opps[i];
+
+						if (static_branch_likely(&skip_inefficient_opps_enable))
+							efficient = !opp->inefficient;
+
+						if (static_branch_likely(&use_em_for_freq_mapping)) {
+							if (opp->capacity >= util && efficient)
+								break;
+						} else {
+							if (opp->freq >= freq && efficient)
+								break;
+						}
+					}
+					opp = &cluster->opps[min(i, cluster->num_opps - 1)];
 
 					if (static_branch_likely(&skip_inefficient_opps_enable))
-						efficient = !opp->inefficient;
+						SCHED_WARN_ON(opp->inefficient);
 
-					if (static_branch_likely(&use_em_for_freq_mapping)) {
-						if (opp->capacity >= util && efficient)
-							break;
-					} else {
-						if (opp->freq >= freq && efficient)
-							break;
-					}
+					freq = opp->freq;
 				}
-
-				if (static_branch_likely(&skip_inefficient_opps_enable))
-					SCHED_WARN_ON(opp->inefficient);
-
-				freq = opp->freq;
 			}
 		}
 	}
@@ -2997,6 +3032,10 @@ static int find_target_cap(unsigned int freq, unsigned int cpu)
 	struct pixel_em_cluster *em_cluster;
 	struct task_struct *g, *p;
 	int target_cap = 0, i;
+	unsigned int first_cpu;
+
+	if (cpu >= nr_cpu_ids)
+		return -EINVAL;
 
 	profile_ptr_snapshot = READ_ONCE(vendor_sched_pixel_em_profile);
 	if (!profile_ptr_snapshot) {
@@ -3011,6 +3050,8 @@ static int find_target_cap(unsigned int freq, unsigned int cpu)
 	}
 
 	em_cluster = profile->cpu_to_cluster[cpu];
+	if (unlikely(!em_cluster || !em_cluster->num_opps))
+		return -EINVAL;
 
 	if (freq >= em_cluster->opps[em_cluster->num_opps - 1].freq)
 		target_cap = SCHED_CAPACITY_SCALE;
@@ -3030,6 +3071,12 @@ static int find_target_cap(unsigned int freq, unsigned int cpu)
 
 	if (target_cap <= 0)
 		return -EINVAL;
+
+	first_cpu = cpumask_first(&em_cluster->cpus);
+	if (first_cpu < nr_cpu_ids &&
+	    thermal_cap[first_cpu].uclamp_max == (unsigned int)target_cap &&
+	    thermal_cap[first_cpu].freq == freq)
+		return 0;
 
 	for_each_cpu(cpu, &em_cluster->cpus) {
 		pr_debug("updating CPU:%d uclamp value to :%u freq value to:%u \n",

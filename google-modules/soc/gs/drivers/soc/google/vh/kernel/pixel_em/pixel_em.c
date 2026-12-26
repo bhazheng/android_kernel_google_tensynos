@@ -111,7 +111,7 @@ static bool verify_profile_name(char *name)
 
 static struct pixel_em_profile *find_profile(const char *name)
 {
-	struct pixel_em_profile *profile;
+	struct pixel_em_profile *profile = NULL;
 	struct list_head *pos;
 
 	mutex_lock(&profile_list_lock);
@@ -492,7 +492,7 @@ static int parse_profile(const char *profile_input, int profile_input_length)
 	char *cur_line;
 	char *sep_iterator = profile_input_dup;
 	char *profile_name;
-	struct pixel_em_profile *profile;
+	struct pixel_em_profile *profile = NULL;
 	struct pixel_em_profile *pre_existing_profile;
 	int current_cpu_id = -1;
 	int res = profile_input_length;
@@ -559,6 +559,12 @@ static int parse_profile(const char *profile_input, int profile_input_length)
 #if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
 		} else if (strncasecmp(skipped_blanks, "voltage_table", 13) == 0) {
 			char val;
+			if (current_cpu_id < 0) {
+				pr_err("Error: no CPU id specified before parsing '%s'!\n",
+				       skipped_blanks);
+				res = -EINVAL;
+				goto early_return;
+			}
 			if (sscanf(skipped_blanks + 14, "%c", &val) != 1) {
 				pr_err("Error when parsing '%s'!\n", skipped_blanks);
 				res = -EINVAL;
@@ -570,6 +576,12 @@ static int parse_profile(const char *profile_input, int profile_input_length)
 			}
 			pr_debug("Setting voltage table to %d...\n", voltage_table);
 		} else if (strncasecmp(skipped_blanks, "voltage_scaling_target", 22) == 0) {
+			if (current_cpu_id < 0) {
+				pr_err("Error: no CPU id specified before parsing '%s'!\n",
+				       skipped_blanks);
+				res = -EINVAL;
+				goto early_return;
+			}
 			if (sscanf(skipped_blanks + 23, "%d", &voltage_scaling_target) != 1) {
 				pr_err("Error when parsing '%s'!\n", skipped_blanks);
 				res = -EINVAL;
@@ -589,6 +601,12 @@ static int parse_profile(const char *profile_input, int profile_input_length)
 #if IS_ENABLED(CONFIG_PIXEL_EM_FREQUENCY_SCALING)
 		} else if (strncasecmp(skipped_blanks, "frequency_scaling_table", 23) == 0) {
 			char val;
+			if (current_cpu_id < 0) {
+				pr_err("Error: no CPU id specified before parsing '%s'!\n",
+				       skipped_blanks);
+				res = -EINVAL;
+				goto early_return;
+			}
 			if (sscanf(skipped_blanks + 24, "%c", &val) != 1) {
 				pr_err("Error when parsing '%s'!\n", skipped_blanks);
 				res = -EINVAL;
@@ -602,6 +620,12 @@ static int parse_profile(const char *profile_input, int profile_input_length)
 			pr_debug("Setting frequency scaling table to %d...\n",
 				 frequency_scaling_table);
 		} else if (strncasecmp(skipped_blanks, "frequency_scaling_target", 24) == 0) {
+			if (current_cpu_id < 0) {
+				pr_err("Error: no CPU id specified before parsing '%s'!\n",
+				       skipped_blanks);
+				res = -EINVAL;
+				goto early_return;
+			}
 			if (sscanf(skipped_blanks + 25, "%d", &frequency_scaling_target) != 1) {
 				pr_err("Error when parsing '%s'!\n", skipped_blanks);
 				res = -EINVAL;
@@ -620,6 +644,12 @@ static int parse_profile(const char *profile_input, int profile_input_length)
 				 frequency_scaling_target);
 		} else if (strncasecmp(skipped_blanks, "constraint_type", 15) == 0) {
 			char val[16];
+			if (current_cpu_id < 0) {
+				pr_err("Error: no CPU id specified before parsing '%s'!\n",
+				       skipped_blanks);
+				res = -EINVAL;
+				goto early_return;
+			}
 			if (sscanf(skipped_blanks + 16, "%s", val) != 1) {
 				pr_err("Error when parsing '%s'!\n", skipped_blanks);
 				res = -EINVAL;
@@ -1125,7 +1155,7 @@ static ssize_t sysfs_active_profile_store(struct kobject *kobj,
 	int res = count;
 	char *profile_name = kstrndup(buf, count, GFP_KERNEL);
 	char *iter = profile_name;
-	struct pixel_em_profile *profile;
+	struct pixel_em_profile *profile = NULL;
 
 	if (!profile_name)
 		return -ENOMEM;
@@ -1220,6 +1250,7 @@ static ssize_t sysfs_idle_profile_store(struct kobject *kobj,
 		pixel_em_free_idle(old_idle_profile);
 		res = count;
 	} else {
+		pixel_em_free_idle(new_idle_profile);
 		res = -EINVAL;
 	}
 
@@ -1458,7 +1489,7 @@ static void pixel_em_clean_up_sysfs_nodes(void)
 	sysfs_remove_file(primary_sysfs_folder, &write_profile_attr.attr);
 
 	if (profiles_sysfs_folder) {
-		struct pixel_em_profile *profile;
+		struct pixel_em_profile *profile = NULL;
 		struct list_head *pos, *tmp;
 
 		list_for_each_safe(pos, tmp, &profile_list) {
@@ -1608,7 +1639,7 @@ static int pixel_em_drv_probe(struct platform_device *dev)
 			if (res <= 0) {
 				pr_err("Error parsing profile #%d.\n", i);
 				pixel_em_drv_undo_probe();
-				return res;
+				return res ? res : -EINVAL;
 			}
 		} else {
 			pr_err("Error retrieving profile #%d.\n", i);
@@ -1617,12 +1648,10 @@ static int pixel_em_drv_probe(struct platform_device *dev)
 		}
 	}
 
-	apply_profile(default_profile);
+	WRITE_ONCE(active_profile, default_profile);
 
-	// Probe is successful => do not attempt to free cpu_to_em_pd.
-	platform_dev = dev;
-
-	// Register EM table to all needed drivers here.
+	// Register EM table to all needed drivers before apply_profile() calls
+	// update_thermal_freq_cap().
 #if IS_ENABLED(CONFIG_VH_SCHED)
 	pr_info("Publishing EM profile to vh_sched!\n");
 	WRITE_ONCE(vendor_sched_pixel_em_profile, &active_profile);
@@ -1632,6 +1661,11 @@ static int pixel_em_drv_probe(struct platform_device *dev)
 	pr_info("Publishing EM profile to exynos_cpu_cooling!\n");
 	WRITE_ONCE(exynos_cpu_cooling_pixel_em_profile, &active_profile);
 #endif
+
+	apply_profile(default_profile);
+
+	// Probe is successful => do not attempt to free cpu_to_em_pd.
+	platform_dev = dev;
 
 	return 0;
 }

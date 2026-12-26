@@ -356,7 +356,7 @@ struct vendor_cfs_util {
 	struct sched_avg avg;
 	unsigned long util_removed;
 	unsigned long util_est;
-};
+} ____cacheline_aligned_in_smp;
 #endif
 
 struct vendor_group_list {
@@ -364,7 +364,7 @@ struct vendor_group_list {
 	raw_spinlock_t lock;
 	struct list_head *cur_iterator;
 	struct mutex iter_mutex;
-};
+} ____cacheline_aligned_in_smp;
 
 unsigned long apply_dvfs_headroom(unsigned long util, int cpu, bool tapered);
 unsigned long map_util_freq_pixel_mod(unsigned long util, unsigned long freq,
