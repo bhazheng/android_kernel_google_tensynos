@@ -714,7 +714,7 @@ int mfc_core_instance_open(struct mfc_core *core, struct mfc_ctx *ctx)
 	if (ctx->otf_handle)
 		mfc_core_otf_ctx_ready_set_bit(core_ctx, &core->work_bits);
 	if (mfc_core_is_work_to_do(core))
-		queue_work(core->butler_wq, &core->butler_work);
+		mfc_queue_work(&core->butler_wq, &core->butler_work);
 
 	return ret;
 
@@ -912,7 +912,7 @@ void mfc_core_instance_dpb_flush(struct mfc_core *core, struct mfc_ctx *ctx)
 
 	mfc_ctx_ready_set_bit(core_ctx, &core->work_bits);
 	if (mfc_core_is_work_to_do(core))
-		queue_work(core->butler_wq, &core->butler_work);
+		mfc_queue_work(&core->butler_wq, &core->butler_work);
 
 	return;
 
@@ -1043,7 +1043,7 @@ void mfc_core_instance_csd_parsing(struct mfc_core *core, struct mfc_ctx *ctx)
 
 	mfc_ctx_ready_set_bit(core_ctx, &core->work_bits);
 	if (mfc_core_is_work_to_do(core))
-		queue_work(core->butler_wq, &core->butler_work);
+		mfc_queue_work(&core->butler_wq, &core->butler_work);
 
 	return;
 
@@ -1115,7 +1115,7 @@ void mfc_core_instance_q_flush(struct mfc_core *core, struct mfc_ctx *ctx)
 
 	mfc_ctx_ready_set_bit(core_ctx, &core->work_bits);
 	if (mfc_core_is_work_to_do(core))
-		queue_work(core->butler_wq, &core->butler_work);
+		mfc_queue_work(&core->butler_wq, &core->butler_work);
 }
 
 void mfc_core_instance_finishing(struct mfc_core *core, struct mfc_ctx *ctx)
@@ -1188,7 +1188,7 @@ void mfc_core_instance_finishing(struct mfc_core *core, struct mfc_ctx *ctx)
 
 	mfc_ctx_ready_set_bit(core_ctx, &core->work_bits);
 	if (mfc_core_is_work_to_do(core))
-		queue_work(core->butler_wq, &core->butler_work);
+		mfc_queue_work(&core->butler_wq, &core->butler_work);
 }
 
 int mfc_core_request_work(struct mfc_core *core, enum mfc_request_work work,
@@ -1198,7 +1198,7 @@ int mfc_core_request_work(struct mfc_core *core, enum mfc_request_work work,
 	case MFC_WORK_BUTLER:
 		mfc_core_debug(3, "request_work: butler\n");
 		if (mfc_core_is_work_to_do(core))
-			queue_work(core->butler_wq, &core->butler_work);
+			mfc_queue_work(&core->butler_wq, &core->butler_work);
 		break;
 	case MFC_WORK_TRY:
 		mfc_core_debug(3, "request_work: try_run\n");

@@ -709,7 +709,7 @@ void mfc_core_meerkat_tick(struct timer_list *t)
 		 * reset the MFC. */
 		mfc_core_err("[%d] Time out during waiting for HW\n",
 				atomic_read(&core->meerkat_tick_cnt));
-		queue_work(core->meerkat_wq, &core->meerkat_work);
+		mfc_queue_work(&core->meerkat_wq, &core->meerkat_work);
 	}
 
 	mod_timer(&core->meerkat_timer, jiffies + msecs_to_jiffies(MEERKAT_TICK_INTERVAL));
@@ -785,6 +785,6 @@ void mfc_core_idle_checker(struct timer_list *t)
 
 #ifdef CONFIG_MFC_USE_BUS_DEVFREQ
 	mfc_core_change_idle_mode(core, MFC_IDLE_MODE_RUNNING);
-	queue_work(core->mfc_idle_wq, &core->mfc_idle_work);
+	mfc_queue_work(&core->mfc_idle_wq, &core->mfc_idle_work);
 #endif
 }

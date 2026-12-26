@@ -563,8 +563,31 @@ static int __mfc_core_sysevent_desc_init(struct platform_device *pdev, struct mf
 #endif
 
 /* MFC probe function */
+static void mfc_core_stop_queues(struct mfc_core *core)
+{
+	struct workqueue_struct *meerkat_wq, *mfc_idle_wq, *butler_wq;
+
+	meerkat_wq = xchg(&core->meerkat_wq, NULL);
+	mfc_idle_wq = xchg(&core->mfc_idle_wq, NULL);
+	butler_wq = xchg(&core->butler_wq, NULL);
+	if (meerkat_wq)
+		timer_shutdown_sync(&core->meerkat_timer);
+	if (mfc_idle_wq)
+		timer_shutdown_sync(&core->mfc_idle_timer);
+
+	/* Wait for submitters that read a queue before detachment. */
+	synchronize_rcu();
+	if (meerkat_wq)
+		destroy_workqueue(meerkat_wq);
+	if (mfc_idle_wq)
+		destroy_workqueue(mfc_idle_wq);
+	if (butler_wq)
+		destroy_workqueue(butler_wq);
+}
+
 static int mfc_core_probe(struct platform_device *pdev)
 {
+	struct workqueue_struct *wq;
 	struct iommu_domain *domain;
 	struct mfc_core *core;
 	struct mfc_dev *dev;
@@ -628,37 +651,43 @@ static int mfc_core_probe(struct platform_device *pdev)
 	mfc_create_bits(&core->work_bits);
 
 	/* MFC meerkat timer */
-	core->meerkat_wq = create_singlethread_workqueue("mfc_core/meerkat");
-	if (!core->meerkat_wq) {
+	wq = create_singlethread_workqueue("mfc_core/meerkat");
+	if (!wq) {
 		dev_err(&pdev->dev, "failed to create workqueue for meerkat\n");
+		ret = -ENOMEM;
 		goto err_wq_meerkat;
 	}
 	INIT_WORK(&core->meerkat_work, mfc_core_meerkat_worker);
+	smp_store_release(&core->meerkat_wq, wq);
 	atomic_set(&core->meerkat_tick_running, 0);
 	atomic_set(&core->meerkat_tick_cnt, 0);
 	atomic_set(&core->meerkat_run, 0);
 	timer_setup(&core->meerkat_timer, mfc_core_meerkat_tick, 0);
 
 	/* MFC timer for HW idle checking */
-	core->mfc_idle_wq = create_singlethread_workqueue("mfc_core/idle");
-	if (!core->mfc_idle_wq) {
+	wq = create_singlethread_workqueue("mfc_core/idle");
+	if (!wq) {
 		dev_err(&pdev->dev, "failed to create workqueue for MFC QoS idle\n");
+		ret = -ENOMEM;
 		goto err_wq_idle;
 	}
 	INIT_WORK(&core->mfc_idle_work, mfc_core_qos_idle_worker);
+	smp_store_release(&core->mfc_idle_wq, wq);
 	timer_setup(&core->mfc_idle_timer, mfc_core_idle_checker, 0);
 	mutex_init(&core->idle_qos_mutex);
 
 	INIT_LIST_HEAD(&core->qos_queue);
 
 	/* core butler worker */
-	core->butler_wq = alloc_workqueue("mfc_core/butler", WQ_UNBOUND
+	wq = alloc_workqueue("mfc_core/butler", WQ_UNBOUND
 					| WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
-	if (core->butler_wq == NULL) {
+	if (wq == NULL) {
 		dev_err(&pdev->dev, "failed to create workqueue for butler\n");
-		goto err_butler_wq;
+		ret = -ENOMEM;
+		goto err_wq_idle;
 	}
 	INIT_WORK(&core->butler_work, mfc_core_butler_worker);
+	smp_store_release(&core->butler_wq, wq);
 
 	/* dump information call-back function */
 	core->dump_ops = &mfc_core_dump_ops;
@@ -757,16 +786,13 @@ static int mfc_core_probe(struct platform_device *pdev)
 	return 0;
 
 err_alloc_debug:
+	mfc_core_stop_queues(core);
 #if IS_ENABLED(CONFIG_EXYNOS_CONTENT_PATH_PROTECTION)
 	mfc_mem_special_buf_free(dev, &core->drm_fw_buf);
 #endif
-	destroy_workqueue(core->butler_wq);
-err_butler_wq:
-	timer_delete_sync(&core->mfc_idle_timer);
-	destroy_workqueue(core->mfc_idle_wq);
+	goto err_wq_meerkat;
 err_wq_idle:
-	timer_delete_sync(&core->meerkat_timer);
-	destroy_workqueue(core->meerkat_wq);
+	mfc_core_stop_queues(core);
 err_wq_meerkat:
 	mfc_core_deinit_memlog(core);
 #if IS_ENABLED(CONFIG_EXYNOS_IMGLOADER)
@@ -801,19 +827,12 @@ static void mfc_core_remove(struct platform_device *pdev)
 
 	dev_dbg(&pdev->dev, "%s++\n", __func__);
 
+	mfc_core_stop_queues(core);
 	if (core->dbg_info.addr)
 		vfree(core->dbg_info.addr);
 #ifdef CONFIG_MFC_USE_COREDUMP
 	platform_device_unregister(&mfc_core_sscd_dev);
 #endif
-	timer_delete_sync(&core->meerkat_timer);
-	flush_workqueue(core->meerkat_wq);
-	destroy_workqueue(core->meerkat_wq);
-	timer_delete_sync(&core->mfc_idle_timer);
-	flush_workqueue(core->mfc_idle_wq);
-	destroy_workqueue(core->mfc_idle_wq);
-	flush_workqueue(core->butler_wq);
-	destroy_workqueue(core->butler_wq);
 	mfc_core_destroy_listable_wq_core(core);
 	mfc_core_run_deinit_hw(core);
 	free_irq(core->irq, core);

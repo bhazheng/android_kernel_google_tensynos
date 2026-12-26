@@ -522,7 +522,7 @@ static int mfc_open(struct file *file)
 	MFC_TRACE_CTX_LT("[INFO] %s %s opened (ctx:%d, total:%d)\n", ctx->is_drm ? "DRM" : "Normal",
 			mfc_is_decoder_node(node) ? "DEC" : "ENC", ctx->num, dev->num_inst);
 
-	queue_work(dev->butler_wq, &dev->butler_work);
+	mfc_queue_work(&dev->butler_wq, &dev->butler_work);
 
 	mutex_unlock(&dev->mfc_mutex);
 	return ret;
@@ -647,7 +647,7 @@ static int mfc_release(struct file *file)
 
 	mfc_dev_info("mfc driver release finished [%d:%d]\n", dev->num_drm_inst, dev->num_inst);
 
-	queue_work(dev->butler_wq, &dev->butler_work);
+	mfc_queue_work(&dev->butler_wq, &dev->butler_work);
 
 end_release:
 	mutex_unlock(&dev->mfc_migrate_mutex);
@@ -1023,6 +1023,7 @@ static struct video_device *__mfc_video_device_register(struct mfc_dev *dev,
 /* MFC probe function */
 static int mfc_probe(struct platform_device *pdev)
 {
+	struct workqueue_struct *wq;
 	struct device *device = &pdev->dev;
 	struct device_node *np = device->of_node;
 	struct mfc_dev *dev;
@@ -1122,22 +1123,26 @@ static int mfc_probe(struct platform_device *pdev)
 	/* end of node setting*/
 
 	/* instance migration worker */
-	dev->migration_wq = alloc_workqueue("mfc/inst_migration", WQ_UNBOUND
+	wq = alloc_workqueue("mfc/inst_migration", WQ_UNBOUND
 					| WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
-	if (dev->migration_wq == NULL) {
+	if (wq == NULL) {
 		dev_err(&pdev->dev, "failed to create workqueue for migration wq\n");
+		ret = -ENOMEM;
 		goto err_migration_work;
 	}
 	INIT_WORK(&dev->migration_work, mfc_rm_migration_worker);
+	smp_store_release(&dev->migration_wq, wq);
 
 	/* main butler worker */
-	dev->butler_wq = alloc_workqueue("mfc/butler", WQ_UNBOUND
+	wq = alloc_workqueue("mfc/butler", WQ_UNBOUND
 					| WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
-	if (dev->butler_wq == NULL) {
+	if (wq == NULL) {
 		dev_err(&pdev->dev, "failed to create workqueue for butler\n");
+		ret = -ENOMEM;
 		goto err_butler_wq;
 	}
 	INIT_WORK(&dev->butler_work, mfc_butler_worker);
+	smp_store_release(&dev->butler_wq, wq);
 
 	/* dump information call-back function */
 	dev->dump_ops = &mfc_dump_ops;
@@ -1154,7 +1159,9 @@ static int mfc_probe(struct platform_device *pdev)
 
 /* Deinit MFC if probe had failed */
 err_butler_wq:
-	destroy_workqueue(dev->migration_wq);
+	wq = xchg(&dev->migration_wq, NULL);
+	synchronize_rcu();
+	destroy_workqueue(wq);
 err_migration_work:
 	video_unregister_device(dev->vfd_enc_otf_drm);
 alloc_vdev_enc_otf_drm:
@@ -1180,14 +1187,17 @@ err_res_mem:
 /* Remove the driver */
 static void mfc_remove(struct platform_device *pdev)
 {
+	struct workqueue_struct *butler_wq, *migration_wq;
 	struct mfc_dev *dev = platform_get_drvdata(pdev);
 
 	dev_dbg(&pdev->dev, "%s++\n", __func__);
 	v4l2_info(&dev->v4l2_dev, "Removing %s\n", pdev->name);
-	flush_workqueue(dev->butler_wq);
-	destroy_workqueue(dev->butler_wq);
-	flush_workqueue(dev->migration_wq);
-	destroy_workqueue(dev->migration_wq);
+	butler_wq = xchg(&dev->butler_wq, NULL);
+	migration_wq = xchg(&dev->migration_wq, NULL);
+	synchronize_rcu();
+	destroy_workqueue(butler_wq);
+	destroy_workqueue(migration_wq);
+
 	mfc_deinit_debugfs(dev);
 	video_unregister_device(dev->vfd_enc);
 	video_unregister_device(dev->vfd_dec);
