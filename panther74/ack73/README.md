@@ -1,10 +1,10 @@
 # Panther ACK 7.4 Patch Series Catalog
 
-Total patches: **204** (`0001` to `0204`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
+Total patches: **205** (`0001` to `0205`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
 
 Apply order is defined by [series](series). The table below indexes every patch by subsystem category.
 
-## Panther boot and runtime fixes (10)
+## Panther boot and runtime fixes (11)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -18,6 +18,7 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0202 | `0202-drm-samsung-stop-vblank-before-releasing-the-TE-inte.patch` | drm: samsung: stop vblank before releasing the TE interrupt | 2 |
 | 0203 | `0203-spi-match-GPS-and-touch-aliases-and-use-the-default-.patch` | spi: match GPS and touch aliases and use the default GPS pin state | 2 |
 | 0204 | `0204-soc-google-initialize-secure-logging-only-when-EL3-s.patch` | soc: google: initialize secure logging only when EL3 supports it | 1 |
+| 0205 | `0205-gpu-exynos-use-system_percpu_wq-for-G2D-QoS-release.patch` | gpu: exynos: use system_percpu_wq for G2D QoS release | 1 |
 
 ## Pass 4 (12)
 
