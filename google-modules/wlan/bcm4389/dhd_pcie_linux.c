@@ -1195,7 +1195,11 @@ static int dhdpcie_suspend_dev(struct pci_dev *dev)
 		DHD_ERROR(("%s: pci_set_power_state error %d\n",
 			__FUNCTION__, ret));
 	}
-	dev->state_saved = FALSE;
+	/*
+	 * Keep PCI core's state_saved flag set while the device is in D3hot so
+	 * pci_pm_suspend() does not warn about an unsaved PCI state. The
+	 * driver's own pch->state copy is still restored by dhdpcie_resume_dev().
+	 */
 	dhdpcie_suspend_dump_cfgregs(bus, "AFTER_EP_SUSPEND");
 	return ret;
 }
