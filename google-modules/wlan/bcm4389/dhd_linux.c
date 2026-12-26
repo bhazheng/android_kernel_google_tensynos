@@ -22365,6 +22365,10 @@ dhd_ring_init(dhd_pub_t *dhdp, uint8 *buf, uint32 buf_size, uint32 elem_size,
 	ret_ring = (dhd_ring_info_t *)buf;
 	ret_ring->type = type;
 	ret_ring->ring_sync = (void *)DHD_RING_SYNC_LOCK_INIT(dhdp->osh);
+	if (!ret_ring->ring_sync) {
+		DHD_RING_ERR(("RING SYNC LOCK INIT FAILED\n"));
+		return NULL;
+	}
 	ret_ring->magic = DHD_RING_MAGIC;
 
 	if (type == DHD_RING_TYPE_FIXED) {
@@ -22422,7 +22426,7 @@ dhd_ring_deinit(dhd_pub_t *dhdp, void *_ring)
 static inline uint32
 __dhd_ring_ptr2idx(void *ring, void *ptr, char *sig, uint32 type)
 {
-	uint32 diff;
+	ptrdiff_t byte_diff;
 	uint32 ret_idx = (uint32)DHD_RING_IDX_INVALID;
 	uint32 elem_size, elem_cnt;
 	void *elem;
@@ -22442,16 +22446,17 @@ __dhd_ring_ptr2idx(void *ring, void *ptr, char *sig, uint32 type)
 		return ret_idx;
 	}
 
-	if (ptr < elem) {
+	if (ptr < elem || elem_size == 0) {
 		DHD_RING_ERR(("INVALID POINTER %s:%p, ring->elem:%p\n", sig, ptr, elem));
 		return ret_idx;
 	}
-	diff = (uint32)((uint8 *)ptr - (uint8 *)elem);
-	if (diff % elem_size != 0) {
+	byte_diff = (const uint8 *)ptr - (const uint8 *)elem;
+	if ((uintptr_t)byte_diff >= (uintptr_t)elem_cnt * elem_size ||
+	    (uintptr_t)byte_diff % elem_size != 0) {
 		DHD_RING_ERR(("INVALID POINTER %s:%p, ring->elem:%p\n", sig, ptr, elem));
 		return ret_idx;
 	}
-	ret_idx = diff / elem_size;
+	ret_idx = (uint32)((uintptr_t)byte_diff / elem_size);
 	if (ret_idx >= elem_cnt) {
 		DHD_RING_ERR(("INVALID POINTER max:%d cur:%d\n", elem_cnt, ret_idx));
 	}

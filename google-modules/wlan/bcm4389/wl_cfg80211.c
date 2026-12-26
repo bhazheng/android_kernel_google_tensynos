@@ -25894,7 +25894,18 @@ int wl_get_usable_channels(struct bcm_cfg80211 *cfg, usable_channel_info_t *u_in
 		sta_assoc_freq = wl_channel_to_frequency(channel, band);
 	}
 
-	list_count = ((wl_chanspec_list_v1_t *)chan_list)->count;
+	{
+		uint16 max_count = (CHANINFO_LIST_BUF_SIZE -
+			offsetof(wl_chanspec_list_v1_t, chspecs)) /
+			sizeof(wl_chanspec_attr_v1_t);
+
+		list_count = dtoh16(((wl_chanspec_list_v1_t *)chan_list)->count);
+		if (list_count > max_count) {
+			WL_ERR(("clamping chan_list count %u to %u\n",
+				list_count, max_count));
+			list_count = max_count;
+		}
+	}
 	for (i = 0; i < list_count; i++) {
 		if (u_info->max_size <= idx) {
 			WL_ERR(("No more space to add usable channel info idx:%d max_size:%u\n",
@@ -26224,32 +26235,32 @@ wl_cfgvendor_custom_advlog_conn(struct bcm_cfg80211 *cfg, struct net_device *dev
 	}
 	ssid_str[sme->ssid_len] = '\0';
 
-	buf_pos = snprintf(advlog, SUPP_LOG_LEN, "[CONN] CONNECTING ssid=\"%s\" ",
+	buf_pos = scnprintf(advlog, SUPP_LOG_LEN, "[CONN] CONNECTING ssid=\"%s\" ",
 		ssid_str);
 
 	if (sme->bssid && !ETHER_ISBCAST(sme->bssid)) {
 		/* do not print to the kernel, only for framework (MACDBG_FULL) */
-		buf_pos += snprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
+		buf_pos += scnprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
 			"bssid="MACDBG_FULL" ", MAC2STRDBG_FULL(sme->bssid));
 	}
 	if (sme->bssid_hint && !ETHER_ISBCAST(sme->bssid_hint)) {
 		/* do not print to the kernel, only for framework (MACDBG_FULL) */
-		buf_pos += snprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
+		buf_pos += scnprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
 			"bssid_hint="MACDBG_FULL" ", MAC2STRDBG_FULL(sme->bssid_hint));
 	}
 	if (sme->channel) {
-		buf_pos += snprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
+		buf_pos += scnprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
 			"freq=%d ", sme->channel->center_freq);
 	}
 	if (sme->channel_hint) {
-		buf_pos += snprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
+		buf_pos += scnprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
 			"freq_hint=%d ", sme->channel_hint->center_freq);
 	}
-	buf_pos += snprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
+	buf_pos += scnprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
 		"pairwise=0x%x group=0x%x akm=0x%x auth_type=%d ",
 		sec->cipher_pairwise, sec->cipher_group, sec->wpa_auth, sec->auth_type);
 	if (sec->fw_mfp == WL_MFP_REQUIRED) {
-		buf_pos += snprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
+		buf_pos += scnprintf(&advlog[buf_pos], SUPP_LOG_LEN - buf_pos,
 			"group_mgmt=0x%x", sme->crypto.akm_suites[0]);
 	}
 
@@ -26322,6 +26333,7 @@ wl_cfg80211_get_roam_params(struct net_device *dev, uint32 *data, uint16 data_le
 		ioctl_buf, WLC_IOCTL_MEDLEN, NULL);
 	if (unlikely(err)) {
 		WL_ERR(("get roam_params id %d error %d\n", id, err));
+		goto exit;
 	}
 
 	pxtlv = (const uint8 *)&ioctl_buf->data[0];

@@ -648,7 +648,8 @@ dhd_flowid_find(dhd_pub_t *dhdp, uint8 ifindex, uint8 prio, char *sa, char *da)
 			hash = DHD_FLOWRING_HASHINDEX(da, prio);
 			cur = if_flow_lkup[ifindex].fl_hash[hash];
 			while (cur != NULL) {
-				if (!memcmp(cur->flow_info.da, da, ETHER_ADDR_LEN)) {
+				if (!memcmp(cur->flow_info.da, da, ETHER_ADDR_LEN) &&
+				    (cur->flow_info.tid == prio)) {
 					DHD_FLOWID_UNLOCK(dhdp->flowid_lock, flags);
 					return cur->flowid;
 				}
@@ -754,6 +755,7 @@ dhd_flowid_alloc(dhd_pub_t *dhdp, uint8 ifindex, uint8 prio, char *sa, char *da)
 	if_flow_lkup_t *if_flow_lkup;
 	int hash;
 	uint16 flowid;
+	uint8 role;
 	unsigned long flags;
 
 	fl_hash_node = (flow_hash_info_t *) MALLOCZ(dhdp->osh, sizeof(flow_hash_info_t));
@@ -765,9 +767,8 @@ dhd_flowid_alloc(dhd_pub_t *dhdp, uint8 ifindex, uint8 prio, char *sa, char *da)
 
 	DHD_FLOWID_LOCK(dhdp->flowid_lock, flags);
 	flowid = dhd_flowid_map_alloc(dhdp, ifindex, prio, da);
-	DHD_FLOWID_UNLOCK(dhdp->flowid_lock, flags);
-
 	if (flowid == FLOWID_INVALID) {
+		DHD_FLOWID_UNLOCK(dhdp->flowid_lock, flags);
 		MFREE(dhdp->osh, fl_hash_node,  sizeof(flow_hash_info_t));
 		DHD_ERROR_RLMT(("%s: cannot get free flowid \n", __FUNCTION__));
 		return FLOWID_INVALID;
@@ -778,8 +779,8 @@ dhd_flowid_alloc(dhd_pub_t *dhdp, uint8 ifindex, uint8 prio, char *sa, char *da)
 	fl_hash_node->flow_info.ifindex = ifindex;
 	fl_hash_node->next = NULL;
 
-	DHD_FLOWID_LOCK(dhdp->flowid_lock, flags);
 	if_flow_lkup = (if_flow_lkup_t *)dhdp->if_flow_lkup;
+	role = if_flow_lkup[ifindex].role;
 
 	if (DHD_IF_ROLE_GENERIC_STA(dhdp, ifindex)) {
 		/* For STA/GC non TDLS dest and WDS dest we allocate entry based on prio only */
@@ -815,18 +816,18 @@ dhd_flowid_alloc(dhd_pub_t *dhdp, uint8 ifindex, uint8 prio, char *sa, char *da)
 	}
 	DHD_FLOWID_UNLOCK(dhdp->flowid_lock, flags);
 
-	DHD_INFO(("%s: allocated flowid %d\n", __FUNCTION__, fl_hash_node->flowid));
+	DHD_INFO(("%s: allocated flowid %d\n", __FUNCTION__, flowid));
 
-	if (fl_hash_node->flowid > dhdp->max_tx_flowid) {
+	if (flowid > dhdp->max_tx_flowid) {
 		DHD_ERROR(("%s: flowid=%d max_tx_flowid=%d ifindex=%d prio=%d role=%d\n",
-			__FUNCTION__, fl_hash_node->flowid, dhdp->max_tx_flowid,
-			ifindex, prio, if_flow_lkup[ifindex].role));
+			__FUNCTION__, flowid, dhdp->max_tx_flowid,
+			ifindex, prio, role));
 		dhd_prhex("da", (uchar *)da, ETHER_ADDR_LEN, DHD_ERROR_VAL);
 		dhd_prhex("sa", (uchar *)sa, ETHER_ADDR_LEN, DHD_ERROR_VAL);
 		return FLOWID_INVALID;
 	}
 
-	return fl_hash_node->flowid;
+	return flowid;
 } /* dhd_flowid_alloc */
 
 /** Get flow ring ID, if not present try to create one */
