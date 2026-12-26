@@ -203,30 +203,30 @@ static int xhci_exynos_check_port(struct xhci_hcd_exynos *exynos, struct usb_dev
 			__func__, udev->descriptor.bDeviceClass,
 						udev->speed);
 		dev_dbg(ddev, "udev = %pK, state = %d\n", udev, udev->state);
-		if (udev && udev->state == USB_STATE_CONFIGURED) {
-			if (!udev->config || !udev->config->interface[0])
+		if (udev->state == USB_STATE_CONFIGURED) {
+			config = READ_ONCE(udev->actconfig);
+			if (!config || !config->desc.bNumInterfaces ||
+			    !config->intf_cache[0] || !config->intf_cache[0]->num_altsetting)
 				continue;
 
-			bInterfaceClass	= udev->config->interface[0]
-					->cur_altsetting->desc.bInterfaceClass;
-			if (on) {
-				config = udev->config;
+			bInterfaceClass = config->intf_cache[0]->altsetting[0].desc.bInterfaceClass;
+			/* The USB core holds the device lock only for the notified device. */
+			if (on && udev == dev) {
 				for (i = 0; i < config->desc.bNumInterfaces &&
 				     i < USB_MAXINTERFACES; i++) {
 					if (!config->intf_cache[i] ||
-					    !config->intf_cache[i]->altsetting)
+					    !config->intf_cache[i]->num_altsetting)
 						continue;
-					desc = &config->intf_cache[i]->altsetting->desc;
+					desc = &config->intf_cache[i]->altsetting[0].desc;
 					if (desc->bInterfaceClass == USB_CLASS_AUDIO) {
-						udev->do_remote_wakeup =
-							(udev->config->desc.bmAttributes &
-								USB_CONFIG_ATT_WAKEUP) ? 1 : 0;
-						if (udev->do_remote_wakeup == 1) {
+						dev->do_remote_wakeup = !!(config->desc.bmAttributes &
+									 USB_CONFIG_ATT_WAKEUP);
+						if (dev->do_remote_wakeup) {
 							device_init_wakeup(ddev, 1);
 							usb_enable_autosuspend(dev);
 						}
 						dev_dbg(ddev, "%s, remote_wakeup = %d\n",
-							__func__, udev->do_remote_wakeup);
+							__func__, dev->do_remote_wakeup);
 						break;
 					}
 				}

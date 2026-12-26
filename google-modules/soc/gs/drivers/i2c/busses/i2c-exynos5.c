@@ -1271,16 +1271,13 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 	i2c->adap.class   = I2C_CLASS_HWMON;
 
 	i2c->clk = devm_clk_get(&pdev->dev, "gate_hsi2c_clk");
-	if (IS_ERR(i2c->clk)) {
-		dev_err(&pdev->dev, "cannot get clock\n");
-		return -ENOENT;
-	}
+	if (IS_ERR(i2c->clk))
+		return dev_err_probe(&pdev->dev, PTR_ERR(i2c->clk), "cannot get clock\n");
 
 	i2c->rate_clk = devm_clk_get(&pdev->dev, "ipclk_hsi2c");
-	if (IS_ERR(i2c->rate_clk)) {
-		dev_err(&pdev->dev, "cannot get rate clock\n");
-		return -ENOENT;
-	}
+	if (IS_ERR(i2c->rate_clk))
+		return dev_err_probe(&pdev->dev, PTR_ERR(i2c->rate_clk),
+				     "cannot get rate clock\n");
 
 	ret = clk_prepare(i2c->clk);
 	if (ret) {
@@ -1310,13 +1307,15 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, i2c);
 #ifdef CONFIG_PM
-	pm_runtime_get_sync(&pdev->dev);
+	ret = pm_runtime_resume_and_get(&pdev->dev);
+	if (ret < 0)
+		goto err_pm;
 #else
 	exynos_update_ip_idle_status(i2c->idle_ip_index, 0);
 	ret = clk_enable(i2c->clk);
 	if (ret) {
 		exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-		goto err_clk1;
+		goto err_pm;
 	}
 #endif
 	exynos_usi_init(i2c);
@@ -1375,7 +1374,6 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 #ifdef CONFIG_PM
 	pm_runtime_disable(&pdev->dev);
 #endif
- err_clk1:
 	clk_unprepare(i2c->clk);
 	return ret;
 }
@@ -1415,7 +1413,7 @@ static int exynos5_i2c_runtime_resume(struct device *dev)
 
 	exynos_update_ip_idle_status(i2c->idle_ip_index, 0);
 	ret = clk_enable(i2c->clk);
-	i2c->runtime_resumed = 1;
+	i2c->runtime_resumed = !ret;
 	if (ret) {
 		exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
 		return ret;

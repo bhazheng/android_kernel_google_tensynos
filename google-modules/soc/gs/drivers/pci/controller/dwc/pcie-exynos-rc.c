@@ -5664,7 +5664,9 @@ probe_fail:
 	if (exynos_pcie->use_phy_isol_con)
 		exynos_pcie_phy_isolation(exynos_pcie, PCIE_PHY_ISOLATION);
 
+#if IS_ENABLED(CONFIG_GS_S2MPU)
 probe_fail_pm:
+#endif
 	if (ret) {
 		pm_runtime_put_sync(&pdev->dev);
 		pm_runtime_disable(&pdev->dev);
