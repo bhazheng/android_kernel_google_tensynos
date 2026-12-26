@@ -32,6 +32,22 @@ static struct exynos_pm_qos_request *memlat_cpu_qos_array[CONFIG_VH_SCHED_MAX_CP
 static int memlat_cpuidle_state_aware[CONFIG_VH_SCHED_MAX_CPU_NR];
 DEFINE_STATIC_SRCU(memlat_srcu);
 
+/* The governor depends on this module and registers its monitors later. */
+static bool memlat_ready[CONFIG_VH_SCHED_MAX_CPU_NR];
+
+void memlat_monitor_registered(struct device_node *target)
+{
+	u32 cpu;
+
+	if (!target || of_property_read_u32(target, "cpu", &cpu) ||
+	    cpu >= ARRAY_SIZE(memlat_ready))
+		return;
+
+	/* Publish the monitor only after governor registration succeeds. */
+	smp_store_release(&memlat_ready[cpu], true);
+}
+EXPORT_SYMBOL_GPL(memlat_monitor_registered);
+
 struct device **get_memlat_dev_array(void)
 {
 	return memlat_dev_array;
@@ -286,7 +302,14 @@ static int gs_memlat_devfreq_probe(struct platform_device *pdev)
 {
 	int ret = 0;
 	struct exynos_devfreq_data *data;
-	struct dev_pm_opp;
+	u32 cpu;
+
+	if (of_property_read_u32(pdev->dev.of_node, "cpu", &cpu) ||
+	    cpu >= ARRAY_SIZE(memlat_ready) || cpu >= nr_cpu_ids)
+		return -EINVAL;
+	/* Pair with the monitor registration before creating the OPP table. */
+	if (!smp_load_acquire(&memlat_ready[cpu]))
+		return -EPROBE_DEFER;
 
 	data = kzalloc(sizeof(*data), GFP_KERNEL);
 	if (!data) {
@@ -331,8 +354,8 @@ static int gs_memlat_devfreq_probe(struct platform_device *pdev)
 		devfreq_add_device(data->dev, &data->devfreq_profile,
 				   data->governor_name, data->governor_data);
 	if (IS_ERR(data->devfreq)) {
-		dev_err(data->dev, "failed devfreq device added\n");
-		ret = -EPROBE_DEFER;
+		ret = dev_err_probe(data->dev, PTR_ERR(data->devfreq),
+				    "failed to add devfreq device\n");
 		goto err_devfreq;
 	}
 

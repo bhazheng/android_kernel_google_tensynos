@@ -605,10 +605,12 @@ int register_memlat(struct device *dev, struct memlat_hwmon *hw)
 	}
 
 out:
-	if (!ret)
+	if (!ret) {
+		memlat_monitor_registered(hw->of_node);
 		dev_info(dev, "Memory Latency governor registered.\n");
-	else
+	} else {
 		dev_err(dev, "Memory Latency governor registration failed!\n");
+	}
 
 	return ret;
 }

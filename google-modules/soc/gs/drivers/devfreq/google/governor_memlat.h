@@ -136,6 +136,7 @@ struct memlat_mon {
 };
 
 #if IS_ENABLED(CONFIG_DEVFREQ_GOV_MEMLAT)
+void memlat_monitor_registered(struct device_node *target);
 int register_memlat(struct device *dev, struct memlat_hwmon *hw);
 int register_compute(struct device *dev, struct memlat_hwmon *hw);
 int update_memlat(struct memlat_hwmon *hw);
