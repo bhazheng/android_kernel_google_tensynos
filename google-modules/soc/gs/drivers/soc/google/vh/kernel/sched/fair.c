@@ -3086,7 +3086,8 @@ void update_thermal_freq_cap(unsigned int cpu)
 		return;
 
 	mutex_lock(&thermal_cap_mutex);
-	WARN_ON(find_target_cap(thermal_cap[cpu].freq, cpu));
+	if (thermal_cap[cpu].freq)
+		WARN_ON(find_target_cap(thermal_cap[cpu].freq, cpu));
 	mutex_unlock(&thermal_cap_mutex);
 }
 EXPORT_SYMBOL_GPL(update_thermal_freq_cap);
