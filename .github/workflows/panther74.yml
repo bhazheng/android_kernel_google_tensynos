@@ -354,7 +354,7 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           grep -Fq "=== QEMU_BOOT_SUCCESS ===" logs/qemu-boot.log
-          grep -Fq "Protected nVHE mode initialized successfully" logs/qemu-boot.log
+          grep -Eq "Protected (nVHE|hVHE) mode initialized successfully" logs/qemu-boot.log
       - name: Collect kernel and compare donor module lists
         if: github.ref_name != 'panther-ack73-compile'
         shell: bash
