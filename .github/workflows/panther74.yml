@@ -338,8 +338,8 @@ jobs:
               f.write(b'#BOOTCONFIG\n')
           PY
           set +e
-          timeout -k 5 90 qemu-system-aarch64 \
-            -M virt,virtualization=on,gic-version=3 -cpu cortex-a57 -smp 4 -m 2G \
+          timeout -k 5 120 qemu-system-aarch64 \
+            -M virt,virtualization=on,gic-version=3 -cpu max,pauth-impdef=on -smp 4 -m 2G \
             -nographic -no-reboot \
             -kernel linux/out/arch/arm64/boot/Image \
             -initrd qemu-initramfs.cpio.gz \
