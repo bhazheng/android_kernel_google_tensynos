@@ -3866,6 +3866,7 @@ static void fts_ts_shutdown(struct spi_device *spi)
 }
 
 static const struct spi_device_id fts_ts_id[] = {
+    {"ts", 0},
     {FTS_DRIVER_NAME, 0},
     {},
 };

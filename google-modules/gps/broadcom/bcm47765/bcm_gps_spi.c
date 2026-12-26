@@ -1225,6 +1225,11 @@ static int gps_initialize_pinctrl(struct bcm_spi_priv *data)
 	int ret = 0;
 	struct device *dev = &data->spi->dev;
 
+	/* The device core selects the default state on boards without sleep pins. */
+	if (of_property_match_string(dev->of_node, "pinctrl-names", "gps_active") < 0 &&
+	    of_property_match_string(dev->of_node, "pinctrl-names", "gps_suspend") < 0)
+		return 0;
+
 	/* Get pinctrl if target uses pinctrl */
 	data->ts_pinctrl = devm_pinctrl_get(dev);
 	if (IS_ERR_OR_NULL(data->ts_pinctrl)) {
@@ -1359,7 +1364,6 @@ static int bcm_spi_probe(struct spi_device *spi)
 	bool skip_validity_check;
 	bool legacy_patch = false;
 	int ret;
-	int error = 0;
 
 	/* Check GPIO# */
 #ifndef CONFIG_OF
@@ -1474,7 +1478,9 @@ static int bcm_spi_probe(struct spi_device *spi)
 		goto err_exit;
 	}
 	/* Init - pinctrl */
-	error = gps_initialize_pinctrl(priv);
+	ret = gps_initialize_pinctrl(priv);
+	if (ret)
+		goto free_wq;
 
 	/* Register misc device */
 	priv->misc.minor = MISC_DYNAMIC_MINOR;
@@ -1593,6 +1599,7 @@ static void bcm_spi_remove(struct spi_device *spi)
 }
 
 static const struct spi_device_id bcm_spi_id[] = {
+	{"bcm4775", 0},
 	{"ssp-spi", 0},
 	{}
 };
