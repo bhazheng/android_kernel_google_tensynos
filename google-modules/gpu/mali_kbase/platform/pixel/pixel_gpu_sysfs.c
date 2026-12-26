@@ -77,6 +77,12 @@ static ssize_t clock_info_show(struct device *dev, struct device_attribute *attr
 	if (!pc)
 		return -ENODEV;
 
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
+
 	/* Basic status */
 
 	ret += scnprintf(buf + ret, PAGE_SIZE - ret,
@@ -154,6 +160,8 @@ static ssize_t clock_info_show(struct device *dev, struct device_attribute *attr
 
 #endif /* CONFIG_MALI_PIXEL_GPU_QOS */
 
+	mutex_unlock(&pc->dvfs.lock);
+
 	return ret;
 }
 
@@ -166,6 +174,12 @@ static ssize_t dvfs_table_show(struct device *dev, struct device_attribute *attr
 
 	if (!pc)
 		return -ENODEV;
+
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 
 	ret += scnprintf(buf + ret, PAGE_SIZE - ret,
 		" gpu_0   gpu_0   gpu_1   gpu_1  util util hyste- int_clk  mif_clk cpu0_clk cpu1_clk cpu2_clk    mcu      mcu\n"
@@ -198,6 +212,8 @@ static ssize_t dvfs_table_show(struct device *dev, struct device_attribute *attr
 			pc->dvfs.table[i].mcu_util_max);
 	}
 
+	mutex_unlock(&pc->dvfs.lock);
+
 	return ret;
 }
 
@@ -213,9 +229,12 @@ static ssize_t power_stats_show(struct device *dev, struct device_attribute *att
 
 	/* First trigger an update */
 	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 	gpu_dvfs_metrics_update(kbdev, pc->dvfs.level, pc->dvfs.level,
 		gpu_pm_get_power_state(kbdev));
-	mutex_unlock(&pc->dvfs.lock);
 
 	ret = scnprintf(buf + ret, PAGE_SIZE - ret, "DVFS stats: (times in ms)\n");
 
@@ -227,6 +246,7 @@ static ssize_t power_stats_show(struct device *dev, struct device_attribute *att
 			pc->dvfs.table[i].metrics.entry_count,
 			pc->dvfs.table[i].metrics.time_last_entry / NSEC_PER_MSEC);
 	}
+	mutex_unlock(&pc->dvfs.lock);
 
 	ret += scnprintf(buf + ret, PAGE_SIZE - ret, "Summary stats: (times in ms)\n");
 
@@ -254,19 +274,27 @@ static ssize_t gpu_top_show(struct device *dev, struct device_attribute *attr, c
 	struct pixel_context *pc = kbdev->platform_context;
 	struct gpu_dvfs_metrics_uid_stats *entry = NULL;
 	u64 now;
+	u64 max_cycles_per_ms;
 	unsigned long flags;
 	unsigned bkt;
 
 	if (!pc)
 		return -ENODEV;
 
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
+	/* The GPU cycles increase with the top level clock on CSF. */
+	max_cycles_per_ms = pc->dvfs.table[0].clk[GPU_DVFS_CLK_TOP_LEVEL] / 1000;
+	mutex_unlock(&pc->dvfs.lock);
+
 	/* Grab the lock before reading and modifying the entries upon sysfs read. */
 	spin_lock_irqsave(&pc->dvfs.metrics.lock, flags);
 	now = ktime_get_ns();
 	hash_for_each(pc->dvfs.metrics.uid_stats_table, bkt, entry, uid_list_node) {
 		const u64 delta_ns = now - entry->timestamp_ns_last;
-                /* The GPU cycles increase with the top level clock on CSF. */
-		const u64 max_cycles_per_ms = pc->dvfs.table[0].clk[GPU_DVFS_CLK_TOP_LEVEL] / 1000;
 		const u64 max_cycles_since_last_read = (max_cycles_per_ms * delta_ns) / 1000;
 		const u64 dec_precision = 100;
 		const u64 val_cycles_pct = max_cycles_since_last_read ?
@@ -301,10 +329,16 @@ static ssize_t uid_time_in_state_show(struct device *dev, struct device_attribut
 	if (!pc)
 		return -ENODEV;
 
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 	ret += scnprintf(buf + ret, PAGE_SIZE - ret, "uid: ");
 	for (i=0; i < pc->dvfs.table_size; i++)
 		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%u ",
 			pc->dvfs.table[i].clk[GPU_DVFS_CLK_SHADERS]);
+	mutex_unlock(&pc->dvfs.lock);
 	ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\n");
 
 	/* Grab the lock before reading the entries upon sysfs read. */
@@ -345,8 +379,11 @@ static ssize_t trigger_fw_fault_store(struct device *dev, struct device_attribut
 
 	/* Make this a no-op on -user builds. */
 	if ((!dpm) || of_property_read_string(dpm, "variant", &variant) ||
-	    (!strcmp(variant, "user")))
+	    (!strcmp(variant, "user"))) {
+		of_node_put(dpm);
 		return count;
+	}
+	of_node_put(dpm);
 
 	(void)attr, (void)buf;
 
@@ -357,7 +394,7 @@ static ssize_t trigger_fw_fault_store(struct device *dev, struct device_attribut
 
 	dev_warn(kbdev->dev, "pixel: patching csffw 0x%x to 0x%x\n", addr, 0xFFFFFFFF);
 	kbase_csf_update_firmware_memory_exe(kbdev, addr, 0xFFFFFFFF);
-	mdelay(1000);
+	msleep(1000);
 	dev_warn(kbdev->dev, "pixel: patching csffw 0x%x to 0x%x (NOP)\n",
 		addr, 0xbf00bf00 /*ARMV7_DOUBLE_NOP_INSTR*/);
 	kbase_csf_update_firmware_memory_exe(kbdev, addr,
@@ -381,13 +418,22 @@ static ssize_t cur_freq_show(struct device *dev, struct device_attribute *attr, 
 {
 	struct kbase_device *kbdev = dev->driver_data;
 	struct pixel_context *pc = kbdev->platform_context;
+	ssize_t ret;
 
 	if (!pc)
 		return -ENODEV;
 
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 	/* We use level_target in case the clock has been set while the GPU was powered down */
-	return scnprintf(buf, PAGE_SIZE, "%d\n",
+	ret = scnprintf(buf, PAGE_SIZE, "%d\n",
 		pc->dvfs.table[pc->dvfs.level_target].clk[GPU_DVFS_CLK_SHADERS]);
+	mutex_unlock(&pc->dvfs.lock);
+
+	return ret;
 }
 
 static ssize_t available_frequencies_show(struct device *dev, struct device_attribute *attr,
@@ -401,9 +447,15 @@ static ssize_t available_frequencies_show(struct device *dev, struct device_attr
 	if (!pc)
 		return -ENODEV;
 
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 	for (i = 0; i < pc->dvfs.table_size; i++)
 		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%d ",
 			pc->dvfs.table[i].clk[GPU_DVFS_CLK_SHADERS]);
+	mutex_unlock(&pc->dvfs.lock);
 
 	ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\n");
 
@@ -414,24 +466,42 @@ static ssize_t max_freq_show(struct device *dev, struct device_attribute *attr, 
 {
 	struct kbase_device *kbdev = dev->driver_data;
 	struct pixel_context *pc = kbdev->platform_context;
+	ssize_t ret;
 
 	if (!pc)
 		return -ENODEV;
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n",
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
+	ret = scnprintf(buf, PAGE_SIZE, "%d\n",
 		pc->dvfs.table[pc->dvfs.level_max].clk[GPU_DVFS_CLK_SHADERS]);
+	mutex_unlock(&pc->dvfs.lock);
+
+	return ret;
 }
 
 static ssize_t min_freq_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct kbase_device *kbdev = dev->driver_data;
 	struct pixel_context *pc = kbdev->platform_context;
+	ssize_t ret;
 
 	if (!pc)
 		return -ENODEV;
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n",
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
+	ret = scnprintf(buf, PAGE_SIZE, "%d\n",
 		pc->dvfs.table[pc->dvfs.level_min].clk[GPU_DVFS_CLK_SHADERS]);
+	mutex_unlock(&pc->dvfs.lock);
+
+	return ret;
 }
 
 static ssize_t scaling_min_compute_freq_show(struct device *dev,
@@ -439,12 +509,21 @@ static ssize_t scaling_min_compute_freq_show(struct device *dev,
 {
 	struct kbase_device *kbdev = dev->driver_data;
 	struct pixel_context *pc = kbdev->platform_context;
+	ssize_t ret;
 
 	if (!pc)
 		return -ENODEV;
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n",
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
+	ret = scnprintf(buf, PAGE_SIZE, "%d\n",
 		pc->dvfs.table[pc->dvfs.level_scaling_compute_min].clk[GPU_DVFS_CLK_SHADERS]);
+	mutex_unlock(&pc->dvfs.lock);
+
+	return ret;
 }
 
 static ssize_t hint_max_freq_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -452,16 +531,25 @@ static ssize_t hint_max_freq_show(struct device *dev, struct device_attribute *a
 	struct kbase_device *kbdev = dev->driver_data;
 	struct pixel_context *pc = kbdev->platform_context;
 	int sysfs_lock_level;
+	ssize_t ret;
 
 	if (!pc)
 		return -ENODEV;
 
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 	sysfs_lock_level = pc->dvfs.level_locks[GPU_DVFS_LEVEL_LOCK_HINT].level_max;
 	if (sysfs_lock_level < 0)
 		sysfs_lock_level = pc->dvfs.level_max;
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n",
+	ret = scnprintf(buf, PAGE_SIZE, "%d\n",
 		pc->dvfs.table[sysfs_lock_level].clk[GPU_DVFS_CLK_SHADERS]);
+	mutex_unlock(&pc->dvfs.lock);
+
+	return ret;
 }
 
 static ssize_t hint_max_freq_store(struct device *dev, struct device_attribute *attr,
@@ -498,16 +586,25 @@ static ssize_t hint_min_freq_show(struct device *dev, struct device_attribute *a
 	struct kbase_device *kbdev = dev->driver_data;
 	struct pixel_context *pc = kbdev->platform_context;
 	int sysfs_lock_level;
+	ssize_t ret;
 
 	if (!pc)
 		return -ENODEV;
 
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 	sysfs_lock_level = pc->dvfs.level_locks[GPU_DVFS_LEVEL_LOCK_HINT].level_min;
 	if (sysfs_lock_level < 0)
 		sysfs_lock_level = pc->dvfs.level_min;
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n",
+	ret = scnprintf(buf, PAGE_SIZE, "%d\n",
 		pc->dvfs.table[sysfs_lock_level].clk[GPU_DVFS_CLK_SHADERS]);
+	mutex_unlock(&pc->dvfs.lock);
+
+	return ret;
 }
 
 static ssize_t hint_min_freq_store(struct device *dev, struct device_attribute *attr,
@@ -544,16 +641,25 @@ static ssize_t scaling_max_freq_show(struct device *dev, struct device_attribute
 	struct kbase_device *kbdev = dev->driver_data;
 	struct pixel_context *pc = kbdev->platform_context;
 	int sysfs_lock_level;
+	ssize_t ret;
 
 	if (!pc)
 		return -ENODEV;
 
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 	sysfs_lock_level = pc->dvfs.level_locks[GPU_DVFS_LEVEL_LOCK_SYSFS].level_max;
 	if (sysfs_lock_level < 0)
 		sysfs_lock_level = pc->dvfs.level_max;
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n",
+	ret = scnprintf(buf, PAGE_SIZE, "%d\n",
 		pc->dvfs.table[sysfs_lock_level].clk[GPU_DVFS_CLK_SHADERS]);
+	mutex_unlock(&pc->dvfs.lock);
+
+	return ret;
 }
 
 static ssize_t scaling_max_freq_store(struct device *dev, struct device_attribute *attr,
@@ -588,16 +694,25 @@ static ssize_t scaling_min_freq_show(struct device *dev, struct device_attribute
 	struct kbase_device *kbdev = dev->driver_data;
 	struct pixel_context *pc = kbdev->platform_context;
 	int sysfs_lock_level;
+	ssize_t ret;
 
 	if (!pc)
 		return -ENODEV;
 
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 	sysfs_lock_level = pc->dvfs.level_locks[GPU_DVFS_LEVEL_LOCK_SYSFS].level_min;
 	if (sysfs_lock_level < 0)
 		sysfs_lock_level = pc->dvfs.level_min;
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n",
+	ret = scnprintf(buf, PAGE_SIZE, "%d\n",
 		pc->dvfs.table[sysfs_lock_level].clk[GPU_DVFS_CLK_SHADERS]);
+	mutex_unlock(&pc->dvfs.lock);
+
+	return ret;
 }
 
 static ssize_t scaling_min_freq_store(struct device *dev, struct device_attribute *attr,
@@ -639,14 +754,18 @@ static ssize_t time_in_state_show(struct device *dev, struct device_attribute *a
 
 	/* First trigger an update */
 	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 	gpu_dvfs_metrics_update(kbdev, pc->dvfs.level, pc->dvfs.level,
 		gpu_pm_get_power_state(kbdev));
-	mutex_unlock(&pc->dvfs.lock);
 
 	for (i = pc->dvfs.level_max; i <= pc->dvfs.level_min; i++)
 		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%8d %9d\n",
 			pc->dvfs.table[i].clk[GPU_DVFS_CLK_SHADERS],
 			(u32)(pc->dvfs.table[i].metrics.time_total / NSEC_PER_MSEC));
+	mutex_unlock(&pc->dvfs.lock);
 
 	return ret;
 }
@@ -663,9 +782,12 @@ static ssize_t trans_stat_show(struct device *dev, struct device_attribute *attr
 
 	/* First trigger an update */
 	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 	gpu_dvfs_metrics_update(kbdev, pc->dvfs.level, pc->dvfs.level,
 		gpu_pm_get_power_state(kbdev));
-	mutex_unlock(&pc->dvfs.lock);
 
 	ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%9s  :   %s\n", "From", "To");
 
@@ -687,6 +809,7 @@ static ssize_t trans_stat_show(struct device *dev, struct device_attribute *attr
 		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%10d\n",
 			(u32)(pc->dvfs.table[i].metrics.time_total / NSEC_PER_MSEC));
 	}
+	mutex_unlock(&pc->dvfs.lock);
 
 	ret += scnprintf(buf + ret, PAGE_SIZE - ret, "Total transition : %d\n", total);
 
@@ -929,6 +1052,7 @@ static int gpu_top_h_show(struct seq_file *file, void *data)
 	struct pixel_context *pc = kbdev->platform_context;
 	struct gpu_dvfs_metrics_uid_stats *entry = NULL;
 	u64 now;
+	u64 max_cycles_per_ms;
 	unsigned long flags;
 	unsigned bkt;
 
@@ -936,6 +1060,15 @@ static int gpu_top_h_show(struct seq_file *file, void *data)
 
 	if (!pc)
 		return -ENODEV;
+
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
+	/* The GPU cycles increase with the top level clock on CSF. */
+	max_cycles_per_ms = pc->dvfs.table[0].clk[GPU_DVFS_CLK_TOP_LEVEL] / 1000;
+	mutex_unlock(&pc->dvfs.lock);
 
 	seq_printf(file, "+-------+---------+-------+\n");
 	seq_printf(file, "|  UID  | CYCLES%% | TIME%% |\n");
@@ -946,8 +1079,6 @@ static int gpu_top_h_show(struct seq_file *file, void *data)
 	now = ktime_get_ns();
 	hash_for_each(pc->dvfs.metrics.uid_stats_table, bkt, entry, uid_list_node) {
 		const u64 delta_ns = now - entry->timestamp_ns_last;
-                /* The GPU cycles increase with the top level clock on CSF. */
-		const u64 max_cycles_per_ms = pc->dvfs.table[0].clk[GPU_DVFS_CLK_TOP_LEVEL] / 1000;
 		const u64 max_cycles_since_last_read = (max_cycles_per_ms * delta_ns) / 1000;
 		const u64 dec_precision = 100;
 		const u64 val_cycles_pct = max_cycles_since_last_read ?
@@ -999,13 +1130,21 @@ static int uid_time_in_state_h_show(struct seq_file *file, void *data)
 	if (!pc)
 		return -ENODEV;
 
+	mutex_lock(&pc->dvfs.lock);
+	if (!pc->dvfs.table || pc->dvfs.table_size <= 0) {
+		mutex_unlock(&pc->dvfs.lock);
+		return -ENODEV;
+	}
 	totals = kcalloc(pc->dvfs.table_size, sizeof(*totals), GFP_KERNEL);
-	if (!totals)
+	if (!totals) {
+		mutex_unlock(&pc->dvfs.lock);
 		return -ENOMEM;
+	}
 
 	seq_printf(file, "            | ");
 	for (i=0; i < pc->dvfs.table_size; i++)
 		seq_printf(file, "%9u  ", pc->dvfs.table[i].clk[GPU_DVFS_CLK_SHADERS]);
+	mutex_unlock(&pc->dvfs.lock);
 	seq_printf(file, "\n------------+-----------------------------------------------------------------\n");
 
 	/* Grab the lock before reading the entries upon debugfs read. */

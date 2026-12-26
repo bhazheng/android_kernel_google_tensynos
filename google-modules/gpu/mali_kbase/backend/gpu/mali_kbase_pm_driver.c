@@ -2860,9 +2860,11 @@ static void kbase_pm_timed_out(struct kbase_device *kbdev, const char *timeout_m
 
 	if (dpm && !of_property_read_string(dpm, "variant", &variant) &&
 	    strcmp(variant, "user")) {
+		of_node_put(dpm);
 		/* pixel : b/286061575: panic on gs201 non-user builds. */
 		panic("b/286061575: mali: kbase_pm_timed_out\n");
 	}
+	of_node_put(dpm);
 #endif
 	/* pixel: If either:
 	 *   1. L2/MCU power transition timed out, or,
@@ -3695,6 +3697,8 @@ static int kbase_pm_hw_issues_detect(struct kbase_device *kbdev)
 			 kbdev->hw_quirks_mmu);
 	} else {
 		error = kbase_set_mmu_quirks(kbdev);
+		if (error)
+			return error;
 	}
 
 	if (!of_property_read_u32(np, "quirks-ne", &kbdev->hw_quirks_ne)) {
@@ -3943,6 +3947,7 @@ static int kbase_pm_do_reset(struct kbase_device *kbdev)
 		return kbase_pm_hw_reset(kbdev);
 	}
 
+	destroy_hrtimer_on_stack(&rtdata.timer);
 	return -EINVAL;
 }
 

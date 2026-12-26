@@ -229,7 +229,7 @@ struct task_struct *kbase_kthread_run_rt(struct kbase_device *kbdev,
 		dev_warn(kbdev->dev, "RT thread name truncated to %s", name_buf);
 	}
 
-	task = kthread_create(threadfn, thread_param, name_buf);
+	task = kthread_create(threadfn, thread_param, "%s", name_buf);
 
 	if (!IS_ERR(task)) {
 		kbase_set_sched_rt(kbdev, task, name_buf);
@@ -256,7 +256,7 @@ int kbase_kthread_run_worker_rt(struct kbase_device *kbdev,
 
 	kthread_init_worker(worker);
 
-	task = kthread_create(kthread_worker_fn, worker, name_buf);
+	task = kthread_create(kthread_worker_fn, worker, "%s", name_buf);
 
 	if (!IS_ERR(task)) {
 		worker->task = task;
@@ -4552,13 +4552,16 @@ int kbase_sysfs_init(struct kbase_device *kbdev)
 	kbdev->mdev.mode = 0666;
 
 	err = sysfs_create_group(&kbdev->dev->kobj, &kbase_attr_group);
-	if (err)
+	if (err) {
+		put_device(kbdev->dev);
 		return err;
+	}
 
 	err = sysfs_create_group(&kbdev->dev->kobj, &kbase_scheduling_attr_group);
 	if (err) {
 		dev_err(kbdev->dev, "Creation of %s sysfs group failed", SYSFS_SCHEDULING_GROUP);
 		sysfs_remove_group(&kbdev->dev->kobj, &kbase_attr_group);
+		put_device(kbdev->dev);
 		return err;
 	}
 
@@ -4848,6 +4851,8 @@ static int kbase_device_runtime_resume(struct device *dev)
 	KBASE_KTRACE_ADD(kbdev, PM_RUNTIME_RESUME_CALLBACK, NULL, 0);
 	if (kbdev->pm.backend.callback_power_runtime_on) {
 		ret = kbdev->pm.backend.callback_power_runtime_on(kbdev);
+		if (ret)
+			return ret;
 		dev_dbg(dev, "runtime resume\n");
 	}
 

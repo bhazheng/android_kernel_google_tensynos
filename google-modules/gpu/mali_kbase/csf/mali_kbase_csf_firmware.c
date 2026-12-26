@@ -47,7 +47,9 @@
 #include <linux/firmware.h>
 #include <linux/mman.h>
 #include <linux/string.h>
+#include <linux/unaligned.h>
 #include <linux/mutex.h>
+#include <linux/overflow.h>
 #include <linux/ctype.h>
 #if (KERNEL_VERSION(4, 13, 0) <= LINUX_VERSION_CODE)
 #include <linux/set_memory.h>
@@ -948,7 +950,7 @@ retry_alloc:
 	/* Discover the virtual execution address field after the end of the name
 	 * field taking into account the NULL-termination character.
 	 */
-	interface->virtual_exe_start = *((u32 *)(name_entry + name_len + 1));
+	interface->virtual_exe_start = get_unaligned_le32(name_entry + name_len + 1);
 
 	mem_flags = convert_mem_flags(kbdev, flags, &cache_mode);
 
@@ -1050,16 +1052,21 @@ static int parse_timeline_metadata_entry(struct kbase_device *kbdev,
 {
 	const u32 data_start = entry[0];
 	const u32 data_size = entry[1];
-	const u32 data_end = data_start + data_size;
+	u32 data_end;
 	const char *name = (char *)&entry[2];
 	struct firmware_timeline_metadata *metadata;
 	const unsigned int name_len = size - TL_METADATA_ENTRY_NAME_OFFSET;
 	size_t allocation_size = sizeof(*metadata) + name_len + 1 + data_size;
 
-	if (data_end > fw->size) {
+	if (size < TL_METADATA_ENTRY_NAME_OFFSET) {
+		dev_err(kbdev->dev, "Timeline metadata entry too short (size=%u)", size);
+		return -EINVAL;
+	}
+
+	if (check_add_overflow(data_start, data_size, &data_end) || data_end > fw->size) {
 		dev_err(kbdev->dev,
-			"Firmware corrupt, file truncated? data_end=0x%x > fw->size=0x%zx",
-			data_end, fw->size);
+			"Firmware corrupt, file truncated? data_start=0x%x data_size=0x%x fw->size=0x%zx",
+			data_start, data_size, fw->size);
 		return -EINVAL;
 	}
 
@@ -1107,12 +1114,21 @@ static int parse_build_info_metadata_entry(struct kbase_device *kbdev,
 	size_t sha_pattern_len = strlen(BUILD_INFO_GIT_SHA_PATTERN);
 	CSTD_UNUSED(size);
 
+	if (meta_start_addr >= fw->size) {
+		dev_err(kbdev->dev,
+			"Firmware corrupt, build info offset 0x%x >= fw->size=0x%zx",
+			meta_start_addr, fw->size);
+		return -EINVAL;
+	}
+
 	/* Only print git SHA to avoid releasing sensitive information */
-	ptr = strstr(fw->data + meta_start_addr, BUILD_INFO_GIT_SHA_PATTERN);
-	/* Check that we won't overrun the found string  */
+	ptr = strnstr((const char *)fw->data + meta_start_addr, BUILD_INFO_GIT_SHA_PATTERN,
+		      fw->size - meta_start_addr);
+	/* Check that we won't overrun the firmware buffer */
 	if (ptr &&
-	    strlen(ptr) >= BUILD_INFO_GIT_SHA_LEN + BUILD_INFO_GIT_DIRTY_LEN + sha_pattern_len) {
-		char git_sha[BUILD_INFO_GIT_SHA_LEN + BUILD_INFO_GIT_DIRTY_LEN + 1];
+	    ((size_t)((const u8 *)ptr - fw->data) + sha_pattern_len +
+	     BUILD_INFO_GIT_SHA_LEN + BUILD_INFO_GIT_DIRTY_LEN <= fw->size)) {
+		char git_sha[BUILD_INFO_GIT_SHA_LEN + BUILD_INFO_GIT_DIRTY_LEN + 1] = {0};
 		unsigned int i = 0;
 
 		/* Move ptr to start of SHA */
@@ -1132,7 +1148,8 @@ static int parse_build_info_metadata_entry(struct kbase_device *kbdev,
 		}
 		git_sha[i] = '\0';
 
-		memcpy(fw_git_sha, git_sha, BUILD_INFO_GIT_SHA_LEN);
+		memset(fw_git_sha, 0, sizeof(fw_git_sha));
+		memcpy(fw_git_sha, git_sha, min_t(unsigned int, i, sizeof(fw_git_sha)));
 
 		dev_info(kbdev->dev, "Mali firmware git_sha: %s\n", git_sha);
 	} else
@@ -1350,7 +1367,7 @@ static int parse_cmd_stream_group_info(struct kbase_device *kbdev,
 
 	ginfo->stream_stride = group_base[GROUP_STREAM_STRIDE / 4];
 
-	if (ginfo->stream_num * ginfo->stream_stride > group_stride) {
+	if ((u64)ginfo->stream_num * ginfo->stream_stride > group_stride) {
 		dev_err(kbdev->dev, "group stride of 0x%x exceeded by %u CSs with stride 0x%x",
 			group_stride, ginfo->stream_num, ginfo->stream_stride);
 		return -EINVAL;
@@ -2632,6 +2649,7 @@ int kbase_csf_firmware_load_init(struct kbase_device *kbdev)
 	 * that fails, we will open the default one.
 	 * See b/297471843 for more information.
 	 */
+	ret = 0;
 	if (firmware_request_nowarn(&firmware, fw_name, kbdev->dev) != 0) {
 		/* No warning here, just a silent fallback */
 		ret = request_firmware(&firmware, fallback_fw_name, kbdev->dev);
@@ -2639,6 +2657,7 @@ int kbase_csf_firmware_load_init(struct kbase_device *kbdev)
 
 	if (ret) {
 		dev_err(kbdev->dev, "Failed to load firmware image '%s'\n", fallback_fw_name);
+		release_firmware(firmware);
 		ret = -ENOENT;
 	} else {
 		/* Try to save a copy and then release the loaded firmware image */
@@ -2700,9 +2719,19 @@ int kbase_csf_firmware_load_init(struct kbase_device *kbdev)
 		u32 header;
 		unsigned int size;
 
+		if (sizeof(header) > entry_end_offset - entry_offset) {
+			dev_err(kbdev->dev, "Firmware entry header truncated\n");
+			ret = -EINVAL;
+			goto err_out;
+		}
 		memcpy(&header, &mcu_fw->data[entry_offset], sizeof(header));
 
 		size = entry_size(header);
+		if (size < sizeof(header) || size > entry_end_offset - entry_offset) {
+			dev_err(kbdev->dev, "Invalid firmware entry size %u\n", size);
+			ret = -EINVAL;
+			goto err_out;
+		}
 
 		ret = load_firmware_entry(kbdev, mcu_fw, entry_offset, header);
 		if (ret != 0) {
@@ -3217,7 +3246,7 @@ int kbase_csf_wait_protected_mode_enter(struct kbase_device *kbdev)
 			if (pmode_exited)
 				break;
 
-			udelay(DELAY_TIME_IN_US);
+			usleep_range(DELAY_TIME_IN_US, DELAY_TIME_IN_US * 2);
 		}
 
 		if (loop == max_iterations) {
