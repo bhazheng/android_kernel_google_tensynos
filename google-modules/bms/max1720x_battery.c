@@ -3225,7 +3225,8 @@ static struct device_node *max1720x_find_batt_node(struct max1720x_chip *chip)
 	u32 batt_id_range = 20, batt_id_kohm;
 	int ret;
 
-	config_node = of_find_node_by_name(dev->of_node, "maxim,config");
+	config_node = of_find_node_by_name(of_node_get(dev->of_node),
+					  "maxim,config");
 	if (!config_node) {
 		dev_warn(dev, "Failed to find maxim,config setting\n");
 		return NULL;
@@ -3253,13 +3254,18 @@ static struct device_node *max1720x_find_batt_node(struct max1720x_chip *chip)
 				continue;
 		}
 
-		if (!batt_id_range && batt_id == batt_id_kohm)
+		if (!batt_id_range && batt_id == batt_id_kohm) {
+			of_node_put(config_node);
 			return child_node;
+		}
 		if ((batt_id < (batt_id_kohm * (100 + batt_id_range) / 100)) &&
-		    (batt_id > (batt_id_kohm * (100 - batt_id_range) / 100)))
+		    (batt_id > (batt_id_kohm * (100 - batt_id_range) / 100))) {
+			of_node_put(config_node);
 			return child_node;
+		}
 	}
 
+	of_node_put(config_node);
 	return NULL;
 }
 
@@ -5184,10 +5190,17 @@ static int max1720x_init_chip(struct max1720x_chip *chip)
 	 * 1. The battery ID cannot be read.
 	 * 2. The battery ID is not in supported specifications.
 	 */
-	if (!chip->batt_id_defer_cnt ||
-	   (chip->gauge_type == MAX_M5_GAUGE_TYPE && !max1720x_find_batt_node(chip))) {
+	if (!chip->batt_id_defer_cnt) {
 		chip->batt_id = DEFAULT_BATTERY_ID;
 		dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+	} else if (chip->gauge_type == MAX_M5_GAUGE_TYPE) {
+		struct device_node *batt_node = max1720x_find_batt_node(chip);
+
+		if (!batt_node) {
+			chip->batt_id = DEFAULT_BATTERY_ID;
+			dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+		}
+		of_node_put(batt_node);
 	}
 
 	if (chip->batt_id == DEFAULT_BATTERY_ID || chip->batt_id == DUMMY_BATTERY_ID) {

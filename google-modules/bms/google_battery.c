@@ -7005,7 +7005,7 @@ static ssize_t chg_profile_switch_store(struct device *dev,
 		return count;
 
 	if (val)
-		node = of_find_node_by_name(batt_drv->device->of_node,
+		node = of_find_node_by_name(of_node_get(batt_drv->device->of_node),
 					    "google_debug_chg_profile");
 	else
 		node = batt_drv->device->of_node;
@@ -7015,6 +7015,8 @@ static ssize_t chg_profile_switch_store(struct device *dev,
 
 	batt_drv->chg_profile.cccm_limits = 0;
 	ret = batt_init_chg_profile(batt_drv, node);
+	if (val)
+		of_node_put(node);
 	if (ret < 0)
 		return ret;
 
