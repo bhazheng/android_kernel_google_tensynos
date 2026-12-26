@@ -355,23 +355,21 @@ static int slg51002_regulator_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	if (chip->chip_irq) {
-		ret = devm_request_threaded_irq(
-			chip->dev, chip->chip_irq, NULL, slg51002_irq_handler,
-			(IRQF_TRIGGER_HIGH | IRQF_ONESHOT), "slg51002-irq",
-			chip);
-		if (ret != 0) {
-			dev_err(chip->dev, "Failed to request IRQ: %d\n",
-				chip->chip_irq);
-			return ret;
-		}
-	} else
-		dev_dbg(chip->dev, "No IRQ configured\n");
+	if (!chip->chip_irq)
+		return 0;
 
 	chip->slg51002_wq = create_workqueue("slg51002wq");
 	if (!chip->slg51002_wq)
 		return -ENOMEM;
 	INIT_WORK(&chip->slg51002_work, slg51002_work_func);
+
+	ret = request_threaded_irq(chip->chip_irq, NULL, slg51002_irq_handler,
+				   IRQF_TRIGGER_HIGH | IRQF_ONESHOT, "slg51002-irq", chip);
+	if (ret) {
+		destroy_workqueue(chip->slg51002_wq);
+		chip->slg51002_wq = NULL;
+		dev_err(chip->dev, "Failed to request IRQ %d: %d\n", chip->chip_irq, ret);
+	}
 
 	return ret;
 }
@@ -380,8 +378,12 @@ static void slg51002_regulator_remove(struct platform_device *pdev)
 {
 	struct slg51002_dev *chip = dev_get_drvdata(pdev->dev.parent);
 
-	flush_workqueue(chip->slg51002_wq);
+	if (!chip->slg51002_wq)
+		return;
+
+	free_irq(chip->chip_irq, chip);
 	destroy_workqueue(chip->slg51002_wq);
+	chip->slg51002_wq = NULL;
 }
 
 static const struct platform_device_id slg51002_regulator_id[] = {
