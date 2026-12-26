@@ -345,25 +345,31 @@ dhd_rx_frame(dhd_pub_t *dhdp, int ifidx, void *pktbuf, int numpkt, uint8 chan)
 	BCM_REFERENCE(pkt_wake);
 
 #ifdef ENABLE_DHD_GRO
-	if (ifidx < DHD_MAX_IFS) {
+	if (ifidx >= 0 && ifidx < DHD_MAX_IFS) {
+		struct net_device *net;
+		struct Qdisc *tx_qdisc;
+
 		ifp = dhd->iflist[ifidx];
-		if (ifp && ifp->net->qdisc) {
-			if (ifp->net->qdisc->ops->cl_ops) {
+		net = ifp ? ifp->net : NULL;
+		if (net) {
+			rcu_read_lock();
+			tx_qdisc = rcu_dereference(net->qdisc);
+			if (tx_qdisc && tx_qdisc->ops && tx_qdisc->ops->cl_ops) {
 				dhd_gro_enable = FALSE;
 				DHD_TRACE(("%s: disable sw gro becasue of"
 						" qdisc tx traffic control\n", __FUNCTION__));
 			}
 
-			if (dev_ingress_queue(ifp->net)) {
-				qdisc = dev_ingress_queue(ifp->net)->qdisc_sleeping;
+			if (dev_ingress_queue(net)) {
+				qdisc = READ_ONCE(dev_ingress_queue(net)->qdisc_sleeping);
 				if (qdisc != NULL && (qdisc->flags & TCQ_F_INGRESS)) {
 #ifdef CONFIG_NET_CLS_ACT
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0))
-					if (ifp->net->tcx_ingress != NULL)
+					if (rcu_dereference(net->tcx_ingress) != NULL)
 #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0))
-					if (ifp->net->miniq_ingress != NULL)
+					if (rcu_dereference(net->miniq_ingress) != NULL)
 #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 2, 0))
-					if (ifp->net->ingress_cl_list != NULL)
+					if (rcu_dereference(net->ingress_cl_list) != NULL)
 #endif /* LINUX_VERSION >= 4.2.0 */
 					{
 						dhd_gro_enable = FALSE;
@@ -373,6 +379,7 @@ dhd_rx_frame(dhd_pub_t *dhdp, int ifidx, void *pktbuf, int numpkt, uint8 chan)
 #endif /* CONFIG_NET_CLS_ACT */
 				}
 			}
+			rcu_read_unlock();
 		}
 	}
 #ifdef DHD_GRO_ENABLE_HOST_CTRL
@@ -414,6 +421,13 @@ dhd_rx_frame(dhd_pub_t *dhdp, int ifidx, void *pktbuf, int numpkt, uint8 chan)
 			continue;
 		}
 
+		if (PKTLEN(dhdp->osh, pktbuf) < ETH_HLEN) {
+			DHD_ERROR_RLMT(("%s: short packet len=%u\n",
+				__FUNCTION__, PKTLEN(dhdp->osh, pktbuf)));
+			PKTFREE(dhdp->osh, pktbuf, FALSE);
+			continue;
+		}
+
 		eh = (struct ether_header *)PKTDATA(dhdp->osh, pktbuf);
 
 		/* Check if dhd_stop is in progress */
@@ -446,7 +460,7 @@ dhd_rx_frame(dhd_pub_t *dhdp, int ifidx, void *pktbuf, int numpkt, uint8 chan)
 			continue;
 		}
 
-		if (ifidx >= DHD_MAX_IFS) {
+		if (ifidx < 0 || ifidx >= DHD_MAX_IFS) {
 			DHD_ERROR(("%s: ifidx(%d) Out of bound. drop packet\n",
 				__FUNCTION__, ifidx));
 			RX_PKTFREE(dhdp->osh, eh->ether_type, pktbuf, FALSE);
@@ -717,6 +731,11 @@ dhd_rx_frame(dhd_pub_t *dhdp, int ifidx, void *pktbuf, int numpkt, uint8 chan)
 		eth = skb->data;
 		len = skb->len;
 		dump_data = skb->data;
+		if (len < ETH_HLEN) {
+			DHD_ERROR_RLMT(("%s: short skb len=%u\n", __FUNCTION__, len));
+			PKTFREE(dhdp->osh, pktbuf, FALSE);
+			continue;
+		}
 		protocol = (skb->data[12] << 8) | skb->data[13];
 
 		if (protocol == ETHER_TYPE_802_1X) {
@@ -930,7 +949,8 @@ dhd_rx_frame(dhd_pub_t *dhdp, int ifidx, void *pktbuf, int numpkt, uint8 chan)
 
 				if (ntoh16(skb->protocol) == ETHER_TYPE_ARP) /* ARP */
 					wcp->rx_arp++;
-				if (ntoh16(skb->protocol) == ETHER_TYPE_IP) {
+				if (ntoh16(skb->protocol) == ETHER_TYPE_IP &&
+				    skb->len >= sizeof(struct iphdr)) {
 					struct iphdr *ipheader = NULL;
 					ipheader = (struct iphdr*)(skb->data);
 					if (ipheader && ipheader->protocol == IPPROTO_ICMP) {
@@ -943,10 +963,10 @@ dhd_rx_frame(dhd_pub_t *dhdp, int ifidx, void *pktbuf, int numpkt, uint8 chan)
 					wcp->rx_mcast++;
 					if (ntoh16(skb->protocol) == ETHER_TYPE_IPV6) {
 					    wcp->rx_multi_ipv6++;
-					    if ((skb->len > ETHER_ICMP6_HEADER) &&
+					    if ((len > ETHER_ICMP6_HEADER) &&
 					        (dump_data[ETHER_ICMP6_HEADER] == IPPROTO_ICMPV6)) {
 					        wcp->rx_icmpv6++;
-					        if (skb->len > ETHER_ICMPV6_TYPE) {
+					        if (len > ETHER_ICMPV6_TYPE) {
 					            switch (dump_data[ETHER_ICMPV6_TYPE]) {
 					            case NDISC_ROUTER_ADVERTISEMENT:
 					                wcp->rx_icmpv6_ra++;
@@ -1045,24 +1065,11 @@ dhd_rx_frame(dhd_pub_t *dhdp, int ifidx, void *pktbuf, int numpkt, uint8 chan)
 #if defined(BCMPCIE) && defined(DHDTCPACK_SUPPRESS)
 				dhd_tcpack_suppress_set(&dhd->pub, TCPACK_SUP_OFF);
 #endif /* BCMPCIE && DHDTCPACK_SUPPRESS */
-#if defined(DHD_LB_RXP)
-#ifdef ENABLE_DHD_GRO
-				if (dhd_gro_enable && !skb_cloned(skb) &&
-					ntoh16(skb->protocol) != ETHER_TYPE_BRCM) {
-					napi_gro_receive(&dhd->rx_napi_struct, skb);
-				} else {
-					netif_receive_skb(skb);
-				}
-#else
-				netif_receive_skb(skb);
-#endif /* ENABLE_DHD_GRO */
-#else /* !defined(DHD_LB_RXP) */
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0))
 				netif_rx(skb);
 #else
 				netif_rx_ni(skb);
 #endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0) */
-#endif /* !defined(DHD_LB_RXP) */
 			}
 		}
 	}
@@ -1171,7 +1178,7 @@ dhd_sched_rxf(dhd_pub_t *dhdp, void *skb)
 		while (skbp) {
 			void *skbnext = PKTNEXT(dhdp->osh, skbp);
 			PKTSETNEXT(dhdp->osh, skbp, NULL);
-			bcm_object_trace_opr(skb, BCM_OBJDBG_REMOVE,
+			bcm_object_trace_opr(skbp, BCM_OBJDBG_REMOVE,
 				__FUNCTION__, __LINE__);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0))
 			netif_rx(skbp);
@@ -1187,10 +1194,35 @@ dhd_sched_rxf(dhd_pub_t *dhdp, void *skb)
 		}
 	}
 #else /* RXF_DEQUEUE_ON_BUSY */
-	do {
-		if (dhd_rxf_enqueue(dhdp, skb) == BCME_OK)
-			break;
-	} while (1);
+	{
+		int retry = 100;
+
+		do {
+			if (dhd_rxf_enqueue(dhdp, skb) == BCME_OK)
+				break;
+			cond_resched();
+		} while (--retry > 0);
+
+		if (retry <= 0) {
+			void *skbp = skb;
+
+			while (skbp) {
+				void *skbnext = PKTNEXT(dhdp->osh, skbp);
+
+				PKTSETNEXT(dhdp->osh, skbp, NULL);
+				bcm_object_trace_opr(skbp, BCM_OBJDBG_REMOVE,
+					__FUNCTION__, __LINE__);
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0))
+				netif_rx(skbp);
+#else
+				netif_rx_ni(skbp);
+#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0) */
+				skbp = skbnext;
+			}
+			DHD_OS_WAKE_UNLOCK(dhdp);
+			return;
+		}
+	}
 	if (dhd->thr_rxf_ctl.thr_pid >= 0) {
 		up(&dhd->thr_rxf_ctl.sema);
 	} else {
@@ -1226,6 +1258,7 @@ dhd_rx_mon_pkt(dhd_pub_t *dhdp, host_rxbuf_cmpl_t* msg, void *pkt, int ifidx)
 		else {
 			PKTFREE(dhdp->osh, pkt, FALSE);
 			dev_kfree_skb(dhd->monitor_skb);
+			dhd->monitor_skb = NULL;
 			return;
 		}
 
@@ -1278,6 +1311,14 @@ dhd_rx_mon_pkt(dhd_pub_t *dhdp, host_rxbuf_cmpl_t* msg, void *pkt, int ifidx)
 				else {
 					PKTFREE(dhdp->osh, pkt, FALSE);
 					dev_kfree_skb(dhd->monitor_skb);
+					dhd->monitor_skb = NULL;
+					return;
+				}
+				if (PKTLEN(dhdp->osh, pkt) > MAX_MON_PKT_SIZE) {
+					PKTFREE(dhdp->osh, pkt, FALSE);
+					dev_kfree_skb(dhd->monitor_skb);
+					dhd->monitor_skb = NULL;
+					dhd->monitor_len = 0;
 					return;
 				}
 				memcpy(PKTDATA(dhdp->osh, dhd->monitor_skb),
@@ -1287,6 +1328,17 @@ dhd_rx_mon_pkt(dhd_pub_t *dhdp, host_rxbuf_cmpl_t* msg, void *pkt, int ifidx)
 				return;
 
 			case BCMPCIE_PKT_FLAGS_MONITOR_INTER_PKT:
+				if (!dhd->monitor_skb) {
+					PKTFREE(dhdp->osh, pkt, FALSE);
+					return;
+				}
+				if (dhd->monitor_len + PKTLEN(dhdp->osh, pkt) > MAX_MON_PKT_SIZE) {
+					PKTFREE(dhdp->osh, pkt, FALSE);
+					dev_kfree_skb(dhd->monitor_skb);
+					dhd->monitor_skb = NULL;
+					dhd->monitor_len = 0;
+					return;
+				}
 				memcpy(PKTDATA(dhdp->osh, dhd->monitor_skb) + dhd->monitor_len,
 				PKTDATA(dhdp->osh, pkt), PKTLEN(dhdp->osh, pkt));
 				dhd->monitor_len += PKTLEN(dhdp->osh, pkt);
@@ -1294,6 +1346,17 @@ dhd_rx_mon_pkt(dhd_pub_t *dhdp, host_rxbuf_cmpl_t* msg, void *pkt, int ifidx)
 				return;
 
 			case BCMPCIE_PKT_FLAGS_MONITOR_LAST_PKT:
+				if (!dhd->monitor_skb) {
+					PKTFREE(dhdp->osh, pkt, FALSE);
+					return;
+				}
+				if (dhd->monitor_len + PKTLEN(dhdp->osh, pkt) > MAX_MON_PKT_SIZE) {
+					PKTFREE(dhdp->osh, pkt, FALSE);
+					dev_kfree_skb(dhd->monitor_skb);
+					dhd->monitor_skb = NULL;
+					dhd->monitor_len = 0;
+					return;
+				}
 				memcpy(PKTDATA(dhdp->osh, dhd->monitor_skb) + dhd->monitor_len,
 				PKTDATA(dhdp->osh, pkt), PKTLEN(dhdp->osh, pkt));
 				dhd->monitor_len += PKTLEN(dhdp->osh, pkt);
@@ -1325,7 +1388,7 @@ dhd_rx_mon_pkt(dhd_pub_t *dhdp, host_rxbuf_cmpl_t* msg, void *pkt, int ifidx)
 
 	/* XXX WL here makes sure data is 4-byte aligned? */
 	if (in_interrupt()) {
-		bcm_object_trace_opr(skb, BCM_OBJDBG_REMOVE,
+		bcm_object_trace_opr(dhd->monitor_skb, BCM_OBJDBG_REMOVE,
 			__FUNCTION__, __LINE__);
 		netif_rx(dhd->monitor_skb);
 	} else {
@@ -1382,7 +1445,8 @@ dhd_wl_host_event(dhd_info_t *dhd, int ifidx, void *pktdata, uint16 pktlen,
 	}
 
 #ifdef WL_CFG80211
-	if (dhd->iflist[ifidx]->net) {
+	if (ifidx >= 0 && ifidx < DHD_MAX_IFS &&
+	    dhd->iflist[ifidx] && dhd->iflist[ifidx]->net) {
 		DHD_UP_LOCK(&dhd->pub.up_lock, flags);
 		if (dhd->pub.up) {
 			wl_cfg80211_event(dhd->iflist[ifidx]->net, event, *data);

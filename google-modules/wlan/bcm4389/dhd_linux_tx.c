@@ -489,18 +489,18 @@ BCMFASTPATH(dhd_sendpkt)(dhd_pub_t *dhdp, int ifidx, void *pktbuf)
 	}
 	DHD_IF_SET_TX_ACTIVE(ifp, DHD_TX_SEND_PKT);
 	DHD_BUS_BUSY_SET_IN_SEND_PKT(dhdp);
-	DHD_GENERAL_UNLOCK(dhdp, flags);
 
 #ifdef DHD_PCIE_RUNTIMEPM
+	DHD_GENERAL_UNLOCK(dhdp, flags);
 	if (dhdpcie_runtime_bus_wake(dhdp, FALSE, __builtin_return_address(0))) {
 		DHD_ERROR(("%s : pcie is still in suspend state!!\n", __FUNCTION__));
 		PKTCFREE(dhdp->osh, pktbuf, TRUE);
 		ret = -EBUSY;
 		goto exit;
 	}
+	DHD_GENERAL_LOCK(dhdp, flags);
 #endif /* DHD_PCIE_RUNTIMEPM */
 
-	DHD_GENERAL_LOCK(dhdp, flags);
 	if (DHD_BUS_CHECK_SUSPEND_OR_SUSPEND_IN_PROGRESS(dhdp)) {
 		DHD_ERROR(("%s: bus is in suspend(%d) or suspending(0x%x) state!!\n",
 			__FUNCTION__, dhdp->busstate, dhdp->dhd_bus_busy_state));
@@ -609,14 +609,15 @@ BCMFASTPATH(dhd_start_xmit)(struct sk_buff *skb, struct net_device *net)
 #endif /* DHD_MQ && DHD_MQ_STATS */
 
 	if (dhd_query_bus_erros(&dhd->pub)) {
-		return -ENODEV;
+		dev_kfree_skb_any(skb);
+		return NETDEV_TX_OK;
 	}
 
 	DHD_GENERAL_LOCK(&dhd->pub, flags);
 	DHD_BUS_BUSY_SET_IN_TX(&dhd->pub);
-	DHD_GENERAL_UNLOCK(&dhd->pub, flags);
 
 #ifdef DHD_PCIE_RUNTIMEPM
+	DHD_GENERAL_UNLOCK(&dhd->pub, flags);
 	if (dhdpcie_runtime_bus_wake(&dhd->pub, FALSE, dhd_start_xmit)) {
 		/* In order to avoid pkt loss. Return NETDEV_TX_BUSY until run-time resumed. */
 		/* stop the network queue temporarily until resume done */
@@ -629,9 +630,9 @@ BCMFASTPATH(dhd_start_xmit)(struct sk_buff *skb, struct net_device *net)
 		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
 		return NETDEV_TX_BUSY;
 	}
+	DHD_GENERAL_LOCK(&dhd->pub, flags);
 #endif /* DHD_PCIE_RUNTIMEPM */
 
-	DHD_GENERAL_LOCK(&dhd->pub, flags);
 	if (DHD_BUS_CHECK_SUSPEND_OR_SUSPEND_IN_PROGRESS(&dhd->pub)) {
 		DHD_ERROR_RLMT(("%s: bus is in suspend(%d) or suspending(0x%x) state!!\n",
 			__FUNCTION__, dhd->pub.busstate, dhd->pub.dhd_bus_busy_state));
@@ -764,7 +765,7 @@ BCMFASTPATH(dhd_start_xmit)(struct sk_buff *skb, struct net_device *net)
 		bcm_object_trace_opr(skb, BCM_OBJDBG_REMOVE, __FUNCTION__, __LINE__);
 		skb2 = skb_realloc_headroom(skb, dhd->pub.hdrlen + htsfdlystat_sz);
 
-		dev_kfree_skb(skb);
+		dev_kfree_skb_any(skb);
 		if ((skb = skb2) == NULL) {
 			DHD_ERROR(("%s: skb_realloc_headroom failed\n",
 			           dhd_ifname(&dhd->pub, ifidx)));

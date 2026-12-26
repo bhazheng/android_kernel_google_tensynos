@@ -853,6 +853,10 @@ static int dhdpcie_pci_suspend(struct device *dev)
 		if ((timeleft == 0) || (timeleft == 1)) {
 			DHD_ERROR(("%s: Timed out dhd_bus_busy_state=0x%x\n",
 				__FUNCTION__, bus->dhd->dhd_bus_busy_state));
+			DHD_GENERAL_LOCK(bus->dhd, flags);
+			DHD_BUS_BUSY_CLEAR_SUSPEND_IN_PROGRESS(bus->dhd);
+			dhd_os_busbusy_wake(bus->dhd);
+			DHD_GENERAL_UNLOCK(bus->dhd, flags);
 			return -EBUSY;
 		}
 	} else {
@@ -1184,6 +1188,7 @@ static int dhdpcie_suspend_dev(struct pci_dev *dev)
 #endif /* OEM_ANDROID && LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0) */
 	pci_save_state(dev);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0))
+	kfree(pch->state);
 	pch->state = pci_store_saved_state(dev);
 #endif /* OEM_ANDROID && LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0) */
 	pci_enable_wake(dev, PCI_D0, TRUE);
@@ -1661,6 +1666,8 @@ dhdpcie_detach(dhdpcie_info_t *pch)
 {
 	if (pch) {
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0))
+		kfree(pch->state);
+		pch->state = NULL;
 		if (!dhd_download_fw_on_driverload) {
 			pci_load_and_free_saved_state(pch->dev, &pch->default_state);
 		}
@@ -1679,6 +1686,8 @@ dhdpcie_pci_stop(struct pci_dev *pdev)
 
 	DHD_TRACE(("%s Enter\n", __FUNCTION__));
 	pch = pci_get_drvdata(pdev);
+	if (!pch)
+		return;
 	bus = pch->bus;
 	osh = pch->osh;
 
@@ -1692,6 +1701,9 @@ dhdpcie_pci_stop(struct pci_dev *pdev)
 		dhd_plat_pcie_deregister_event(bus->dhd->plat_info);
 #endif /* SUPPORT_LINKDOWN_RECOVERY */
 
+		if (bus->rc_dev && (!bus->dev || !bus->dev->bus ||
+				    bus->rc_dev != bus->dev->bus->self))
+			pci_dev_put(bus->rc_dev);
 		bus->rc_dev = NULL;
 
 		dhdpcie_bus_release(bus);
@@ -1717,6 +1729,7 @@ dhdpcie_pci_stop(struct pci_dev *pdev)
 	MFREE(osh, pch->smmu_cxt, sizeof(dhdpcie_smmu_info_t));
 #endif /* USE_SMMU_ARCH_MSM */
 	/* pcie info detach */
+	pci_set_drvdata(pdev, NULL);
 	dhdpcie_detach(pch);
 	/* osl detach */
 	osl_detach(osh);
@@ -1749,6 +1762,8 @@ dhdpcie_pci_shutdown(struct pci_dev *pdev)
 	dhd_bus_t *bus = NULL;
 
 	pch = pci_get_drvdata(pdev);
+	if (!pch || !pch->bus)
+		return;
 	bus = pch->bus;
 	DHD_ERROR(("%s Enter\n", __FUNCTION__));
 
@@ -1924,6 +1939,7 @@ int dhdpcie_get_resource(dhdpcie_info_t *dhdpcie_info)
 			DHD_CONS_ONLY(("%s: BAR1 Not enabled for this device  size(%ld),"
 				" addr(0x"PRINTF_RESOURCE")\n",
 				__FUNCTION__, bar1_size, bar1_addr));
+			pci_disable_device(pdev);
 			goto err;
 		}
 
@@ -1934,6 +1950,15 @@ int dhdpcie_get_resource(dhdpcie_info_t *dhdpcie_info)
 
 		if (!dhdpcie_info->regs || !dhdpcie_info->tcm) {
 			DHD_ERROR(("%s:ioremap() failed\n", __FUNCTION__));
+			if (dhdpcie_info->regs) {
+				REG_UNMAP(dhdpcie_info->regs);
+				dhdpcie_info->regs = NULL;
+			}
+			if (dhdpcie_info->tcm) {
+				REG_UNMAP(dhdpcie_info->tcm);
+				dhdpcie_info->tcm = NULL;
+			}
+			pci_disable_device(pdev);
 			break;
 		}
 #ifdef EXYNOS_PCIE_MODULE_PATCH
@@ -1956,7 +1981,9 @@ int dhdpcie_get_resource(dhdpcie_info_t *dhdpcie_info)
 		DHD_ERROR(("%s pci_store_saved_state returns NULL\n",
 			__FUNCTION__));
 		REG_UNMAP(dhdpcie_info->regs);
+		dhdpcie_info->regs = NULL;
 		REG_UNMAP(dhdpcie_info->tcm);
+		dhdpcie_info->tcm = NULL;
 		pci_disable_device(pdev);
 		break;
 	}
@@ -2085,6 +2112,9 @@ int dhdpcie_init(struct pci_dev *pdev)
 	dhdpcie_smmu_info_t	*dhdpcie_smmu_info = NULL;
 #endif /* USE_SMMU_ARCH_MSM */
 	int ret = 0;
+#ifdef SUPPORT_LINKDOWN_RECOVERY
+	bool plat_event_reg = FALSE;
+#endif /* SUPPORT_LINKDOWN_RECOVERY */
 
 	do {
 		/* osl attach */
@@ -2158,7 +2188,8 @@ int dhdpcie_init(struct pci_dev *pdev)
 				DMA_BIT_MASK(DHD_PCIE_DMA_MASK_FOR_GS101))) {
 			DHD_ERROR(("%s: DMA set %d bit mask failed.\n",
 				__FUNCTION__, DHD_PCIE_DMA_MASK_FOR_GS101));
-			return -EINVAL;
+			ret = -EINVAL;
+			break;
 		}
 #endif /* DHD_SET_PCIE_DMA_MASK_FOR_GS101 */
 
@@ -2234,9 +2265,12 @@ int dhdpcie_init(struct pci_dev *pdev)
 #ifdef DONGLE_ENABLE_ISOLATION
 		bus->dhd->dongle_isolation = TRUE;
 #endif /* DONGLE_ENABLE_ISOLATION */
+		/* set private data for pci_dev before registering callbacks/IRQ */
+		pci_set_drvdata(pdev, dhdpcie_info);
 #ifdef SUPPORT_LINKDOWN_RECOVERY
 		dhd_plat_pcie_register_event(bus->dhd->plat_info, pdev,
 			dhdpcie_linkdown_cb);
+		plat_event_reg = TRUE;
 #ifdef CONFIG_ARCH_MSM
 		bus->no_cfg_restore = FALSE;
 #endif /* CONFIG_ARCH_MSM */
@@ -2266,9 +2300,6 @@ int dhdpcie_init(struct pci_dev *pdev)
 		bus->nv_path = NULL;
 		bus->fw_path = NULL;
 #endif /* BCM_REQUEST_FW */
-
-		/* set private data for pci_dev */
-		pci_set_drvdata(pdev, dhdpcie_info);
 
 		/* Ensure BAR1 switch feature enable if needed before FW download */
 		dhdpcie_bar1_window_switch_enab(bus);
@@ -2310,9 +2341,28 @@ int dhdpcie_init(struct pci_dev *pdev)
 
 	} while (0);
 	/* reverse the initialization in order in case of error */
-
-	if (bus)
+	if (bus) {
+#ifdef SUPPORT_LINKDOWN_RECOVERY
+		if (plat_event_reg)
+			dhd_plat_pcie_deregister_event(bus->dhd->plat_info);
+#endif /* SUPPORT_LINKDOWN_RECOVERY */
+		if (bus->rc_dev && (!bus->dev || !bus->dev->bus ||
+				    bus->rc_dev != bus->dev->bus->self))
+			pci_dev_put(bus->rc_dev);
+		bus->rc_dev = NULL;
 		dhdpcie_bus_release(bus);
+	} else if (dhdpcie_info) {
+		if (dhdpcie_info->regs) {
+			REG_UNMAP(dhdpcie_info->regs);
+			dhdpcie_info->regs = NULL;
+		}
+		if (dhdpcie_info->tcm) {
+			REG_UNMAP(dhdpcie_info->tcm);
+			dhdpcie_info->tcm = NULL;
+		}
+	}
+
+	pci_set_drvdata(pdev, NULL);
 
 #ifdef BCMPCIE_OOB_HOST_WAKE
 	if (dhdpcie_osinfo) {
@@ -2322,6 +2372,7 @@ int dhdpcie_init(struct pci_dev *pdev)
 
 #ifdef USE_SMMU_ARCH_MSM
 	if (dhdpcie_smmu_info) {
+		dhdpcie_smmu_remove(pdev, dhdpcie_info->smmu_cxt);
 		MFREE(osh, dhdpcie_smmu_info, sizeof(dhdpcie_smmu_info_t));
 		dhdpcie_info->smmu_cxt = NULL;
 	}
@@ -2329,7 +2380,8 @@ int dhdpcie_init(struct pci_dev *pdev)
 
 	if (dhdpcie_info)
 		dhdpcie_detach(dhdpcie_info);
-	pci_disable_device(pdev);
+	if (pci_is_enabled(pdev))
+		pci_disable_device(pdev);
 	if (osh)
 		osl_detach(osh);
 
@@ -2398,6 +2450,8 @@ dhdpcie_isr(int irq, void *arg)
 	bus->isr_entry_time = OSL_LOCALTIME_NS();
 	if (!dhdpcie_bus_isr(bus)) {
 		DHD_LOG_MEM(("%s: dhdpcie_bus_isr returns with FALSE\n", __FUNCTION__));
+		bus->isr_exit_time = OSL_LOCALTIME_NS();
+		return IRQ_NONE;
 	}
 	bus->isr_exit_time = OSL_LOCALTIME_NS();
 	return IRQ_HANDLED;
@@ -2458,7 +2512,14 @@ dhdpcie_enable_irq_loop(dhd_bus_t *bus)
 int
 dhdpcie_irq_disabled(dhd_bus_t *bus)
 {
-	struct irq_desc *desc = (struct irq_desc *)dhd_irq_to_desc(bus->dev->irq);
+	struct irq_desc *desc;
+
+	if (!bus || !bus->dev)
+		return 0;
+
+	desc = (struct irq_desc *)dhd_irq_to_desc(bus->dev->irq);
+	if (!desc)
+		return 0;
 
 	/* depth will be zero, if enabled */
 	return desc->depth;
@@ -3045,9 +3106,14 @@ int dhdpcie_oob_intr_register(dhd_bus_t *bus)
 		 * irq_set_wake() is not registered in kernel, hence returning BCME_OK.
 		 */
 #ifdef BOARD_HIKEY
-		DHD_ERROR(("%s: continue eventhough enable_irq_wake failed: %d\n",
-				__FUNCTION__, err));
-		err = BCME_OK;
+			DHD_ERROR(("%s: continue eventhough enable_irq_wake failed: %d\n",
+					__FUNCTION__, err));
+			err = BCME_OK;
+#else
+			DHD_ERROR(("%s: enable_irq_wake failed with %d\n",
+					__FUNCTION__, err));
+			free_irq(dhdpcie_osinfo->oob_irq_num, bus);
+			return err;
 #endif /* BOARD_HIKEY */
 		}
 		dhdpcie_osinfo->oob_irq_enabled = TRUE;
@@ -3413,12 +3479,12 @@ bool dhd_runtimepm_state(dhd_pub_t *dhd)
 bool dhd_runtime_bus_wake(dhd_bus_t *bus, bool wait, void *func_addr)
 {
 	unsigned long flags;
-	bus->idlecount = 0;
 	DHD_TRACE(("%s : enter\n", __FUNCTION__));
 
 	if (bus == NULL || bus->dhd == NULL) {
 		return FALSE;
 	}
+	bus->idlecount = 0;
 
 	if (bus->dhd->up == FALSE) {
 		DHD_INFO(("%s : dhd is not up\n", __FUNCTION__));

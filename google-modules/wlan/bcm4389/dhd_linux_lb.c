@@ -45,6 +45,8 @@ dhd_lb_set_default_cpus(dhd_info_t *dhd)
 	atomic_set(&dhd->dpc_cpu, 0);
 }
 
+static DEFINE_SPINLOCK(dhd_cpumask_lock);
+
 void
 dhd_cpumasks_deinit(dhd_info_t *dhd)
 {
@@ -121,6 +123,7 @@ fail:
  */
 void dhd_select_cpu_candidacy(dhd_info_t *dhd)
 {
+	unsigned long flags;
 	uint32 primary_available_cpus; /* count of primary available cpus */
 	uint32 secondary_available_cpus; /* count of secondary available cpus */
 	uint32 napi_cpu = 0; /* cpu selected for napi rx processing */
@@ -128,6 +131,7 @@ void dhd_select_cpu_candidacy(dhd_info_t *dhd)
 	uint32 dpc_cpu = atomic_read(&dhd->dpc_cpu);
 	uint32 net_tx_cpu = atomic_read(&dhd->net_tx_cpu);
 
+	spin_lock_irqsave(&dhd_cpumask_lock, flags);
 	cpumask_clear(dhd->cpumask_primary_new);
 	cpumask_clear(dhd->cpumask_secondary_new);
 
@@ -208,6 +212,7 @@ void dhd_select_cpu_candidacy(dhd_info_t *dhd)
 			tx_cpu = cpumask_first(dhd->cpumask_secondary_new);
 		}
 	}
+	spin_unlock_irqrestore(&dhd_cpumask_lock, flags);
 
 	if ((primary_available_cpus == 0) &&
 		(secondary_available_cpus == 0)) {
@@ -249,7 +254,8 @@ void dhd_select_cpu_candidacy(dhd_info_t *dhd)
 
 int dhd_cpu_startup_callback(unsigned int cpu)
 {
-	dhd_info_t *dhd = g_dhd_pub->info;
+	unsigned long flags;
+	dhd_info_t *dhd = g_dhd_pub ? g_dhd_pub->info : NULL;
 
 	if (!dhd || !(dhd->dhd_state & DHD_ATTACH_STATE_LB_ATTACH_DONE)) {
 		DHD_ERROR(("%s(): LB data is not initialized yet.\n",
@@ -259,7 +265,9 @@ int dhd_cpu_startup_callback(unsigned int cpu)
 
 	DHD_INFO(("%s(): \r\n cpu:%d", __FUNCTION__, cpu));
 	DHD_LB_STATS_INCR(dhd->cpu_online_cnt[cpu]);
+	spin_lock_irqsave(&dhd_cpumask_lock, flags);
 	cpumask_set_cpu(cpu, dhd->cpumask_curr_avail);
+	spin_unlock_irqrestore(&dhd_cpumask_lock, flags);
 	dhd_select_cpu_candidacy(dhd);
 
 	return 0;
@@ -267,7 +275,8 @@ int dhd_cpu_startup_callback(unsigned int cpu)
 
 int dhd_cpu_teardown_callback(unsigned int cpu)
 {
-	dhd_info_t *dhd = g_dhd_pub->info;
+	unsigned long flags;
+	dhd_info_t *dhd = g_dhd_pub ? g_dhd_pub->info : NULL;
 
 	if (!dhd || !(dhd->dhd_state & DHD_ATTACH_STATE_LB_ATTACH_DONE)) {
 		DHD_ERROR(("%s(): LB data is not initialized yet.\n",
@@ -277,7 +286,9 @@ int dhd_cpu_teardown_callback(unsigned int cpu)
 
 	DHD_INFO(("%s(): \r\n cpu:%d", __FUNCTION__, cpu));
 	DHD_LB_STATS_INCR(dhd->cpu_offline_cnt[cpu]);
+	spin_lock_irqsave(&dhd_cpumask_lock, flags);
 	cpumask_clear_cpu(cpu, dhd->cpumask_curr_avail);
+	spin_unlock_irqrestore(&dhd_cpumask_lock, flags);
 	dhd_select_cpu_candidacy(dhd);
 
 	return 0;
@@ -1029,8 +1040,10 @@ dhd_napi_poll(struct napi_struct *napi, int budget)
 	GCC_DIAGNOSTIC_POP();
 
 #ifdef DHD_LB_STATS
-	napi_latency = (uint32)(OSL_SYSUPTIME_US() - dhd->napi_schedule_time);
-	dhd_lb_stats_update_napi_latency(dhd->napi_latency, napi_latency);
+	if (dhd->napi_latency) {
+		napi_latency = (uint32)(OSL_SYSUPTIME_US() - dhd->napi_schedule_time);
+		dhd_lb_stats_update_napi_latency(dhd->napi_latency, napi_latency);
+	}
 #endif /* DHD_LB_STATS */
 	DHD_INFO(("%s napi_queue<%d> budget<%d>\n",
 		__FUNCTION__, skb_queue_len(&dhd->rx_napi_queue), budget));
@@ -1081,26 +1094,38 @@ dhd_napi_poll(struct napi_struct *napi, int budget)
 	DHD_INFO(("%s processed %d\n", __FUNCTION__, processed));
 
 	/*
-	 * Signal napi complete only when no more packets are processed and
-	 * none are left in the enqueued queue.
+	 * Follow the Linux NAPI contract: complete when processed < budget,
+	 * then re-check the queue and reschedule if new packets arrived.
 	 */
-	if ((processed == 0) && (skb_queue_len(&dhd->rx_napi_queue) == 0)) {
-		napi_complete(napi);
+	if (processed < budget) {
+		if (napi_complete_done(napi, processed)) {
+			DHD_RX_NAPI_QUEUE_LOCK(&dhd->rx_napi_queue.lock, flags);
+			if (!skb_queue_empty(&dhd->rx_napi_queue) ||
+			    !skb_queue_empty(&dhd->rx_process_queue)) {
+				DHD_RX_NAPI_QUEUE_UNLOCK(&dhd->rx_napi_queue.lock, flags);
+				if (napi_schedule_prep(napi)) {
+					__napi_schedule(napi);
 #ifdef DHD_LB_STATS
-		dhd->pub.lb_rxp_napi_complete_cnt++;
+					dhd->napi_schedule_time = OSL_SYSUPTIME_US();
 #endif /* DHD_LB_STATS */
-		DHD_GENERAL_LOCK(&dhd->pub, flags);
-		DHD_BUS_BUSY_CLEAR_IN_NAPI(&dhd->pub);
-		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
-		return 0;
+				}
+				return processed;
+			}
+			DHD_RX_NAPI_QUEUE_UNLOCK(&dhd->rx_napi_queue.lock, flags);
+#ifdef DHD_LB_STATS
+			dhd->pub.lb_rxp_napi_complete_cnt++;
+#endif /* DHD_LB_STATS */
+			DHD_GENERAL_LOCK(&dhd->pub, flags);
+			DHD_BUS_BUSY_CLEAR_IN_NAPI(&dhd->pub);
+			DHD_GENERAL_UNLOCK(&dhd->pub, flags);
+		}
+	} else {
+#ifdef DHD_LB_STATS
+		dhd->napi_schedule_time = OSL_SYSUPTIME_US();
+#endif /* DHD_LB_STATS */
 	}
 
-#ifdef DHD_LB_STATS
-	dhd->napi_schedule_time = OSL_SYSUPTIME_US();
-#endif /* DHD_LB_STATS */
-
-	/* Return budget so that it gets rescheduled immediately */
-	return budget;
+	return processed;
 }
 
 /**
