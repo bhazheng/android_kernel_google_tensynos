@@ -716,6 +716,7 @@ static int samsung_gpio_set_direction(struct gpio_chip *gc,
 	if (!input)
 		data |= PIN_CON_FUNC_OUTPUT << shift;
 	writel(data, reg);
+	__assign_bit(offset, &bank->output_pins, !input);
 
 	return 0;
 }
@@ -753,34 +754,11 @@ static int samsung_gpio_direction_output(struct gpio_chip *gc, unsigned offset,
 static int samsung_gpio_get_direction(struct gpio_chip *gc, unsigned int offset)
 {
 	struct samsung_pin_bank *bank = gpiochip_get_data(gc);
-	const struct samsung_pin_bank_type *type = bank->type;
-	void __iomem *reg;
-	u32 data, mask, shift;
-	unsigned long flags;
 
-	/*
-	 * TrustZone-protected GSA pinctrl blocks (GSACORE/GSACTRL) have no AP IRQ
-	 * and trigger an SError if their CON registers are read from NS-EL1.
-	 */
-	if (!bank->drvdata->irq)
-		return GPIO_LINE_DIRECTION_IN;
+	if (test_bit(offset, &bank->output_pins))
+		return GPIO_LINE_DIRECTION_OUT;
 
-	reg = bank->pctl_base + bank->pctl_offset
-			+ type->reg_offset[PINCFG_TYPE_FUNC];
-
-	mask = (1 << type->fld_width[PINCFG_TYPE_FUNC]) - 1;
-	shift = offset * type->fld_width[PINCFG_TYPE_FUNC];
-	if (shift >= 32) {
-		shift -= 32;
-		reg += 4;
-	}
-
-	raw_spin_lock_irqsave(&bank->slock, flags);
-	data = (readl(reg) >> shift) & mask;
-	raw_spin_unlock_irqrestore(&bank->slock, flags);
-
-	return (data == PIN_CON_FUNC_OUTPUT) ?
-			GPIO_LINE_DIRECTION_OUT : GPIO_LINE_DIRECTION_IN;
+	return GPIO_LINE_DIRECTION_IN;
 }
 
 /*

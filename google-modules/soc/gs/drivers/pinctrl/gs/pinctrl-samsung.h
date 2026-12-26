@@ -191,6 +191,7 @@ struct samsung_pin_bank {
 	struct pinctrl_gpio_range grange;
 	struct exynos_irq_chip *irq_chip;
 	raw_spinlock_t slock;
+	unsigned long output_pins;
 
 	u32 pm_save[PINCFG_TYPE_NUM + 1]; /* +1 to handle double CON registers*/
 };

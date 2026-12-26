@@ -25,6 +25,7 @@
 #include <linux/of_device.h>
 #include <linux/of_irq.h>
 #include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/mfd/syscon.h>
 #include <linux/regmap.h>
 #include "i2c-exynos5.h"
@@ -273,8 +274,8 @@ static void recover_gpio_pins(struct exynos5_i2c *i2c)
 		return;
 	}
 
-	sda_val = gpio_get_value(gpio_sda);
-	scl_val = gpio_get_value(gpio_scl);
+	sda_val = gpiod_get_raw_value_cansleep(gpio_to_desc(gpio_sda));
+	scl_val = gpiod_get_raw_value_cansleep(gpio_to_desc(gpio_scl));
 
 	dev_err(i2c->dev, "SDA line : %s, SCL line : %s\n",
 		sda_val ? "HIGH" : "LOW", scl_val ? "HIGH" : "LOW");
@@ -286,7 +287,7 @@ static void recover_gpio_pins(struct exynos5_i2c *i2c)
 	if (scl_val == 0) {
 		timeout = jiffies + msecs_to_jiffies(500);
 		while (time_before(jiffies, timeout)) {
-			if (gpio_get_value(gpio_scl) != 0) {
+			if (gpiod_get_raw_value_cansleep(gpio_to_desc(gpio_scl)) != 0) {
 				timeout = 0;
 				break;
 			}
@@ -296,7 +297,7 @@ static void recover_gpio_pins(struct exynos5_i2c *i2c)
 			dev_err(i2c->dev, "SCL line is still LOW!!!\n");
 	}
 
-	sda_val = gpio_get_value(gpio_sda);
+	sda_val = gpiod_get_raw_value_cansleep(gpio_to_desc(gpio_sda));
 
 	if (sda_val == 0) {
 		if (!change_i2c_pinctrl_state(i2c, "recovery")) {
@@ -305,11 +306,11 @@ static void recover_gpio_pins(struct exynos5_i2c *i2c)
 
 			for (clk_cnt = 0; clk_cnt < 100; clk_cnt++) {
 			/* Make clock for slave */
-				gpio_set_value(gpio_scl, 0);
+				gpiod_set_raw_value_cansleep(gpio_to_desc(gpio_scl), 0);
 				udelay(5);
-				gpio_set_value(gpio_scl, 1);
+				gpiod_set_raw_value_cansleep(gpio_to_desc(gpio_scl), 1);
 				udelay(5);
-				if (gpio_get_value(gpio_sda) == 1) {
+				if (gpiod_get_raw_value_cansleep(gpio_to_desc(gpio_sda)) == 1) {
 					dev_err(i2c->dev, "SDA line is recovered.\n");
 					break;
 				}

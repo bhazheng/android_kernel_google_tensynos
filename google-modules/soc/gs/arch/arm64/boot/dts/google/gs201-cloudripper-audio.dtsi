@@ -223,7 +223,6 @@
 		};
 
 		controller-data {
-			cs-gpio = <&gpp14 3 GPIO_ACTIVE_HIGH>;
 			samsung,spi-feedback-delay = <1>;
 			/* SET SPI CS CONTROL TO AUTOMATIC */
 			samsung,spi-chip-select-mode = <1>;
@@ -260,7 +259,6 @@
 		};
 
 		controller-data {
-			cs-gpio =<&gpp22 1 GPIO_ACTIVE_HIGH>;
 			samsung,spi-feedback-delay = <1>;
 			/* SET SPI CS CONTROL TO AUTOMATIC */
 			samsung,spi-chip-select-mode = <1>;
@@ -297,7 +295,6 @@
 		};
 
 		controller-data {
-			cs-gpio =<&gpp26 4 GPIO_ACTIVE_HIGH>;
 			samsung,spi-feedback-delay = <1>;
 			/* SET SPI CS CONTROL TO AUTOMATIC */
 			samsung,spi-chip-select-mode = <1>;
