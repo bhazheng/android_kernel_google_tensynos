@@ -15,6 +15,7 @@
 #include <linux/wait.h>
 #include <linux/delay.h>
 #include <linux/fs.h>
+#include <linux/mm.h>
 #include <linux/suspend.h>
 #include <linux/notifier.h>
 #include <linux/of.h>
@@ -312,13 +313,17 @@ static int bbd_common_open(struct inode *inode, struct file *filp)
 	if (minor >= BBD_DEVICE_INDEX)
 		return -ENODEV;
 
-	if (bbd_cdev->busy && minor != BBD_MINOR_CONTROL)
+	mutex_lock(&bbd_cdev->lock);
+	if (bbd_cdev->busy && minor != BBD_MINOR_CONTROL) {
+		mutex_unlock(&bbd_cdev->lock);
 		return -EBUSY;
+	}
 
 	bbd_cdev->busy = true;
 
 	/* Reset circ buffer */
 	circ->head = circ->tail = 0;
+	mutex_unlock(&bbd_cdev->lock);
 
 	filp->private_data = bbd_cdev->bbd;
 
@@ -341,7 +346,9 @@ static int bbd_common_release(struct inode *inode, struct file *filp)
 	pr_info("%s", bbd_dev_name[minor]);
 #endif
 
+	mutex_lock(&bbd->priv[minor].lock);
 	bbd->priv[minor].busy = false;
+	mutex_unlock(&bbd->priv[minor].lock);
 
 	return 0;
 }
@@ -359,11 +366,16 @@ static ssize_t bbd_common_read(
 	unsigned int minor = iminor(filp->f_path.dentry->d_inode);
 	struct circ_buf *circ = &bbd->priv[minor].read_buf;
 	size_t rd_size = 0;
+	unsigned char *log_buf = NULL;
+	bool log_enabled = READ_ONCE(bbd->db);
 
 	if (minor >= BBD_DEVICE_INDEX) {
 		WARN_ON(minor >= BBD_DEVICE_INDEX);
 		goto out;
 	}
+
+	if (unlikely(log_enabled) && size)
+		log_buf = kvmalloc(min_t(size_t, size, BBD_BUFF_SIZE), GFP_KERNEL);
 
 	mutex_lock(&bbd->priv[minor].lock);
 
@@ -381,8 +393,11 @@ static ssize_t bbd_common_read(
 				(void *) circ->buf + circ->tail, copied)) {
 			mutex_unlock(&bbd->priv[minor].lock);
 			rd_size = -EFAULT;
-			goto out;
+			goto out_free;
 		}
+
+		if (unlikely(log_buf))
+			memcpy(log_buf + rd_size, circ->buf + circ->tail, copied);
 
 		size -= copied;
 		rd_size += copied;
@@ -392,11 +407,14 @@ static ssize_t bbd_common_read(
 
 	mutex_unlock(&bbd->priv[minor].lock);
 
-	bbd_log_hex(bbd->db, bbd_dev_name[minor], buf, rd_size);
+	if (unlikely(log_buf))
+		bbd_log_hex(true, bbd_dev_name[minor], log_buf, rd_size);
 
 #ifdef DEBUG_1HZ_STAT
 	bbd_update_stat(bbd, STAT_RX_LHD, rd_size);
 #endif
+out_free:
+	kvfree(log_buf);
 out:
 	return rd_size;
 }
@@ -410,19 +428,25 @@ static ssize_t bbd_common_write(
 {
 	struct bbd_device *bbd = filp->private_data;
 	unsigned int minor = iminor(filp->f_path.dentry->d_inode);
+	ssize_t ret = size;
 
-	if (size >= BBD_BUFF_SIZE)
+	if (minor >= BBD_DEVICE_INDEX || size >= BBD_BUFF_SIZE)
 		return -EFAULT;
 
+	mutex_lock(&bbd->priv[minor].lock);
 	if (copy_from_user(bbd->priv[minor].write_buf, buf, size)) {
 		pr_err("failed to copy from user.\n");
-		return -EFAULT;
+		ret = -EFAULT;
+		goto out;
 	}
+	bbd->priv[minor].write_buf[size] = '\0';
 
 #ifdef DEBUG_1HZ_STAT
 	bbd_update_stat(bbd, STAT_TX_LHD, size);
 #endif
-	return size;
+out:
+	mutex_unlock(&bbd->priv[minor].lock);
+	return ret;
 }
 
 /**
@@ -462,25 +486,41 @@ ssize_t bbd_control_write(
 {
 	struct bbd_device *bbd = filp->private_data;
 	unsigned int minor = iminor(filp->f_path.dentry->d_inode);
+	ssize_t ret;
 
-	/* get command string first */
-	ssize_t len = bbd_common_write(filp, buf, size, ppos);
+	if (minor >= BBD_DEVICE_INDEX || size >= BBD_BUFF_SIZE)
+		return -EFAULT;
 
-	if (len <= 0)
-		return len;
+	/* Serialize write_buf access across copy_from_user and bbd_control. */
+	mutex_lock(&bbd->priv[minor].lock);
+	if (copy_from_user(bbd->priv[minor].write_buf, buf, size)) {
+		pr_err("failed to copy from user.\n");
+		ret = -EFAULT;
+		goto out;
+	}
+	bbd->priv[minor].write_buf[size] = '\0';
 
-	/* Process received command string */
-	return bbd_control(bbd, bbd->priv[minor].write_buf, len);
+#ifdef DEBUG_1HZ_STAT
+	bbd_update_stat(bbd, STAT_TX_LHD, size);
+#endif
+	ret = bbd_control(bbd, bbd->priv[minor].write_buf, size);
+out:
+	mutex_unlock(&bbd->priv[minor].lock);
+	return ret;
 }
 
 ssize_t bbd_patch_read(
 	struct file *filp, char __user *buf, size_t size, loff_t *ppos)
 {
 	ssize_t rd_size = size;
-	size_t  offset = filp->f_pos;
+	size_t offset;
 	struct bbd_device *bbd = filp->private_data;
 	const unsigned char *curr_bbd_patch;
 	size_t bbd_patch_sz;
+
+	if (*ppos < 0)
+		return -EINVAL;
+	offset = *ppos;
 
 	if (bbd->legacy_patch) {
 		curr_bbd_patch = legacy_bbd_patch;
@@ -490,16 +530,16 @@ ssize_t bbd_patch_read(
 		bbd_patch_sz = sizeof(bbd_patch);
 	}
 
-	if (offset >= bbd_patch_sz) {       /* signal EOF */
+	if (*ppos >= bbd_patch_sz) {       /* signal EOF */
 		*ppos = 0;
 		return 0;
 	}
-	if (offset+size > bbd_patch_sz)
+	if (size > bbd_patch_sz - offset)
 		rd_size = bbd_patch_sz - offset;
 	if (copy_to_user(buf, curr_bbd_patch + offset, rd_size))
 		rd_size = -EFAULT;
 	else
-		*ppos = filp->f_pos + rd_size;
+		*ppos = offset + rd_size;
 
 	return rd_size;
 }
@@ -636,7 +676,7 @@ static int bbd_resume(struct bbd_device *bbd)
 {
 #if IS_ENABLED(CONFIG_SENSORS_SSP)
 	/* Call SSP resume */
-	if (pssp_driver->driver.pm && pssp_driver->driver.pm->suspend)
+	if (pssp_driver->driver.pm && pssp_driver->driver.pm->resume)
 		pssp_driver->driver.pm->resume(&dummy_spi.dev);
 #endif
 #ifdef DEBUG_1HZ_STAT
@@ -745,8 +785,9 @@ struct bbd_device *bbd_init(struct device *dev, bool legacy_patch)
 	/* Create class which is required for device_create() */
 	bbd->class = class_create("bbd");
 	if (IS_ERR(bbd->class)) {
-		pr_err("failed to create class bbd\n");
-		goto exit;
+		ret = PTR_ERR(bbd->class);
+		pr_err("failed to create class bbd, ret=%d\n", ret);
+		goto free_region;
 	}
 
 	/* Create BBD char devices */
@@ -782,17 +823,16 @@ struct bbd_device *bbd_init(struct device *dev, bool legacy_patch)
 		if (ret) {
 			pr_err("failed to cdev_add() \"%s\", ret=%d",
 					 bbd_dev_name[minor], ret);
-			unregister_chrdev_region(bbd_cdev->devno, 1);
 			goto free_class;
 		}
 
 		/* Let it show in FS */
 		bbd_cdev->dev = device_create(bbd->class, NULL,
 				bbd_cdev->devno, bbd, "%s", bbd_dev_name[minor]);
-		if (IS_ERR_OR_NULL(dev)) {
+		if (IS_ERR(bbd_cdev->dev)) {
+			ret = PTR_ERR(bbd_cdev->dev);
 			pr_err("failed to device_create() \"%s\", ret = %d",
 					bbd_dev_name[minor], ret);
-			unregister_chrdev_region(bbd_cdev->devno, 1);
 			cdev_del(&bbd_cdev->cdev);
 			goto free_class;
 		}
@@ -839,9 +879,10 @@ free_class:
 
 		device_destroy(bbd->class, devno);
 		cdev_del(cdev);
-		unregister_chrdev_region(devno, 1);
 	}
 	class_destroy(bbd->class);
+free_region:
+	unregister_chrdev_region(bbd->dev_num, BBD_DEVICE_INDEX);
 exit:
 	kvfree(bbd);
 	return NULL;

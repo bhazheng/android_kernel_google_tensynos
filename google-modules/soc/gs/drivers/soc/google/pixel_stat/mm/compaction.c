@@ -35,6 +35,7 @@ struct compaction_pixel_stat {
 	struct kobject kobj;
 };
 static struct compaction_pixel_stat stat = {
+	.lock = __SPIN_LOCK_UNLOCKED(stat.lock),
 	.thresholds = {5, 50, 100, 500}
 };
 
@@ -116,7 +117,7 @@ static ssize_t mm_compaction_duration_show(struct kobject *kobj,
 	int n;
 
 	spin_lock(&stat.lock);
-	n = sysfs_emit(buf, "%ld %ld %lu %lu %lu %lu %lu\n",
+	n = sysfs_emit(buf, "%lu %lu %lu %lu %lu %lu %lu\n",
 			stat.total_count,
 			stat.total_time,
 			stat.count[0],
@@ -136,8 +137,13 @@ static struct attribute *mm_compaction_attrs[] = {
 };
 ATTRIBUTE_GROUPS(mm_compaction);
 
+static void compaction_kobj_release(struct kobject *kobj)
+{
+	/* Static object requires no free. */
+}
+
 static struct kobj_type compaction_ktype = {
-	.release = NULL,
+	.release = compaction_kobj_release,
 	.sysfs_ops = &kobj_sysfs_ops,
 	.default_groups = mm_compaction_groups,
 };

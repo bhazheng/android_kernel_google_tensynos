@@ -292,13 +292,13 @@ static void dbg_snapshot_set_enable(int en)
 
 int dbg_snapshot_get_enable(void)
 {
-	return dss_base->enabled;
+	return dss_base ? dss_base->enabled : 0;
 }
 EXPORT_SYMBOL_GPL(dbg_snapshot_get_enable);
 
 struct dbg_snapshot_item *dbg_snapshot_get_item_by_index(int index)
 {
-	if (index < 0 || index > ARRAY_SIZE(dss_items))
+	if (index < 0 || index >= ARRAY_SIZE(dss_items))
 		return NULL;
 
 	return &dss_items[index];
@@ -421,6 +421,7 @@ static int dbg_snapshot_rmem_setup(struct device *dev)
 	unsigned long flags = VM_MAP;
 	pgprot_t prot = __pgprot(PROT_NORMAL_NC);
 	int page_size, mem_count = 0;
+	size_t total_size = 0;
 	struct page *page;
 	struct page **pages;
 	void *vaddr;
@@ -470,6 +471,11 @@ static int dbg_snapshot_rmem_setup(struct device *dev)
 		}
 		page_size = rmem->size / PAGE_SIZE;
 		pages = kcalloc(page_size, sizeof(struct page *), GFP_KERNEL);
+		if (!pages) {
+			dev_err(dev, "%s: failed to allocate pages array\n", item->name);
+			item->entry.enabled = false;
+			continue;
+		}
 		page = phys_to_page(rmem->base);
 
 		for (j = 0; j < page_size; j++)
@@ -497,8 +503,11 @@ static int dbg_snapshot_rmem_setup(struct device *dev)
 			ess_base = dss_base;
 			rmem->priv = vaddr;
 		}
-		dss_base->size += rmem->size;
+		total_size += rmem->size;
 	}
+
+	if (dss_base)
+		dss_base->size = total_size;
 
 	for (i = 0; i < ARRAY_SIZE(dss_items); i++) {
 		item = &dss_items[i];

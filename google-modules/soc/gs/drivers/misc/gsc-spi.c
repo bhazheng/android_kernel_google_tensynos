@@ -39,6 +39,7 @@ struct gsc_data {
 	wait_queue_head_t	waitq;
 	int			ctdl_rst;
 	atomic_t		users;
+	struct mutex		io_lock;
 	void			*tx_buf;
 	void			*rx_buf;
 };
@@ -133,6 +134,7 @@ static int gsc_tpm_datagram(struct gsc_data *gsc,
 	int gsc_fell_over = 0;
 
 	/* Lock the SPI bus until we're completely done */
+	mutex_lock(&gsc->io_lock);
 	spi_bus_lock(spi->controller);
 
 	/* Check whether GSC is awake (b/142475097) */
@@ -214,6 +216,7 @@ static int gsc_tpm_datagram(struct gsc_data *gsc,
 
 exit:
 	spi_bus_unlock(spi->controller);
+	mutex_unlock(&gsc->io_lock);
 
 	return ret;
 }
@@ -275,17 +278,23 @@ gsc_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
 	size_t len;
 	struct gsc_data *gsc = filp->private_data;
 
+	mutex_lock(&gsc->io_lock);
 	while (count) {
 		len = count > MAX_DATA_SIZE ? MAX_DATA_SIZE : count;
 		ret = spi_read(gsc->spi, gsc->rx_buf, len);
-		if (ret)
+		if (ret) {
+			mutex_unlock(&gsc->io_lock);
 			return ret;
+		}
 		ret = copy_to_user(buf + c, gsc->rx_buf, len);
-		if (ret)
+		if (ret) {
+			mutex_unlock(&gsc->io_lock);
 			return -EFAULT;
+		}
 		c += len;
 		count -= len;
 	}
+	mutex_unlock(&gsc->io_lock);
 
 	return c;
 }
@@ -299,17 +308,23 @@ gsc_write(struct file *filp, const char __user *buf,
 	size_t len;
 	struct gsc_data *gsc = filp->private_data;
 
+	mutex_lock(&gsc->io_lock);
 	while (count) {
 		len = count > MAX_DATA_SIZE ? MAX_DATA_SIZE : count;
 		ret = copy_from_user(gsc->tx_buf, buf + c, len);
-		if (ret)
+		if (ret) {
+			mutex_unlock(&gsc->io_lock);
 			return -EFAULT;
+		}
 		ret = spi_write(gsc->spi, gsc->tx_buf, len);
-		if (ret)
+		if (ret) {
+			mutex_unlock(&gsc->io_lock);
 			return ret;
+		}
 		c += len;
 		count -= len;
 	}
+	mutex_unlock(&gsc->io_lock);
 
 	return c;
 }
@@ -428,6 +443,7 @@ static int gsc_probe(struct spi_device *spi)
 		goto free_gsc;
 	}
 	init_waitqueue_head(&gsc->waitq);
+	mutex_init(&gsc->io_lock);
 	atomic_set(&gsc->users, 0);
 	gsc->spi = spi;
 	devt = MKDEV(MAJOR(gsc_devt), minor);
@@ -476,7 +492,7 @@ static int gsc_probe(struct spi_device *spi)
 
 	cdev_init(&gsc->cdev, &gsc_fops);
 	gsc->cdev.owner = THIS_MODULE;
-	ret = cdev_add(&gsc->cdev, gsc_devt, 1);
+	ret = cdev_add(&gsc->cdev, gsc->devt, 1);
 	if (ret)
 		goto destroy_device;
 
@@ -523,14 +539,14 @@ static int __init gsc_init(void)
 
 	gsc_class = class_create("gsc");
 	if (IS_ERR(gsc_class)) {
-		unregister_chrdev_region(gsc_devt, 1);
+		unregister_chrdev_region(gsc_devt, GSC_MAX_DEVICES);
 		return PTR_ERR(gsc_class);
 	}
 
 	ret = spi_register_driver(&gsc_spi_driver);
 	if (ret < 0) {
 		class_destroy(gsc_class);
-		unregister_chrdev_region(gsc_devt, 1);
+		unregister_chrdev_region(gsc_devt, GSC_MAX_DEVICES);
 	}
 
 	return ret;
@@ -540,7 +556,7 @@ static void __exit gsc_exit(void)
 {
 	spi_unregister_driver(&gsc_spi_driver);
 	class_destroy(gsc_class);
-	unregister_chrdev_region(gsc_devt, 1);
+	unregister_chrdev_region(gsc_devt, GSC_MAX_DEVICES);
 }
 
 module_init(gsc_init);

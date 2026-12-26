@@ -53,8 +53,6 @@ void vh_cma_alloc_start(void *data, s64 *ts)
 	*ts = ktime_to_ms(ktime_get());
 }
 
-struct cma *cma;
-
 static int parse_cma_idx(struct cma *cma, void *data)
 {
 	struct cma_index *arg = data;
@@ -82,6 +80,8 @@ void vh_cma_alloc_finish(void *data, struct cma *cma, struct page *page,
 	WARN_ON_ONCE(delta < 0);
 
 	cma_for_each_area(parse_cma_idx, &index);
+	if (index.no < 0 || index.no >= MAX_CMA_AREAS || !stats[index.no])
+		return;
 	cma_stat = stats[index.no];
 
 	spin_lock(&cma_stat->lock);
@@ -275,6 +275,9 @@ static int add_cma_sysfs(struct cma *cma, void *data)
 	int *cma_idx = data;
 	int ret;
 
+	if (*cma_idx < 0 || *cma_idx >= MAX_CMA_AREAS)
+		return -ENOSPC;
+
 	cma_stat = kzalloc(sizeof(*cma_stat), GFP_KERNEL);
 	if (!cma_stat)
 		return -ENOMEM;
@@ -316,6 +319,8 @@ void remove_cma_sysfs(void)
 	int cma_idx;
 
 	for (cma_idx = 0; cma_idx < MAX_CMA_AREAS; cma_idx++) {
+		if (!stats[cma_idx])
+			continue;
 		kobject_put(&stats[cma_idx]->kobj);
 		stats[cma_idx] = NULL;
 	}

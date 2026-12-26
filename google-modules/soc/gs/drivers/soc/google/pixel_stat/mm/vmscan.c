@@ -56,10 +56,8 @@ void vh_direct_reclaim_begin(void *data, int order, gfp_t gfp_mask)
 {
 	struct vendor_task_struct *tsk;
 
-	task_lock(current);
 	tsk = get_vendor_task_struct(current);
 	tsk->direct_reclaim_ts = jiffies;
-	task_unlock(current);
 }
 
 void vh_direct_reclaim_end(void *data, unsigned long nr_reclaimed)
@@ -71,11 +69,9 @@ void vh_direct_reclaim_end(void *data, unsigned long nr_reclaimed)
 	struct vendor_task_struct *tsk;
 	unsigned long old_ts;
 
-	task_lock(current);
 	tsk = get_vendor_task_struct(current);
 	old_ts = tsk->direct_reclaim_ts;
-	oom_score_adj = current->signal->oom_score_adj;
-	task_unlock(current);
+	oom_score_adj = READ_ONCE(current->signal->oom_score_adj);
 
 	delta = jiffies_to_msecs(jiffies - old_ts);
 	WARN_ON_ONCE(delta < 0);
@@ -90,6 +86,8 @@ void vh_direct_reclaim_end(void *data, unsigned long nr_reclaimed)
 		adj_lvl = OTHER;
 
 	stat = stats[adj_lvl];
+	if (!stat)
+		return;
 	spin_lock(&stat->lock);
 	if (delta < stat->latency_threshold[LATENCY_LOW])
 		stat->latency_count[LATENCY_LOW]++;
@@ -116,11 +114,15 @@ static ssize_t latency_threshold_show(struct kobject *kobj,
 {
 	struct direct_reclaim_pixel_stat *stat =
 		container_of(kobj, struct direct_reclaim_pixel_stat, kobj);
+	int n;
 
-	return sysfs_emit(buf, "%lu %lu %lu\n",
+	spin_lock(&stat->lock);
+	n = sysfs_emit(buf, "%lu %lu %lu\n",
 		stat->latency_threshold[LATENCY_LOW],
 		stat->latency_threshold[LATENCY_MID],
 		stat->latency_threshold[LATENCY_HIGH]);
+	spin_unlock(&stat->lock);
+	return n;
 }
 
 static ssize_t latency_threshold_store(struct kobject *kobj,
@@ -158,11 +160,15 @@ static ssize_t latency_stat_show(struct kobject *kobj,
 {
 	struct direct_reclaim_pixel_stat *stat =
 		container_of(kobj, struct direct_reclaim_pixel_stat, kobj);
+	int n;
 
-	return sysfs_emit(buf, "%lu %lu %lu %lu %lu %lu\n",
+	spin_lock(&stat->lock);
+	n = sysfs_emit(buf, "%lu %lu %lu %lu %lu %lu\n",
 		stat->total_count, (stat->total_time),
 		stat->latency_count[LATENCY_LOW], stat->latency_count[LATENCY_MID],
 		stat->latency_count[LATENCY_HIGH], stat->latency_count[LATENCY_EXTREME_HIGH]);
+	spin_unlock(&stat->lock);
+	return n;
 }
 DIRECT_RECLAIM_ATTR_RO(latency_stat);
 
@@ -193,6 +199,8 @@ void remove_vmscan_sysfs(void)
 	int i;
 
 	for (i = 0; i < OOM_SCORE_ADJ_NUM_LEVELS; i++) {
+		if (!stats[i])
+			continue;
 		kobject_put(&stats[i]->kobj);
 		stats[i] = NULL;
 	}

@@ -190,7 +190,7 @@ static inline bool dbg_snapshot_is_log_item_enabled(int id)
 
 struct dbg_snapshot_log_item *dbg_snapshot_log_get_item_by_index(int index)
 {
-	if (index < 0 || index > ARRAY_SIZE(dss_log_items))
+	if (index < 0 || index >= ARRAY_SIZE(dss_log_items))
 		return NULL;
 
 	return  &dss_log_items[index];
@@ -525,7 +525,7 @@ void dbg_snapshot_freq(int type, unsigned long old_freq,
 {
 	unsigned long i;
 
-	if (unlikely(type < 0 || type > dss_freq_size))
+	if (unlikely(type < 0 || type >= dss_freq_size))
 		return;
 
 	if (!dbg_snapshot_is_log_item_enabled(DSS_LOG_FREQ_ID))

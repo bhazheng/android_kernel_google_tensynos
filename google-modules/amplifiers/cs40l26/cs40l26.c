@@ -1795,25 +1795,32 @@ static void cs40l26_set_gain_worker(struct work_struct *work)
 	mutex_lock(&cs40l26->lock);
 
 	if (cs40l26->vibe_state == CS40L26_VIBE_STATE_ASP) {
-		gain = (cs40l26->asp_scale_pct * cs40l26->gain_pct) / CS40L26_GAIN_FULL_SCALE;
-		cs40l26->gain_tmp = cs40l26->gain_pct;
-		cs40l26->gain_pct = gain;
+		u16 cur_gain = READ_ONCE(cs40l26->gain_pct);
+
+		gain = (cs40l26->asp_scale_pct * cur_gain) / CS40L26_GAIN_FULL_SCALE;
+		cs40l26->gain_tmp = cur_gain;
+		WRITE_ONCE(cs40l26->gain_pct, gain);
 		cs40l26->scaling_applied = true;
 	} else {
-		gain = cs40l26->gain_pct;
+		gain = READ_ONCE(cs40l26->gain_pct);
 	}
 
 	dev_dbg(cs40l26->dev, "%s: gain = %u%%\n", __func__, gain);
 
 	/* Write Q21.2 value to SOURCE_ATTENUATION */
-	error = cs40l26_get_ram_ext_algo_id(cs40l26, &algo_id);
-	if (error)
-		goto err_mutex;
+	if (cs40l26->source_atten_reg) {
+		reg = cs40l26->source_atten_reg;
+	} else {
+		error = cs40l26_get_ram_ext_algo_id(cs40l26, &algo_id);
+		if (error)
+			goto err_mutex;
 
-	error = cl_dsp_get_reg(cs40l26->dsp, "SOURCE_ATTENUATION",
-			CL_DSP_XM_UNPACKED_TYPE, algo_id, &reg);
-	if (error)
-		goto err_mutex;
+		error = cl_dsp_get_reg(cs40l26->dsp, "SOURCE_ATTENUATION",
+				CL_DSP_XM_UNPACKED_TYPE, algo_id, &reg);
+		if (error)
+			goto err_mutex;
+		cs40l26->source_atten_reg = reg;
+	}
 
 	error = regmap_write(cs40l26->regmap, reg, cs40l26_attn_q21_2_vals[gain]);
 	if (error)
@@ -1846,7 +1853,12 @@ static void cs40l26_vibe_start_worker(struct work_struct *work)
 
 	mutex_lock(&cs40l26->lock);
 
-	effect = cs40l26->trigger_effect;
+	effect = READ_ONCE(cs40l26->trigger_effect);
+	if (!effect) {
+		dev_err(dev, "No effect queued to play back\n");
+		error = -EINVAL;
+		goto err_mutex;
+	}
 
 	ueffect = cs40l26_uploaded_effect_find(cs40l26, effect->id);
 	if (IS_ERR_OR_NULL(ueffect)) {
@@ -1856,10 +1868,15 @@ static void cs40l26_vibe_start_worker(struct work_struct *work)
 
 	duration = effect->replay.length;
 
-	error = cl_dsp_get_reg(cs40l26->dsp, "TIMEOUT_MS",
-			CL_DSP_XM_UNPACKED_TYPE, CS40L26_VIBEGEN_ALGO_ID, &reg);
-	if (error)
-		goto err_mutex;
+	if (cs40l26->timeout_ms_reg) {
+		reg = cs40l26->timeout_ms_reg;
+	} else {
+		error = cl_dsp_get_reg(cs40l26->dsp, "TIMEOUT_MS",
+				CL_DSP_XM_UNPACKED_TYPE, CS40L26_VIBEGEN_ALGO_ID, &reg);
+		if (error)
+			goto err_mutex;
+		cs40l26->timeout_ms_reg = reg;
+	}
 
 	error = regmap_write(cs40l26->regmap, reg, duration);
 	if (error) {
@@ -1867,14 +1884,19 @@ static void cs40l26_vibe_start_worker(struct work_struct *work)
 		goto err_mutex;
 	}
 
-	error = cs40l26_get_ram_ext_algo_id(cs40l26, &algo_id);
-	if (error)
-		goto err_mutex;
+	if (cs40l26->source_invert_reg) {
+		reg = cs40l26->source_invert_reg;
+	} else {
+		error = cs40l26_get_ram_ext_algo_id(cs40l26, &algo_id);
+		if (error)
+			goto err_mutex;
 
-	error = cl_dsp_get_reg(cs40l26->dsp, "SOURCE_INVERT",
-			CL_DSP_XM_UNPACKED_TYPE, algo_id, &reg);
-	if (error)
-		goto err_mutex;
+		error = cl_dsp_get_reg(cs40l26->dsp, "SOURCE_INVERT",
+				CL_DSP_XM_UNPACKED_TYPE, algo_id, &reg);
+		if (error)
+			goto err_mutex;
+		cs40l26->source_invert_reg = reg;
+	}
 
 	switch (effect->direction) {
 	case 0x0000:
@@ -1974,7 +1996,7 @@ static void cs40l26_set_gain(struct input_dev *dev, u16 gain)
 		return;
 	}
 
-	cs40l26->gain_pct = gain;
+	WRITE_ONCE(cs40l26->gain_pct, gain);
 
 	queue_work(cs40l26->vibe_workqueue, &cs40l26->set_gain_work);
 	ATRACE_END();
@@ -1995,7 +2017,7 @@ static int cs40l26_playback_effect(struct input_dev *dev,
 		return -EINVAL;
 	}
 
-	cs40l26->trigger_effect = effect;
+	WRITE_ONCE(cs40l26->trigger_effect, effect);
 
 	if (val > 0)
 		queue_work(cs40l26->vibe_workqueue, &cs40l26->vibe_start_work);
@@ -2388,12 +2410,14 @@ static int cs40l26_owt_comp_data_size(struct cs40l26_private *cs40l26,
 			return PTR_ERR(header);
 
 		if (header->type == WT_TYPE_V6_COMPOSITE) {
+			if (header->size < 2)
+				return -EINVAL;
 			size += (header->size - 2) * 4;
 
 			if (section_complete(&sections[i]))
 				size += CS40L26_WT_TYPE10_SECTION_BYTES_MIN;
 		} else {
-			size += sections[i].duration ?
+			size += (sections[i].flags & CS40L26_WT_TYPE10_COMP_DURATION_FLAG) ?
 					CS40L26_WT_TYPE10_SECTION_BYTES_MAX :
 					CS40L26_WT_TYPE10_SECTION_BYTES_MIN;
 		}
@@ -2428,6 +2452,9 @@ static int cs40l26_composite_upload(struct cs40l26_private *cs40l26, s16 *in_dat
 	if (error)
 		return error;
 
+	if (nsections == 0)
+		return -EINVAL;
+
 	error = cl_dsp_memchunk_read(cs40l26->dsp, &ch, 8, &global_rep);
 	if (error)
 		return error;
@@ -2460,11 +2487,15 @@ static int cs40l26_composite_upload(struct cs40l26_private *cs40l26, s16 *in_dat
 	memset(&delay_section_data, 0, CS40L26_WT_TYPE10_SECTION_BYTES_MIN);
 
 	for (i = 0; i < nsections; i++) {
-		section_size_bytes = sections[i].duration ?
+		section_size_bytes = (sections[i].flags & CS40L26_WT_TYPE10_COMP_DURATION_FLAG) ?
 				CS40L26_WT_TYPE10_SECTION_BYTES_MAX :
 				CS40L26_WT_TYPE10_SECTION_BYTES_MIN;
 
 		if (sections[i].index == 0) {
+			if (in_pos_nib * 2 + section_size_bytes > in_data_bytes) {
+				error = -EINVAL;
+				goto data_err_free;
+			}
 			memcpy(data + pos_byte, in_data + in_pos_nib, section_size_bytes);
 			pos_byte += section_size_bytes;
 			in_pos_nib += section_size_bytes / 2;
@@ -2513,6 +2544,10 @@ static int cs40l26_composite_upload(struct cs40l26_private *cs40l26, s16 *in_dat
 
 			cl_dsp_memchunk_flush(&ch);
 
+			if (header->size < 2) {
+				error = -EINVAL;
+				goto data_err_free;
+			}
 			ncw_bytes = (header->size - 2) * 4;
 			ncw_data = cs40l26_ncw_refactor_data(cs40l26, sections[i].amplitude,
 					ncw_nsections, header->data + 8,
@@ -2544,6 +2579,10 @@ static int cs40l26_composite_upload(struct cs40l26_private *cs40l26, s16 *in_dat
 				out_nsections++;
 			}
 		} else {
+			if (in_pos_nib * 2 + section_size_bytes > in_data_bytes) {
+				error = -EINVAL;
+				goto data_err_free;
+			}
 			memcpy(data + pos_byte, in_data + in_pos_nib, section_size_bytes);
 			pos_byte += section_size_bytes;
 			out_nsections++;
@@ -2862,7 +2901,7 @@ static int cs40l26_uploaded_effect_add(struct cs40l26_private *cs40l26, struct f
 	ueffect = cs40l26_uploaded_effect_find(cs40l26, effect->id);
 	if (IS_ERR_OR_NULL(ueffect)) {
 		is_new = true;
-		ueffect = devm_kzalloc(dev, sizeof(*ueffect), GFP_KERNEL);
+		ueffect = kzalloc(sizeof(*ueffect), GFP_KERNEL);
 		if (!ueffect)
 			return -ENOMEM;
 	}
@@ -2894,7 +2933,7 @@ static int cs40l26_uploaded_effect_add(struct cs40l26_private *cs40l26, struct f
 	return 0;
 err_free:
 	if (is_new)
-		devm_kfree(dev, ueffect);
+		kfree(ueffect);
 
 	return error;
 }
@@ -2908,8 +2947,10 @@ static void cs40l26_upload_worker(struct work_struct *work)
 	int error, nwaves;
 
 	error = cs40l26_pm_enter(cdev);
-	if (error)
+	if (error) {
+		cs40l26->upload_ret = error;
 		return;
+	}
 
 	mutex_lock(&cs40l26->lock);
 
@@ -2954,6 +2995,10 @@ static int cs40l26_upload_effect(struct input_dev *dev,
 	memcpy(&cs40l26->upload_effect, effect, sizeof(struct ff_effect));
 
 	if (effect->u.periodic.waveform == FF_CUSTOM) {
+		if (len < CS40L26_CUSTOM_DATA_SIZE || len > (SZ_64K / sizeof(s16))) {
+			error = -EINVAL;
+			goto out_free;
+		}
 		cs40l26->raw_custom_data_len = len;
 
 		cs40l26->raw_custom_data = kcalloc(len, sizeof(s16),
@@ -3050,8 +3095,10 @@ static void cs40l26_erase_worker(struct work_struct *work)
 	u16 duration;
 
 	error = cs40l26_pm_enter(cs40l26->dev);
-	if (error)
+	if (error) {
+		cs40l26->erase_ret = error;
 		return;
+	}
 
 	mutex_lock(&cs40l26->lock);
 
@@ -3106,7 +3153,7 @@ static void cs40l26_erase_worker(struct work_struct *work)
 	}
 
 	list_del(&ueffect->list);
-	devm_kfree(cs40l26->dev, ueffect);
+	kfree(ueffect);
 
 out_mutex:
 	mutex_unlock(&cs40l26->lock);
@@ -4293,11 +4340,30 @@ static int cs40l26_dsp_config(struct cs40l26_private *cs40l26)
 			CL_DSP_XM_UNPACKED_TYPE, CS40L26_VIBEGEN_ALGO_ID, &reg);
 	if (error)
 		goto pm_err;
+	cs40l26->timeout_ms_reg = reg;
 
 	error = regmap_write(regmap, reg, 0);
 	if (error) {
 		dev_err(dev, "Failed to set TIMEOUT_MS\n");
 		goto pm_err;
+	}
+
+	/* Cache hot-path DSP registers after firmware load. */
+	cs40l26->source_invert_reg = 0;
+	cs40l26->source_atten_reg = 0;
+	{
+		u32 algo_id;
+
+		if (!cs40l26_get_ram_ext_algo_id(cs40l26, &algo_id)) {
+			if (cl_dsp_get_reg(cs40l26->dsp, "SOURCE_INVERT",
+					CL_DSP_XM_UNPACKED_TYPE, algo_id,
+					&cs40l26->source_invert_reg))
+				cs40l26->source_invert_reg = 0;
+			if (cl_dsp_get_reg(cs40l26->dsp, "SOURCE_ATTENUATION",
+					CL_DSP_XM_UNPACKED_TYPE, algo_id,
+					&cs40l26->source_atten_reg))
+				cs40l26->source_atten_reg = 0;
+		}
 	}
 
 	error = cs40l26_logger_setup(cs40l26);
@@ -4785,15 +4851,15 @@ int cs40l26_fw_swap(struct cs40l26_private *cs40l26, const u32 id)
 
 	error = cs40l26_pm_state_transition(cs40l26, CS40L26_PM_STATE_PREVENT_HIBERNATE);
 	if (error)
-		return error;
+		goto out_enable_irq;
 
 	error = cs40l26_wseq_clear(cs40l26, &pseq_params);
 	if (error)
-		return error;
+		goto out_enable_irq;
 
 	error = cs40l26_wseq_clear(cs40l26, &aseq_params);
 	if (error)
-		return error;
+		goto out_enable_irq;
 
 	if (id == CS40L26_FW_CALIB_ID)
 		cs40l26->calib_fw = true;
@@ -4802,16 +4868,17 @@ int cs40l26_fw_swap(struct cs40l26_private *cs40l26, const u32 id)
 
 	error = cs40l26_fw_upload(cs40l26);
 	if (error)
-		return error;
+		goto out_enable_irq;
 
 	if (cs40l26->fw_defer && cs40l26->fw_loaded) {
 		error = cs40l26_request_irq(cs40l26);
 		if (error)
-			return error;
+			goto out_enable_irq;
 
 		cs40l26->fw_defer = false;
 	}
 
+out_enable_irq:
 	if (re_enable)
 		enable_irq(cs40l26->irq);
 
@@ -5678,6 +5745,15 @@ int cs40l26_remove(struct cs40l26_private *cs40l26)
 		cancel_work_sync(&cs40l26->upload_work);
 		cancel_work_sync(&cs40l26->erase_work);
 		destroy_workqueue(cs40l26->vibe_workqueue);
+	}
+
+	{
+		struct cs40l26_uploaded_effect *ueffect, *tmp;
+
+		list_for_each_entry_safe(ueffect, tmp, &cs40l26->effect_head, list) {
+			list_del(&ueffect->list);
+			kfree(ueffect);
+		}
 	}
 
 	timer_delete_sync(&cs40l26->hibernate_timer);

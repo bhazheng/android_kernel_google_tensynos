@@ -733,11 +733,17 @@ static int gf_probe(struct platform_device *pdev)
 	return status;
 
 error_hw:
+	wakeup_source_unregister(fp_wakeup_source);
 #ifdef AP_CONTROL_CLK
 gfspi_probe_clk_enable_failed:
 	gfspi_ioctl_clk_uninit(gf_dev);
 gfspi_probe_clk_init_failed:
 #endif
+	if (gf_dev->input) {
+		input_unregister_device(gf_dev->input);
+		gf_dev->input = NULL;
+	}
+	goto error_dev;
 
 error_input:
 	if (gf_dev->input != NULL)
@@ -759,7 +765,6 @@ static void gf_remove(struct platform_device *pdev)
 	wakeup_source_unregister(fp_wakeup_source);
 	if (gf_dev->input)
 		input_unregister_device(gf_dev->input);
-	input_free_device(gf_dev->input);
 
 	/* prevent new opens */
 	mutex_lock(&gf_spi_lock);

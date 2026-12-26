@@ -748,7 +748,8 @@ struct bbd_device *bbd_init(struct device *dev, bool legacy_patch)
 	/* Create class which is required for device_create() */
 	bbd->class = class_create("bbd");
 	if (IS_ERR(bbd->class)) {
-		pr_err("failed to create class bbd\n");
+		ret = PTR_ERR(bbd->class);
+		pr_err("failed to create class bbd, ret=%d\n", ret);
 		goto free_region;
 	}
 
