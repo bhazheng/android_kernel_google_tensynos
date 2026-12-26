@@ -1902,7 +1902,7 @@ static int aoc_snd_card_probe(struct platform_device *pdev)
 	struct aoc_service_dev *aoc_dev;
 	struct snd_card_pdata *pdata;
 
-	pr_info("%s", __func__);
+	pr_debug("%s", __func__);
 	if (!np)
 		return -ENOSYS;
 
@@ -1910,7 +1910,7 @@ static int aoc_snd_card_probe(struct platform_device *pdev)
 	ret = alloc_aoc_audio_service(CMD_OUTPUT_CHANNEL, &aoc_dev, NULL, NULL);
 	if (ret < 0) {
 		if (ret == -EPROBE_DEFER)
-			pr_info("%s: wait for aoc output ctrl\n", __func__);
+			pr_debug("%s: wait for aoc output ctrl\n", __func__);
 		else
 			pr_err("%s: Failed to get aoc output ctrl %d\n",
 			       __func__, ret);
@@ -1956,7 +1956,7 @@ static int aoc_snd_card_probe(struct platform_device *pdev)
 	ret = snd_soc_register_card(card);
 	if (ret < 0) {
 		if (ret == -EPROBE_DEFER) {
-			pr_info("%s: defer the probe %d", __func__, ret);
+			pr_debug("%s: defer the probe %d\n", __func__, ret);
 		} else
 			pr_info("%s: snd register fail %d", __func__, ret);
 		goto err;
