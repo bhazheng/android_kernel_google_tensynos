@@ -1790,7 +1790,6 @@ static void odpm_remove(struct platform_device *pdev)
 	}
 	if (info->work_queue) {
 		cancel_work_sync(&info->work_refresh);
-		flush_workqueue(info->work_queue);
 		destroy_workqueue(info->work_queue);
 	}
 

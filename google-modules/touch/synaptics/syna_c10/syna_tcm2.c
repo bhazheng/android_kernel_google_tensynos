@@ -3306,7 +3306,6 @@ err_create_cdev:
 	syna_tcm_remove_device(tcm->tcm_dev);
 #ifdef STARTUP_REFLASH
 	cancel_delayed_work_sync(&tcm->reflash_work);
-	flush_workqueue(tcm->reflash_workqueue);
 	destroy_workqueue(tcm->reflash_workqueue);
 #endif
 	/* free interrupt line */
@@ -3398,7 +3397,6 @@ static void syna_dev_remove(struct platform_device *pdev)
 
 #ifdef STARTUP_REFLASH
 	cancel_delayed_work_sync(&tcm->reflash_work);
-	flush_workqueue(tcm->reflash_workqueue);
 	destroy_workqueue(tcm->reflash_workqueue);
 #endif
 
