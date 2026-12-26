@@ -147,7 +147,8 @@ static int find_least_loaded_cpu(struct task_struct *p, struct cpumask *lowest_m
 	bool fit_orig_and_non_overutilized_found = false, fit_orig_and_overutilized_found = false;
 	unsigned long rq_util_min, rq_util_max;
 
-	cpumask_clear(backup_mask);
+	if (backup_mask)
+		cpumask_clear(backup_mask);
 
 	if (cpumask_weight(lowest_mask) == 1)
 		return cpumask_first(lowest_mask);
@@ -272,17 +273,19 @@ static int find_least_loaded_cpu(struct task_struct *p, struct cpumask *lowest_m
 		best_cpu = cpu;
 	}
 
-	/* Set cpus with importance less than or equal to 1024 as backup */
-	for_each_cpu(cpu, lowest_mask) {
-		if (candidates[cpu] && cpu_importance[cpu] <= DEFAULT_IMPRATANCE_THRESHOLD &&
-		    cpu != best_cpu)
-			cpumask_set_cpu(cpu, backup_mask);
+	if (backup_mask) {
+		/* Set cpus with importance less than or equal to 1024 as backup */
+		for_each_cpu(cpu, lowest_mask) {
+			if (candidates[cpu] && cpu_importance[cpu] <= DEFAULT_IMPRATANCE_THRESHOLD &&
+			    cpu != best_cpu)
+				cpumask_set_cpu(cpu, backup_mask);
+		}
 	}
 
 	rcu_read_unlock();
 
 out:
-	if (trace_sched_find_least_loaded_cpu_enabled())
+	if (backup_mask && trace_sched_find_least_loaded_cpu_enabled())
 		trace_sched_find_least_loaded_cpu(p, get_vendor_group(p),
 						  uclamp_eff_value_pixel_mod(p, UCLAMP_MIN),
 						  uclamp_eff_value_pixel_mod(p, UCLAMP_MAX),
