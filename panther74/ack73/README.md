@@ -1,10 +1,10 @@
 # Panther ACK 7.4 Patch Series Catalog
 
-Total patches: **192** (`0001` to `0192`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
+Total patches: **193** (`0001` to `0193`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
 
 Apply order is defined by [series](series). The table below indexes every patch by subsystem category.
 
-## Pass 4 (10)
+## Pass 4 (11)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -18,6 +18,7 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0190 | `0190-wireless-correct-NFC-teardown-and-FiRa-state-handlin.patch` | wireless: correct NFC teardown and FiRa state handling | 6 |
 | 0191 | `0191-google-restore-charger-helper-declarations-and-mark-.patch` | google: restore charger helper declarations and mark debug state optional | 3 |
 | 0192 | `0192-iommu-samsung-keep-pre-probe-resources-on-the-provid.patch` | iommu: samsung: keep pre-probe resources on the provider | 1 |
+| 0193 | `0193-soc-gs-handle-clock-deferral-and-limit-USB-wake-chan.patch` | soc: gs: handle clock deferral and limit USB wake changes to the notified device | 3 |
 
 ## Accelerators (EdgeTPU, GXP) & Trusty (8)
 
