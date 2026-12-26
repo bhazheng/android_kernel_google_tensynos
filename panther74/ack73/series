@@ -212,3 +212,4 @@
 0191-google-restore-charger-helper-declarations-and-mark-.patch
 0192-iommu-samsung-keep-pre-probe-resources-on-the-provid.patch
 0193-soc-gs-handle-clock-deferral-and-limit-USB-wake-chan.patch
+0194-usb-xhci-exynos-scope-USB-notifications-and-hold-chi.patch
