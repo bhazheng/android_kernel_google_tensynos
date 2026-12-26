@@ -82,7 +82,7 @@ static bool ufshcd_get_exclusive_access(struct ufs_hba *hba)
 	down_write(&hba->clk_scaling_lock);
 
 	ufshcd_hold(hba);
-	spin_lock_irqsave(hba->host->host_lock, flags);
+	spin_lock_irqsave(&hba->host->host_lock, flags);
 	start = ktime_get();
 	do {
 		tm_doorbell = ufshcd_readl(hba, REG_UTP_TASK_REQ_DOOR_BELL);
@@ -90,7 +90,7 @@ static bool ufshcd_get_exclusive_access(struct ufs_hba *hba)
 		if (!tm_doorbell && !tr_doorbell)
 			break;
 
-		spin_unlock_irqrestore(hba->host->host_lock, flags);
+		spin_unlock_irqrestore(&hba->host->host_lock, flags);
 		io_schedule_timeout(DEFAULT_IO_TIMEOUT);
 		if (ktime_to_us(ktime_sub(ktime_get(), start)) >
 					DOORBELL_CLR_WARN_US) {
@@ -99,10 +99,10 @@ static bool ufshcd_get_exclusive_access(struct ufs_hba *hba)
 				"%s: warning: waiting too much for doorbell to clear (tm=0x%x, tr=0x%x)\n",
 				__func__, tm_doorbell, tr_doorbell);
 		}
-		spin_lock_irqsave(hba->host->host_lock, flags);
+		spin_lock_irqsave(&hba->host->host_lock, flags);
 	} while (tm_doorbell || tr_doorbell);
 
-	spin_unlock_irqrestore(hba->host->host_lock, flags);
+	spin_unlock_irqrestore(&hba->host->host_lock, flags);
 	ufshcd_release(hba);
 	return quiesced;
 }

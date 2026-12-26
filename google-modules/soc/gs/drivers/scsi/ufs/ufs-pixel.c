@@ -86,7 +86,7 @@ static void pixel_ufs_log_slowio(struct ufs_hba *hba,
 	if (likely(iotime_us < ufs->slowio_min_us))
 		return;
 
-	if (ufshcd_is_scsi_cmd(cmd)) {
+	if ((cmd != NULL)) {
 		opcode = (u8)(*cmd->cmnd);
 		optype = pixel_ufs_get_slowio_optype(opcode);
 		if (optype < PIXEL_SLOWIO_OP_MAX) {
@@ -117,7 +117,7 @@ static int pixel_ufs_get_cmd_type(struct scsi_cmnd *cmd,
 {
 	u8 scsi_op_code;
 
-	if (!ufshcd_is_scsi_cmd(cmd))
+	if (!cmd)
 		return -EINVAL;
 
 	scsi_op_code = (u8)(*cmd->cmnd);
@@ -622,7 +622,7 @@ static void pixel_ufs_trace_upiu_cmd(struct ufs_hba *hba,
 	lrbp = scsi_cmd_priv(cmd);
 	lun = lrbp->lun;
 
-	if (ufshcd_is_scsi_cmd(cmd)) {
+	if ((cmd != NULL)) {
 		tag = scsi_cmd_to_rq(cmd)->tag;
 		event = (is_start) ? EVENT_SCSI_SEND : EVENT_SCSI_COMPL;
 		opcode = cmd->cmnd[0];
@@ -746,7 +746,7 @@ static void pixel_ufs_compl_command(void *data, struct ufs_hba *hba,
 		pixel_ufs_trace_upiu_cmd(hba, cmd, false);
 	}
 
-	if (!ufshcd_is_scsi_cmd(cmd))
+	if (!cmd)
 		return;
 
 	lrbp = scsi_cmd_priv(cmd);
@@ -809,7 +809,7 @@ static void pixel_ufs_prepare_command(void *data, struct ufs_hba *hba,
 
 	*err = 0;
 
-	if (!cmd || !ufshcd_is_scsi_cmd(cmd))
+	if (!cmd || !cmd)
 		return;
 
 	rq = scsi_cmd_to_rq(cmd);
@@ -1082,9 +1082,9 @@ static ssize_t slowio_store(struct device *dev, struct device_attribute *_attr,
 	else if (value < PIXEL_MIN_SLOWIO_US)
 		return -EINVAL;
 
-	spin_lock_irqsave(hba->host->host_lock, flags);
+	spin_lock_irqsave(&hba->host->host_lock, flags);
 	ufs->slowio[attr->optype][attr->systype] = value;
-	spin_unlock_irqrestore(hba->host->host_lock, flags);
+	spin_unlock_irqrestore(&hba->host->host_lock, flags);
 
 	if (attr->systype == PIXEL_SLOWIO_US)
 		pixel_ufs_update_slowio_min_us(hba);
@@ -1326,7 +1326,7 @@ static ssize_t _name##_show(struct device *dev,				\
 	struct exynos_ufs *ufs = to_exynos_ufs(hba);			\
 	unsigned long flags;						\
 	u64 val;							\
-	spin_lock_irqsave(hba->host->host_lock, flags);			\
+	spin_lock_irqsave(&hba->host->host_lock, flags);			\
 	switch (_type_show) {						\
 	case REQ_SYSFS_MIN:						\
 		val = ufs->req_stats[_type_name].req_min;		\
@@ -1345,7 +1345,7 @@ static ssize_t _name##_show(struct device *dev,				\
 		val = 0;						\
 		break;							\
 	}								\
-	spin_unlock_irqrestore(hba->host->host_lock, flags);		\
+	spin_unlock_irqrestore(&hba->host->host_lock, flags);		\
 	return sprintf(buf, "%llu\n", val);				\
 }									\
 static DEVICE_ATTR_RO(_name)
@@ -1377,9 +1377,9 @@ static ssize_t reset_req_status_store(struct device *dev,
 		return -EINVAL;
 	}
 
-	spin_lock_irqsave(hba->host->host_lock, flags);
+	spin_lock_irqsave(&hba->host->host_lock, flags);
 	pixel_init_req_stats(hba);
-	spin_unlock_irqrestore(hba->host->host_lock, flags);
+	spin_unlock_irqrestore(&hba->host->host_lock, flags);
 
 	return count;
 }
@@ -1452,9 +1452,9 @@ static ssize_t _name##_show(struct device *dev,			\
 	struct exynos_ufs *ufs = to_exynos_ufs(hba);		\
 	unsigned long flags;					\
 	u64 val;						\
-	spin_lock_irqsave(hba->host->host_lock, flags);		\
+	spin_lock_irqsave(&hba->host->host_lock, flags);		\
 	val = ufs->curr_io_stats._type_show;		\
-	spin_unlock_irqrestore(hba->host->host_lock, flags);	\
+	spin_unlock_irqrestore(&hba->host->host_lock, flags);	\
 	return sprintf(buf, "%llu\n", val);			\
 }								\
 static DEVICE_ATTR_RO(_name)
@@ -1494,14 +1494,14 @@ static ssize_t reset_io_status_store(struct device *dev,
 	int cpu;
 	unsigned long flags;
 
-	spin_lock_irqsave(hba->host->host_lock, flags);
+	spin_lock_irqsave(&hba->host->host_lock, flags);
 	if (ufs->io_stats)
 		for_each_possible_cpu(cpu)
 			memset(per_cpu_ptr(ufs->io_stats, cpu), 0,
 				sizeof(struct pixel_io_stats));
 	memset(&ufs->curr_io_stats, 0, sizeof(ufs->curr_io_stats));
 	memset(&ufs->prev_io_stats, 0, sizeof(ufs->prev_io_stats));
-	spin_unlock_irqrestore(hba->host->host_lock, flags);
+	spin_unlock_irqrestore(&hba->host->host_lock, flags);
 
 	return count;
 }
@@ -1563,7 +1563,7 @@ static ssize_t _name##_show(struct device *dev,				\
 	unsigned long flags;						\
 	u64 val = 0;							\
 	int p;								\
-	spin_lock_irqsave(hba->host->host_lock, flags);			\
+	spin_lock_irqsave(&hba->host->host_lock, flags);			\
 	switch (_type) {						\
 	case PIXEL_ERR_COUNT:						\
 		val = e->cnt;						\
@@ -1574,7 +1574,7 @@ static ssize_t _name##_show(struct device *dev,				\
 		val = ktime_to_us(e->tstamp[p]);			\
 		break;							\
 	}								\
-	spin_unlock_irqrestore(hba->host->host_lock, flags);		\
+	spin_unlock_irqrestore(&hba->host->host_lock, flags);		\
 	return snprintf(buf, PAGE_SIZE, "%llu\n", val);			\
 }									\
 static DEVICE_ATTR_RO(_name)
@@ -1592,10 +1592,10 @@ static ssize_t reset_err_status_store(struct device *dev,
 	struct ufs_hba *hba = dev_get_drvdata(dev);
 	unsigned long flags;
 
-	spin_lock_irqsave(hba->host->host_lock, flags);
+	spin_lock_irqsave(&hba->host->host_lock, flags);
 	memset(hba->ufs_stats.event, 0,
 			sizeof(struct ufs_event_hist) * UFS_EVT_CNT);
-	spin_unlock_irqrestore(hba->host->host_lock, flags);
+	spin_unlock_irqrestore(&hba->host->host_lock, flags);
 
 	return count;
 }
@@ -1676,9 +1676,9 @@ static ssize_t _name##_show(struct device *dev,			\
 	struct exynos_ufs *ufs = to_exynos_ufs(hba);		\
 	unsigned long flags;					\
 	u64 val;						\
-	spin_lock_irqsave(hba->host->host_lock, flags);		\
+	spin_lock_irqsave(&hba->host->host_lock, flags);		\
 	val = ufs->ufs_stats._name;				\
-	spin_unlock_irqrestore(hba->host->host_lock, flags);	\
+	spin_unlock_irqrestore(&hba->host->host_lock, flags);	\
 	return sprintf(buf, "%llu\n", val);			\
 }								\
 static DEVICE_ATTR_RO(_name)
