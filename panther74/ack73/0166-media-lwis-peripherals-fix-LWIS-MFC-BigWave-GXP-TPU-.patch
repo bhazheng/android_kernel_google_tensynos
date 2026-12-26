@@ -1,8 +1,8 @@
-From 1bc2a4e20c8c4049f14d724fc4ec33a3f30a32aa Mon Sep 17 00:00:00 2001
+From db0d95bcd1077c5d40bbc3aefab8ab096cf02c18 Mon Sep 17 00:00:00 2001
 From: bhazheng <bhazheng@gmail.com>
 Date: Sat, 26 Dec 2026 12:30:58 +0700
-Subject: [PATCH 166/166] media: lwis: peripherals: fix
- LWIS/MFC/BigWave/GXP/TPU and Trusty/GPS/NFC/BT/FP/UWB bugs
+Subject: [PATCH] media: lwis: peripherals: fix LWIS/MFC/BigWave/GXP/TPU and
+ Trusty/GPS/NFC/BT/FP/UWB bugs
 
 In LWIS: fix unbalanced mutex_unlock in cmd_periodic_io_submit(), clear freed resp pointers to prevent double-free, detach transaction lists before canceling fences and freeing outside spinlock (fixing sleep-in-atomic and AB-BA deadlock), validate batch_size and period_ns, switch to dma_buf_vmap_unlocked(), fix weak-transaction/periodic-IO/client leaks, and avoid dropping transaction_lock inside list_for_each_safe().
 

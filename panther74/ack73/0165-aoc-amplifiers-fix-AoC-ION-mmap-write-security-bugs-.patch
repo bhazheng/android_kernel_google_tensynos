@@ -1,8 +1,8 @@
-From 32c241d566327a743c19dad7ff01a6d41fb97906 Mon Sep 17 00:00:00 2001
+From d7716fbe2e5224b7d979f20a99b64cb02556a431 Mon Sep 17 00:00:00 2001
 From: bhazheng <bhazheng@gmail.com>
 Date: Sat, 26 Dec 2026 12:30:58 +0700
-Subject: [PATCH 165/166] aoc: amplifiers: fix AoC ION/mmap/write security
- bugs, audiometrics panic/OOB, and codec bounds
+Subject: [PATCH] aoc: amplifiers: fix AoC ION/mmap/write security bugs,
+ audiometrics panic/OOB, and codec bounds
 
 Validate Samsung ION physical DMA-buf ops and AoC heap ownership in aoc_unlocked_ioctl_handle_ion_fd() and fix the exclusive dram_carveout_end boundary. Enforce vma->vm_pgoff and ring_size bounds in snd_aoc_pcm_mmap(), bound aocc_write()/acd_read()/acd_write() lengths with overflow checks and -EFAULT returns, fix aocc_read() return count, fix dma_free_coherent() on alloc failure, fix aoc_watchdog() wakeup_source leak, fix crash-string formatting, fix aoc_take_offline() wakeup and wait loop, fix IS_ERR(class) and cancel_work_sync() in remove, pass msecs_to_jiffies() in aoc_v1.c, guard zero region size in aoc_ipc_core.c, and reuse a single cmd_buf in aoc_usb_dev.c.
 
@@ -375,7 +375,7 @@ index f396ce437191..ea73fedeaf39 100644
  
  	err = remap_pfn_range(vma, vma->vm_start, aoc_ring_base >> PAGE_SHIFT,
 diff --git a/google-modules/aoc/aoc.c b/google-modules/aoc/aoc.c
-index ee3727abc15d..110471b6a613 100644
+index ee3727abc15d..8aee8f4f6d1a 100644
 --- a/google-modules/aoc/aoc.c
 +++ b/google-modules/aoc/aoc.c
 @@ -448,21 +448,16 @@ static int aoc_fw_authenticate(struct aoc_prvdata *prvdata,
@@ -402,15 +402,7 @@ index ee3727abc15d..110471b6a613 100644
  	dma_free_coherent(prvdata->gsa_dev, AOC_AUTH_HEADER_SIZE, header_vaddr, header_dma_addr);
  	return rc;
  }
-@@ -1373,6 +1368,7 @@ static void aoc_did_become_online(struct work_struct *work)
- 
- err:
- 	mutex_unlock(&aoc_service_lock);
-+	wakeup_source_unregister(ws);
- }
- 
- static bool configure_sensor_regulator(struct aoc_prvdata *prvdata, bool enable)
-@@ -1527,8 +1523,10 @@ static void aoc_take_offline(struct aoc_prvdata *prvdata)
+@@ -1527,8 +1522,10 @@ static void aoc_take_offline(struct aoc_prvdata *prvdata)
  		aoc_state = AOC_STATE_OFFLINE;
  
  		/* wait until aoc_process or service write/read finish */
@@ -422,7 +414,7 @@ index ee3727abc15d..110471b6a613 100644
  		}
  
  		bus_for_each_dev(&aoc_bus_type, NULL, NULL, aoc_remove_device);
-@@ -1673,20 +1671,31 @@ static void prepend_fw_builder_to_crash_string(struct aoc_prvdata *prvdata, char
+@@ -1673,20 +1670,31 @@ static void prepend_fw_builder_to_crash_string(struct aoc_prvdata *prvdata, char
  	char *fw_builder;
  	size_t prefix_size;
  
@@ -459,7 +451,7 @@ index ee3727abc15d..110471b6a613 100644
  }
  
  static void aoc_watchdog(struct work_struct *work)
-@@ -1697,8 +1706,7 @@ static void aoc_watchdog(struct work_struct *work)
+@@ -1697,8 +1705,7 @@ static void aoc_watchdog(struct work_struct *work)
  	struct aoc_ramdump_header *ramdump_header =
  		(struct aoc_ramdump_header *)((unsigned long)prvdata->dram_virt +
  					      RAMDUMP_HEADER_OFFSET);
@@ -469,7 +461,7 @@ index ee3727abc15d..110471b6a613 100644
  	unsigned long ramdump_timeout;
  	unsigned long carveout_paddr_from_aoc;
  	unsigned long carveout_vaddr_from_aoc;
-@@ -1720,10 +1728,11 @@ static void aoc_watchdog(struct work_struct *work)
+@@ -1720,10 +1727,11 @@ static void aoc_watchdog(struct work_struct *work)
  	if (aoc_state == AOC_STATE_SSR) {
  		mutex_unlock(&aoc_service_lock);
  		return;
@@ -484,7 +476,7 @@ index ee3727abc15d..110471b6a613 100644
  
  	prvdata->total_restarts++;
  
-@@ -1757,8 +1766,10 @@ static void aoc_watchdog(struct work_struct *work)
+@@ -1757,8 +1765,10 @@ static void aoc_watchdog(struct work_struct *work)
  	sscd_info.seg_count = 0;
  
  	dev_err(prvdata->dev, "aoc watchdog triggered, generating coredump\n");
@@ -497,7 +489,7 @@ index ee3727abc15d..110471b6a613 100644
  
  	if (!sscd_pdata.sscd_report) {
  		dev_err(prvdata->dev, "aoc coredump failed: no sscd driver\n");
-@@ -1912,6 +1923,7 @@ static void aoc_watchdog(struct work_struct *work)
+@@ -1912,6 +1922,7 @@ static void aoc_watchdog(struct work_struct *work)
  	}
  
  	mutex_unlock(&aoc_service_lock);
@@ -505,15 +497,7 @@ index ee3727abc15d..110471b6a613 100644
  }
  
  void aoc_trigger_watchdog(const char *reason)
-@@ -2286,6 +2298,7 @@ static void aoc_pheap_map(struct samsung_dma_buffer *buffer, void *ctx, bool sho
- 				     prvdata->map_handler_ctx);
- 	}
- 	mutex_unlock(&aoc_service_lock);
-+	wakeup_source_unregister(ws);
- }
- 
- static void aoc_pheap_alloc_cb(struct samsung_dma_buffer *buffer, void *ctx)
-@@ -2352,7 +2365,7 @@ static bool is_aoc_dma_buf(struct aoc_prvdata *prvdata, phys_addr_t base) {
+@@ -2352,7 +2363,7 @@ static bool is_aoc_dma_buf(struct aoc_prvdata *prvdata, phys_addr_t base) {
  
  	dram_carveout_start = prvdata->dram_resource.start;
  	dram_carveout_end = dram_carveout_start + resource_size(&prvdata->dram_resource);
@@ -522,7 +506,7 @@ index ee3727abc15d..110471b6a613 100644
  }
  
  long aoc_unlocked_ioctl_handle_ion_fd(unsigned int cmd, unsigned long arg)
-@@ -2376,7 +2389,20 @@ long aoc_unlocked_ioctl_handle_ion_fd(unsigned int cmd, unsigned long arg)
+@@ -2376,7 +2387,20 @@ long aoc_unlocked_ioctl_handle_ion_fd(unsigned int cmd, unsigned long arg)
  	if (IS_ERR(dmabuf))
  		 return -EINVAL;
  
@@ -543,7 +527,7 @@ index ee3727abc15d..110471b6a613 100644
  	handle.handle = (u64)dma_heap_buf->priv;
  
  	/*
-@@ -2575,9 +2601,9 @@ static int aoc_platform_probe(struct platform_device *pdev)
+@@ -2575,9 +2599,9 @@ static int aoc_platform_probe(struct platform_device *pdev)
  		goto err_watchdog_iommu_irq;
  	}
  	rc = configure_iommu_interrupts(dev, iommu_node, prvdata);
@@ -554,7 +538,7 @@ index ee3727abc15d..110471b6a613 100644
  
  	pr_notice("found aoc with interrupt:%d sram:%pR dram:%pR\n", aoc_irq,
  		  aoc_sram_resource, &prvdata->dram_resource);
-@@ -2637,8 +2663,8 @@ static int aoc_platform_probe(struct platform_device *pdev)
+@@ -2637,8 +2661,8 @@ static int aoc_platform_probe(struct platform_device *pdev)
  
  	if (!aoc_create_dma_buf_heaps(prvdata)) {
  		pr_err("Unable to create dma_buf heaps\n");

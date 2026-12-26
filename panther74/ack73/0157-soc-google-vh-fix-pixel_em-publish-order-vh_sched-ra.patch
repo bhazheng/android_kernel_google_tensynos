@@ -1,7 +1,7 @@
 From 777e26bff70bb42553a43cf09b68f99b66d6225f Mon Sep 17 00:00:00 2001
 From: bhazheng <bhazheng@gmail.com>
 Date: Sat, 26 Dec 2026 12:30:52 +0700
-Subject: [PATCH 157/166] soc: google: vh: fix pixel_em publish order, vh_sched
+Subject: [PATCH] soc: google: vh: fix pixel_em publish order, vh_sched
  races/locks, and perf_metrics
 
 Publish active_profile, vendor_sched_pixel_em_profile, and exynos_cpu_cooling_pixel_em_profile in pixel_em_drv_probe() before calling apply_profile() so update_thermal_freq_cap() does not log boot warnings. Validate current_cpu_id in parse_profile() and free new_idle_profile on parse error.

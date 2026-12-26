@@ -1,8 +1,8 @@
 From a9ece912152fc506450b1878bf0b4bba88029b71 Mon Sep 17 00:00:00 2001
 From: bhazheng <bhazheng@gmail.com>
 Date: Sat, 26 Dec 2026 12:30:55 +0700
-Subject: [PATCH 161/166] input: touch: fix FocalTech deadlock/SPI
- OOB/busy-spin and TBN/offload lifecycle bugs
+Subject: [PATCH] input: touch: fix FocalTech deadlock/SPI OOB/busy-spin and
+ TBN/offload lifecycle bugs
 
 Fix the single-threaded fts_wq self-deadlock in fts_ts_suspend() when clearing the bugreport bus reference, clamp pdata->key_number before of_property_read_u32_array(), clamp compress_heatmap_wlen before decoding, order reinit_completion(&bus_resumed) after the already-suspended check, check tbn_request_bus()/fts_ts_resume() errors, and clean up probe failures in focaltech_core.c.
 

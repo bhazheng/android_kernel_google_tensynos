@@ -1,8 +1,8 @@
 From ac094efe06287ede0d18df21de4942cb77bfc797 Mon Sep 17 00:00:00 2001
 From: bhazheng <bhazheng@gmail.com>
 Date: Sat, 26 Dec 2026 12:30:53 +0700
-Subject: [PATCH 158/166] soc: google: fix ACPM IPC, cpupm, power-domain,
- thermal cooling, devfreq, and dma-buf shrinkers
+Subject: [PATCH] soc: google: fix ACPM IPC, cpupm, power-domain, thermal
+ cooling, devfreq, and dma-buf shrinkers
 
 Fix critical bugs in acpm_ipc.c: use GFP_ATOMIC inside cpu_irq_info_dump(), guard desc->kstat_irqs, fix the inverted channel_id/cfg check, bound sequence number lookup, reset cnt_10us before retry, match channel[i].id in the IRQ thread, propagate negative wait errors in acpm_ipc_send_data_sync(), guard cfg_seq == 0 in check_response(), and replace IS_ERR checks on devm_kzalloc() with NULL checks.
 

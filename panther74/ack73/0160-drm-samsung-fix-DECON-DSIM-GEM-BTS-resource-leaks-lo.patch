@@ -1,8 +1,8 @@
 From 0525143b949281b9074e56460e06de9add9dfbc3 Mon Sep 17 00:00:00 2001
 From: bhazheng <bhazheng@gmail.com>
 Date: Sat, 26 Dec 2026 12:30:55 +0700
-Subject: [PATCH 160/166] drm: samsung: fix DECON/DSIM/GEM/BTS resource leaks,
- locks, and hibernation churn
+Subject: [PATCH] drm: samsung: fix DECON/DSIM/GEM/BTS resource leaks, locks,
+ and hibernation churn
 
 Fix exynos_atomic_bts_post_update() to iterate decon->dpp_cnt and match win_config by dpp_id rather than indexing by win_id.
 

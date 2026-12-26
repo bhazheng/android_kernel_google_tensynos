@@ -179,3 +179,13 @@
 0164-soc-google-harden-UFS-sysfs-nexus-CPIF-PCIe-BAR-L1.2.patch
 0165-aoc-amplifiers-fix-AoC-ION-mmap-write-security-bugs-.patch
 0166-media-lwis-peripherals-fix-LWIS-MFC-BigWave-GXP-TPU-.patch
+
+# === Phase 9: Pass-2 Linux 7.4 Deep Audit, Bug Fixes & Optimizations (0167-0174) ===
+0167-gpu-mali-fix-vmap-migration-slice-MMU-rollback-args-.patch
+0168-drm-samsung-fix-panel-samsung-drv-Linux-7.4-bridge-r.patch
+0169-input-touch-adapt-panel-bridge-detach-to-Linux-7.4-a.patch
+0170-power-bms-usb-fix-stack-overflows-init-mutex-races-t.patch
+0171-soc-google-fix-i2c-exynos5-pinctrl-MFD-PCIe-RC-and-C.patch
+0172-wifi-bcmdhd-fix-usable-channel-bounds-advlog-truncat.patch
+0173-soc-google-gxp-edgetpu-fix-GCIP-IOMMU-KCI-fence-race.patch
+0174-soc-google-amplifiers-fix-bbdpl-PAN-write-init-gsc-s.patch

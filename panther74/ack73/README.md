@@ -1,10 +1,10 @@
 # Panther ACK 7.4 Patch Series Catalog
 
-Total patches: **166** (`0001` to `0166`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
+Total patches: **174** (`0001` to `0174`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
 
 Apply order is defined by [series](series). The table below indexes every patch by subsystem category.
 
-## Accelerators (EdgeTPU, GXP) & Trusty (7)
+## Accelerators (EdgeTPU, GXP) & Trusty (8)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -15,6 +15,7 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0114 | `0114-gxp-release-debugfs-lookup-references.patch` | gxp: release debugfs lookup references | 6 |
 | 0126 | `0126-gxp-serialize-power-workqueue-teardown.patch` | gxp: serialize power workqueue teardown | 1 |
 | 0148 | `0148-edgetpu-gxp-fix-mailbox-deadlock-OOB-ARM64-ordering-.patch` | edgetpu: gxp: fix mailbox deadlock/OOB/ARM64 ordering, dmabuf unlocked API, and pin fast path | 9 |
+| 0173 | `0173-soc-google-gxp-edgetpu-fix-GCIP-IOMMU-KCI-fence-race.patch` | soc: google: gxp: edgetpu: fix GCIP IOMMU/KCI/fence races, EdgeTPU sync/KCI ordering, and GSA/media bugs | 18 |
 
 ## Audio (AoC), Amplifiers & USB (15)
 
@@ -36,7 +37,7 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0147 | `0147-aoc-fix-ARM64-IPC-read-barrier-service-bounds-NULL-d.patch` | aoc: fix ARM64 IPC read barrier, service bounds/NULL derefs, aocc_read race, and ALSA teardown | 6 |
 | 0165 | `0165-aoc-amplifiers-fix-AoC-ION-mmap-write-security-bugs-.patch` | aoc: amplifiers: fix AoC ION/mmap/write security bugs, audiometrics panic/OOB, and codec bounds | 13 |
 
-## Battery, Charging, BCL & Regulators (10)
+## Battery, Charging, BCL & Regulators (11)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -50,6 +51,7 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0132 | `0132-power-bms-balance-borrowed-OF-node-references.patch` | power: bms: balance borrowed OF node references | 2 |
 | 0142 | `0142-wifi-bms-fix-bcmdhd-cpuhp-TX-leak-TDLS-hot-path-and-.patch` | wifi: bms: fix bcmdhd cpuhp/TX leak/TDLS hot path and gbms_storage cache lookup | 7 |
 | 0162 | `0162-power-bms-fix-BCL-QoS-over-throttling-list-locking-l.patch` | power: bms: fix BCL QoS over-throttling/list locking, logbuffer UAF, and PMIC/UIC/FG bugs | 8 |
+| 0170 | `0170-power-bms-usb-fix-stack-overflows-init-mutex-races-t.patch` | power: bms: usb: fix stack overflows, init mutex races, teardown UAFs, Linux 7.4 class_create, and TCPCI RX handling | 8 |
 
 ## Build & Kbuild (3)
 
@@ -130,7 +132,7 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0076 | `0076-of-platform-preserve-GS201-acpm_mfd_bus-and-TMU-sysfs.patch` | of: platform: preserve GS201 acpm_mfd_bus and TMU sysfs paths | 1 |
 | 0154 | `0154-soc-gs-adapt-pinctrl-samsung-i2c-exynos5-and-dts-shared-gpios-for-7.4.patch` | google-modules: soc/gs: adapt pinctrl-samsung, i2c-exynos5, and audio DTS shared GPIOs for Linux 7.4 | 6 |
 
-## Display & DRM (6)
+## Display & DRM (7)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -140,8 +142,9 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0143 | `0143-drm-exynos-fix-double-free-dma_buf-UAF-OOB-and-BTS-u.patch` | drm: exynos: fix double-free, dma_buf UAF, OOB, and BTS u64 overflow | 11 |
 | 0155 | `0155-display-samsung-use-drm_panel-bridge-and-handoff-reset-gpio-output.patch` | google-modules: display: use drm_panel embedded bridge and set reset_gpio output on handoff | 2 |
 | 0160 | `0160-drm-samsung-fix-DECON-DSIM-GEM-BTS-resource-leaks-lo.patch` | drm: samsung: fix DECON/DSIM/GEM/BTS resource leaks, locks, and hibernation churn | 6 |
+| 0168 | `0168-drm-samsung-fix-panel-samsung-drv-Linux-7.4-bridge-r.patch` | drm: samsung: fix panel-samsung-drv Linux 7.4 bridge refcount, atomic check, vblank stack copy, and DQE/DPP/WB leaks | 4 |
 
-## GPU (Mali & Pixel) (13)
+## GPU (Mali & Pixel) (14)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -158,8 +161,9 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0152 | `0152-gpu-lwis-add-linux-7.4-mali-tracking-vma-pfnmap-and-lwis-shared-gpio.patch` | google-modules: gpu/lwis: add Linux 7.4 Mali tracking VMA VM_PFNMAP and LWIS shared GPIO output ordering | 2 |
 | 0153 | `0153-gs201-bms-gpu-fix-little-em-cpm-hl7132-and-gpu-metrics-rate.patch` | google-modules: gs201/bms/gpu: fix LITTLE CPU EM, CPM fcc_retries, HL7132 IRQ error path, and GPU metrics rate | 4 |
 | 0159 | `0159-gpu-mali-fix-tiler-heap-kswapd-stall-mem-pool-lock-r.patch` | gpu: mali: fix tiler heap kswapd stall, mem pool lock/reclaim, and pixel DVFS/SLC bugs | 8 |
+| 0167 | `0167-gpu-mali-fix-vmap-migration-slice-MMU-rollback-args-.patch` | gpu: mali: fix vmap migration slice, MMU rollback args/locks, CSF kthread spin, and SLC/uevent bugs | 6 |
 
-## Modem (CPIF), PCIe & IOMMU (10)
+## Modem (CPIF), PCIe & IOMMU (11)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -173,6 +177,7 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0145 | `0145-iommu-pcie-exynos-fix-gen_pool_free-arg-lv2entcnt-do.patch` | iommu: pcie: exynos: fix gen_pool_free arg, lv2entcnt double-inc, OOB, and NULL derefs | 3 |
 | 0146 | `0146-net-cpif-fix-page-IOMMU-leaks-TX-bounds-NULL-deref-a.patch` | net: cpif: fix page/IOMMU leaks, TX bounds/NULL deref, and smp_wmb hot path | 5 |
 | 0149 | `0149-media-video-fix-MFC-Linux-7.4-iommu_map_sg-check-__f.patch` | media: video: fix MFC Linux 7.4 iommu_map_sg check, __ffs(0), clock UAF, and BigWave deadlock/OOB | 7 |
+| 0171 | `0171-soc-google-fix-i2c-exynos5-pinctrl-MFD-PCIe-RC-and-C.patch` | soc: google: fix i2c-exynos5, pinctrl, MFD, PCIe RC, and CPIF Linux 7.4 bugs and hot-path stalls | 11 |
 
 ## Scheduler, Pixel EM & CPU PM (19)
 
@@ -198,7 +203,7 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0157 | `0157-soc-google-vh-fix-pixel_em-publish-order-vh_sched-ra.patch` | soc: google: vh: fix pixel_em publish order, vh_sched races/locks, and perf_metrics | 7 |
 | 0158 | `0158-soc-google-fix-ACPM-IPC-cpupm-power-domain-thermal-c.patch` | soc: google: fix ACPM IPC, cpupm, power-domain, thermal cooling, devfreq, and dma-buf shrinkers | 13 |
 
-## SoC & Platform Drivers (14)
+## SoC & Platform Drivers (15)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -216,6 +221,7 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0115 | `0115-soc-release-debugfs-lookup-references.patch` | soc: release debugfs lookup references | 3 |
 | 0117 | `0117-gs201-avoid-redundant-workqueue-flush.patch` | gs201: avoid flushing workqueues twice during teardown | 2 |
 | 0130 | `0130-i2c-exynos5-demote-NACK-wakeup-logging.patch` | i2c: exynos5: demote expected NO ACK wakeup logging | 1 |
+| 0174 | `0174-soc-google-amplifiers-fix-bbdpl-PAN-write-init-gsc-s.patch` | soc: google: amplifiers: fix bbdpl PAN/write/init, gsc-spi locking, gf_spi double-free, pixel_stat/debug, and cs40l26 | 12 |
 
 ## Storage (UFS) (5)
 
@@ -227,7 +233,7 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0141 | `0141-scsi-ufs-fix-pixel-avg-div-by-zero-lane-typo-bitshif.patch` | scsi: ufs: fix pixel avg div-by-zero, lane typo, bitshift, and ioremap ERR_PTR check | 2 |
 | 0164 | `0164-soc-google-harden-UFS-sysfs-nexus-CPIF-PCIe-BAR-L1.2.patch` | soc: google: harden UFS sysfs/nexus, CPIF PCIe BAR/L1.2, pKVM S2MPU, IOMMU, and DWC3 OTG | 6 |
 
-## Touch, Haptics & Input (6)
+## Touch, Haptics & Input (7)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -237,8 +243,9 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0079 | `0079-input-goodixfp-enable-irq-wake-in-irq_setup.patch` | input: goodixfp: balance IRQ wake and propagate failures | 1 |
 | 0144 | `0144-input-touch-fix-Synaptics-OOB-UAF-touch_offload-leak.patch` | input: touch: fix Synaptics OOB/UAF, touch_offload leaks, and FocalTech SPI hot path | 6 |
 | 0161 | `0161-input-touch-fix-FocalTech-deadlock-SPI-OOB-busy-spin.patch` | input: touch: fix FocalTech deadlock/SPI OOB/busy-spin and TBN/offload lifecycle bugs | 4 |
+| 0169 | `0169-input-touch-adapt-panel-bridge-detach-to-Linux-7.4-a.patch` | input: touch: adapt panel bridge detach to Linux 7.4 and eliminate per-IRQ workqueue flush in GTI | 3 |
 
-## Wi-Fi (bcmdhd4389) (12)
+## Wi-Fi (bcmdhd4389) (13)
 
 | # | Patch | Commit Title | Files |
 |---:|---|---|---:|
@@ -254,3 +261,4 @@ Apply order is defined by [series](series). The table below indexes every patch 
 | 0113 | `0113-bcmdhd-use-native-FILS-length-and-negative-errors.patch` | bcmdhd: use the native FILS length and return negative errors | 1 |
 | 0128 | `0128-wifi-bcmdhd-keep-PCI-state-saved-across-suspend.patch` | wifi: bcmdhd: keep PCI state saved across system suspend | 1 |
 | 0163 | `0163-wifi-bcmdhd-fix-NAPI-completion-contract-RX-TX-bound.patch` | wifi: bcmdhd: fix NAPI completion contract, RX/TX bounds/leaks, and PCIe suspend/probe bugs | 4 |
+| 0172 | `0172-wifi-bcmdhd-fix-usable-channel-bounds-advlog-truncat.patch` | wifi: bcmdhd: fix usable channel bounds, advlog truncation, TDLS flowring lookup, and ring pointer math | 3 |

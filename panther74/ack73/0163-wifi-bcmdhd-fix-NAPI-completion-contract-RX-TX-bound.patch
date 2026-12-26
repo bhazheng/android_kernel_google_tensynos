@@ -1,7 +1,7 @@
-From c848f0a2fa0661c39f5194b0a96471a0e12d571a Mon Sep 17 00:00:00 2001
+From 9baecb9f0ffc8ba219c9e5bb8b9f3b6b0ee70c1a Mon Sep 17 00:00:00 2001
 From: bhazheng <bhazheng@gmail.com>
 Date: Sat, 26 Dec 2026 12:30:56 +0700
-Subject: [PATCH 163/166] wifi: bcmdhd: fix NAPI completion contract, RX/TX
+Subject: [PATCH] wifi: bcmdhd: fix NAPI completion contract, RX/TX
  bounds/leaks, and PCIe suspend/probe bugs
 
 Fix dhd_napi_poll() in dhd_linux_lb.c to honor the Linux NAPI completion contract (call napi_complete_done(napi, processed) with race-free queue re-check and return processed), NULL-check dhd->napi_latency, and serialize shared cpumasks across TX/RX/hotplug with dhd_cpumask_lock.
@@ -11,7 +11,7 @@ In dhd_linux_rx.c and dhd_linux_tx.c: guard interface indices and wrap GRO qdisc
 In dhd_pcie_linux.c: move bus->idlecount write after NULL check, clear DHD_BUS_BUSY_SUSPEND_IN_PROGRESS on suspend timeout, fix probe/resource/OOB IRQ error leaks and pci_set_drvdata() order, return IRQ_NONE when bus ISR returns FALSE, add NULL guards in stop/shutdown/irq_disabled, and free prior saved PCI state.
 
 diff --git a/google-modules/wlan/bcm4389/dhd_linux_lb.c b/google-modules/wlan/bcm4389/dhd_linux_lb.c
-index a3bca6ed33fd..e5cc533d6cd9 100644
+index a3bca6ed33fd..cf9972023af7 100644
 --- a/google-modules/wlan/bcm4389/dhd_linux_lb.c
 +++ b/google-modules/wlan/bcm4389/dhd_linux_lb.c
 @@ -45,6 +45,8 @@ dhd_lb_set_default_cpus(dhd_info_t *dhd)
@@ -100,7 +100,7 @@ index a3bca6ed33fd..e5cc533d6cd9 100644
  #endif /* DHD_LB_STATS */
  	DHD_INFO(("%s napi_queue<%d> budget<%d>\n",
  		__FUNCTION__, skb_queue_len(&dhd->rx_napi_queue), budget));
-@@ -1081,26 +1094,37 @@ dhd_napi_poll(struct napi_struct *napi, int budget)
+@@ -1081,26 +1094,38 @@ dhd_napi_poll(struct napi_struct *napi, int budget)
  	DHD_INFO(("%s processed %d\n", __FUNCTION__, processed));
  
  	/*
@@ -117,7 +117,8 @@ index a3bca6ed33fd..e5cc533d6cd9 100644
 +			if (!skb_queue_empty(&dhd->rx_napi_queue) ||
 +			    !skb_queue_empty(&dhd->rx_process_queue)) {
 +				DHD_RX_NAPI_QUEUE_UNLOCK(&dhd->rx_napi_queue.lock, flags);
-+				if (napi_reschedule(napi)) {
++				if (napi_schedule_prep(napi)) {
++					__napi_schedule(napi);
  #ifdef DHD_LB_STATS
 -		dhd->pub.lb_rxp_napi_complete_cnt++;
 +					dhd->napi_schedule_time = OSL_SYSUPTIME_US();

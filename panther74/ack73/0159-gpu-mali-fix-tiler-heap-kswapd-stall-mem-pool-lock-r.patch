@@ -1,7 +1,7 @@
 From fed7c9671c5a86a3d904db23af2a1ed5047a314b Mon Sep 17 00:00:00 2001
 From: bhazheng <bhazheng@gmail.com>
 Date: Sat, 26 Dec 2026 12:30:54 +0700
-Subject: [PATCH 159/166] gpu: mali: fix tiler heap kswapd stall, mem pool
+Subject: [PATCH] gpu: mali: fix tiler heap kswapd stall, mem pool
  lock/reclaim, and pixel DVFS/SLC bugs
 
 Eliminate the 2 ms sleep inside kswapd0 in mali_kbase_csf_tiler_heap_reclaim.c by returning SHRINK_STOP immediately when scheduler->lock is contended, and bound shrinker reclaim by sc->nr_to_scan.

@@ -1,7 +1,7 @@
-From 90ad786cc5cf14ffb098594b428b531ceb718ea0 Mon Sep 17 00:00:00 2001
+From bcaa9f88d80f237acbaad6660259d068fca5cf59 Mon Sep 17 00:00:00 2001
 From: bhazheng <bhazheng@gmail.com>
 Date: Sat, 26 Dec 2026 12:30:56 +0700
-Subject: [PATCH 162/166] power: bms: fix BCL QoS over-throttling/list locking,
+Subject: [PATCH] power: bms: fix BCL QoS over-throttling/list locking,
  logbuffer UAF, and PMIC/UIC/FG bugs
 
 Fix critical BCL QoS and teardown bugs in google_bcl_qos.c and google_bcl_core.c: splice qos_data_list under qos_update_lock in process_qos_request(), short-circuit unchanged throttle states and test bcl_dev->zone[i]->throttle instead of zone->throttle so one zone does not over-throttle all others, initialize QoS lock/work/list before probe error paths, cancel qos_work and setup_main_odpm_work before freeing zones, guard mitigation_dev and remove duplicate cpu_pm_unregister_notifier(), unmap gpio_alive, and fix DT/device/psy refcount leaks.
@@ -237,7 +237,7 @@ index f839a9a34bc8..9821f57d8a8f 100644
  	if (ret < 0)
  		return ret;
 diff --git a/google-modules/bms/misc/logbuffer.c b/google-modules/bms/misc/logbuffer.c
-index 438f31a1f08e..88092d3ca75f 100644
+index 438f31a1f08e..af9739f369ab 100644
 --- a/google-modules/bms/misc/logbuffer.c
 +++ b/google-modules/bms/misc/logbuffer.c
 @@ -6,6 +6,7 @@
@@ -369,7 +369,7 @@ index 438f31a1f08e..88092d3ca75f 100644
  
  abort:
  	spin_unlock_irqrestore(&instance->logbuffer_lock, flags);
-@@ -129,13 +138,13 @@ EXPORT_SYMBOL_GPL(logbuffer_log);
+@@ -129,31 +138,43 @@ EXPORT_SYMBOL_GPL(logbuffer_log);
  static unsigned int logbuffer_indexed_vlog(struct logbuffer *instance, int loglevel,
  					   const char *fmt, va_list args)
  {
@@ -386,7 +386,17 @@ index 438f31a1f08e..88092d3ca75f 100644
  
  	return index;
  }
-@@ -144,16 +153,18 @@ void logbuffer_logk(struct logbuffer *instance, int loglevel, const char *fmt, .
+ 
++static void logbuffer_printk_emit(int loglevel, const char *fmt, ...)
++{
++	va_list args;
++
++	va_start(args, fmt);
++	vprintk_emit(0, loglevel, NULL, fmt, args);
++	va_end(args);
++}
++
+ void logbuffer_logk(struct logbuffer *instance, int loglevel, const char *fmt, ...)
  {
  	char log[LOGBUFFER_ENTRY_SIZE];
  	unsigned int index;
@@ -405,11 +415,12 @@ index 438f31a1f08e..88092d3ca75f 100644
 -		scnprintf(log, LOGBUFFER_ENTRY_SIZE, "%s: [%5u] %s\n", instance->name, index, fmt);
 -		vprintk_emit(0, loglevel, NULL, log, args);
 +		vscnprintf(log, sizeof(log), fmt, args);
-+		printk_emit(0, loglevel, NULL, "%s: [%5u] %s\n", instance->name, index, log);
++		logbuffer_printk_emit(loglevel, "%s: [%5u] %s\n",
++				      instance->name, index, log);
  	}
  	va_end(args);
  }
-@@ -164,7 +175,7 @@ int dev_logbuffer_logk(struct device *dev, struct logbuffer *instance, int logle
+@@ -164,7 +185,7 @@ int dev_logbuffer_logk(struct device *dev, struct logbuffer *instance, int logle
  {
  	char log[LOGBUFFER_ENTRY_SIZE];
  	unsigned int index;
@@ -418,7 +429,7 @@ index 438f31a1f08e..88092d3ca75f 100644
  	int ret = 0;
  
  	if (!dev || !instance)
-@@ -174,11 +185,13 @@ int dev_logbuffer_logk(struct device *dev, struct logbuffer *instance, int logle
+@@ -174,11 +195,13 @@ int dev_logbuffer_logk(struct device *dev, struct logbuffer *instance, int logle
  		return 0;
  
  	va_start(args, fmt);
@@ -436,7 +447,7 @@ index 438f31a1f08e..88092d3ca75f 100644
  	}
  	va_end(args);
  
-@@ -186,20 +199,49 @@ int dev_logbuffer_logk(struct device *dev, struct logbuffer *instance, int logle
+@@ -186,20 +209,49 @@ int dev_logbuffer_logk(struct device *dev, struct logbuffer *instance, int logle
  }
  EXPORT_SYMBOL_GPL(dev_logbuffer_logk);
  
@@ -493,7 +504,7 @@ index 438f31a1f08e..88092d3ca75f 100644
  	return 0;
  }
  
-@@ -207,17 +249,34 @@ static int logbuffer_dev_open(struct inode *inode, struct file *file)
+@@ -207,17 +259,34 @@ static int logbuffer_dev_open(struct inode *inode, struct file *file)
  {
  	struct logbuffer *instance =
  		container_of(file->private_data, struct logbuffer, misc);
@@ -531,7 +542,7 @@ index 438f31a1f08e..88092d3ca75f 100644
  };
  
  struct logbuffer *logbuffer_register(const char *name)
-@@ -234,6 +293,9 @@ struct logbuffer *logbuffer_register(const char *name)
+@@ -234,6 +303,9 @@ struct logbuffer *logbuffer_register(const char *name)
  		goto free_instance;
  	}
  
@@ -541,7 +552,7 @@ index 438f31a1f08e..88092d3ca75f 100644
  	strscpy(instance->name, "logbuffer_", sizeof(instance->name));
  	strlcat(instance->name, name, sizeof(instance->name));
  	instance->misc.minor = MISC_DYNAMIC_MINOR;
-@@ -246,10 +308,6 @@ struct logbuffer *logbuffer_register(const char *name)
+@@ -246,10 +318,6 @@ struct logbuffer *logbuffer_register(const char *name)
  		goto free_buffer;
  	}
  
@@ -552,7 +563,7 @@ index 438f31a1f08e..88092d3ca75f 100644
  	pr_info("id:%s registered, buffer entries: %u\n", name, buffer_entries);
  	return instance;
  
-@@ -264,14 +322,11 @@ EXPORT_SYMBOL_GPL(logbuffer_register);
+@@ -264,14 +332,11 @@ EXPORT_SYMBOL_GPL(logbuffer_register);
  
  void logbuffer_unregister(struct logbuffer *instance)
  {

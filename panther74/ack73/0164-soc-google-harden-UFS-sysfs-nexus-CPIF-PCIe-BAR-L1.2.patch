@@ -1,8 +1,8 @@
-From 4aeceb7cf1d49a9c5e66defc1f7fced27cded595 Mon Sep 17 00:00:00 2001
+From 7cea326dab08613366efdf7b030f1650b289ec77 Mon Sep 17 00:00:00 2001
 From: bhazheng <bhazheng@gmail.com>
 Date: Sat, 26 Dec 2026 12:30:57 +0700
-Subject: [PATCH 164/166] soc: google: harden UFS sysfs/nexus, CPIF PCIe
- BAR/L1.2, pKVM S2MPU, IOMMU, and DWC3 OTG
+Subject: [PATCH] soc: google: harden UFS sysfs/nexus, CPIF PCIe BAR/L1.2, pKVM
+ S2MPU, IOMMU, and DWC3 OTG
 
 Restrict world-writable UFS sysfs attributes (including the interrupt-disabling monitor node) from 0666/0222 to 0644/0200, guard ufs_host_backup[] and param->id bounds with probe unwind, and serialize HCI_UTRL_NEXUS_TYPE updates via a locked shadow word in ufs-exynos.
 
