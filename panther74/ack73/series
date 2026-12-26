@@ -210,3 +210,4 @@
 0189-google-update-Trusty-and-LWIS-request-handling.patch
 0190-wireless-correct-NFC-teardown-and-FiRa-state-handlin.patch
 0191-google-restore-charger-helper-declarations-and-mark-.patch
+0192-iommu-samsung-keep-pre-probe-resources-on-the-provid.patch
