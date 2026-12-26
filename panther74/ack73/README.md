@@ -1,8 +1,21 @@
 # Panther ACK 7.4 Patch Series Catalog
 
-Total patches: **182** (`0001` to `0182`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
+Total patches: **190** (`0001` to `0190`, zero gaps, LF line endings, valid `git am` headers, every patch has a commit title and description).
 
 Apply order is defined by [series](series). The table below indexes every patch by subsystem category.
+
+## Pass 4 (8)
+
+| # | Patch | Commit Title | Files |
+|---:|---|---|---:|
+| 0183 | `0183-gpu-mali-correct-CSF-queue-and-clock-lifetimes.patch` | gpu: mali: correct CSF queue and clock lifetimes | 3 |
+| 0184 | `0184-drm-input-correct-panel-framebuffer-and-touch-cleanu.patch` | drm: input: correct panel, framebuffer and touch cleanup | 8 |
+| 0185 | `0185-power-bms-synchronize-charger-and-fuel-gauge-removal.patch` | power: bms: synchronize charger and fuel gauge removal | 16 |
+| 0186 | `0186-soc-google-correct-G2D-runtime-PM-and-TPU-constraint.patch` | soc: google: correct G2D runtime PM and TPU constraints | 14 |
+| 0187 | `0187-soc-gs-balance-USB-PHY-serial-and-regulator-resource.patch` | soc: gs: balance USB PHY, serial and regulator resources | 14 |
+| 0188 | `0188-aoc-audio-correct-stream-and-haptic-resource-handlin.patch` | aoc: audio: correct stream and haptic resource handling | 10 |
+| 0189 | `0189-google-update-Trusty-and-LWIS-request-handling.patch` | google: update Trusty and LWIS request handling | 8 |
+| 0190 | `0190-wireless-correct-NFC-teardown-and-FiRa-state-handlin.patch` | wireless: correct NFC teardown and FiRa state handling | 6 |
 
 ## Accelerators (EdgeTPU, GXP) & Trusty (8)
 

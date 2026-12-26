@@ -199,3 +199,13 @@
 0180-soc-google-devfreq-cpufreq-fix-gs-devfreq-exynos-acm.patch
 0181-soc-google-cpif-dma-spi-phy-fix-DIT-BTL-USB-PHY-iore.patch
 0182-aoc-input-uwb-fix-AoC-DRAM-ioremap-and-ALSA-control-.patch
+
+# Phase 11. Linux 7.4 driver updates
+0183-gpu-mali-correct-CSF-queue-and-clock-lifetimes.patch
+0184-drm-input-correct-panel-framebuffer-and-touch-cleanu.patch
+0185-power-bms-synchronize-charger-and-fuel-gauge-removal.patch
+0186-soc-google-correct-G2D-runtime-PM-and-TPU-constraint.patch
+0187-soc-gs-balance-USB-PHY-serial-and-regulator-resource.patch
+0188-aoc-audio-correct-stream-and-haptic-resource-handlin.patch
+0189-google-update-Trusty-and-LWIS-request-handling.patch
+0190-wireless-correct-NFC-teardown-and-FiRa-state-handlin.patch
