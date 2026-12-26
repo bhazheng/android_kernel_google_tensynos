@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      ACK: 131c7884ec1caf784d6bf514b2945dc3a0af8e86
+      ACK: 71f763e6160b281b786e8b7e62361aa9ceab4c30
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 2G
       RUSTUP_HOME: ${{ github.workspace }}/toolchain/rust/rustup
@@ -326,23 +326,35 @@ jobs:
           aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o qemu-initrd/init qemu-init.c
           file qemu-initrd/init
           (cd qemu-initrd && find . | cpio -o -H newc | gzip -9 > ../qemu-initramfs.cpio.gz)
+          python3 - <<'PY'
+          import struct
+          data = b'androidboot.hardware = "panther"\nandroidboot.hypervisor.version = "kvm.arm-protected"\n\x00extra = "pixel_abl_trailing"\n'
+          pad = (-len(data)) % 4
+          data += b'\x00' * pad
+          csum = sum(data) & 0xffffffff
+          with open('qemu-initramfs.cpio.gz', 'ab') as f:
+              f.write(data)
+              f.write(struct.pack('<II', len(data), csum))
+              f.write(b'#BOOTCONFIG\n')
+          PY
           set +e
           timeout -k 5 90 qemu-system-aarch64 \
-            -M virt,virtualization=on -cpu cortex-a57 -smp 4 -m 2G \
+            -M virt,virtualization=on,gic-version=3 -cpu cortex-a57 -smp 4 -m 2G \
             -nographic -no-reboot \
             -kernel linux/out/arch/arm64/boot/Image \
             -initrd qemu-initramfs.cpio.gz \
-            -append "console=ttyAMA0 earlycon=pl011,0x09000000 rdinit=/init loglevel=7" \
+            -append "console=ttyAMA0 earlycon=pl011,0x09000000 rdinit=/init loglevel=7 id_aa64mmfr1.vh=0" \
             2>&1 | tee logs/qemu-boot.log
           qemu_rc=${PIPESTATUS[0]}
           set -e
           {
-            echo "### QEMU aarch64 boot check (exit $qemu_rc)"
+            echo "### QEMU aarch64 EL2/GICv3/pKVM boot check (exit $qemu_rc)"
             echo '~~~'
-            grep -E 'Linux version|QEMU_USERLAND_START|QEMU_BOOT_SUCCESS|uname:|binder|ramoops|pstore|kfence|KernelSU|susfs|NoMount|Kernel panic|Oops|BUG:' logs/qemu-boot.log | head -n 80 || true
+            grep -E 'Linux version|bootconfig|kvm \[|Protected|EL2|QEMU_USERLAND_START|QEMU_BOOT_SUCCESS|uname:|binder|ramoops|pstore|kfence|KernelSU|susfs|NoMount|Kernel panic|Oops|BUG:' logs/qemu-boot.log | head -n 100 || true
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           grep -Fq "=== QEMU_BOOT_SUCCESS ===" logs/qemu-boot.log
+          grep -Fq "Protected nVHE mode initialized successfully" logs/qemu-boot.log
       - name: Collect kernel and compare donor module lists
         if: github.ref_name != 'panther-ack73-compile'
         shell: bash
