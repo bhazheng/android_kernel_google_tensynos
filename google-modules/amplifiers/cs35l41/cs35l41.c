@@ -4187,12 +4187,8 @@ int cs35l41_probe(struct cs35l41_private *cs35l41,
 
 	ret = devm_regulator_bulk_get(cs35l41->dev, cs35l41->num_supplies,
 					cs35l41->supplies);
-	if (ret != 0) {
-		dev_err(cs35l41->dev,
-			"Failed to request core supplies: %d\n",
-			ret);
-		return ret;
-	}
+	if (ret)
+		return dev_err_probe(cs35l41->dev, ret, "Failed to request core supplies\n");
 
 	if (pdata) {
 		cs35l41->pdata = *pdata;

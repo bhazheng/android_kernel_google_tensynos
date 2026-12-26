@@ -2742,9 +2742,9 @@ static int max77759_probe(struct i2c_client *client)
 
 	chip->charger_mode_votable = gvotable_election_get_handle(GBMS_MODE_VOTABLE);
 	if (IS_ERR_OR_NULL(chip->charger_mode_votable)) {
-		dev_err(&client->dev, "TCPCI: GBMS_MODE_VOTABLE get failed");
 		if (!of_property_read_bool(dn, "gvotable-lazy-probe"))
-			return -EPROBE_DEFER;
+			return dev_err_probe(&client->dev, -EPROBE_DEFER,
+					     "Waiting for GBMS_MODE_VOTABLE\n");
 	}
 
 	kthread_init_work(&chip->reenable_auto_ultra_low_power_mode_work,
