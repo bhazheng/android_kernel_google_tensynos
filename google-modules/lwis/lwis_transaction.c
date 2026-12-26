@@ -485,18 +485,23 @@ static int process_transaction(struct lwis_client *client, struct lwis_transacti
 		list_del(&transaction->process_queue_node);
 	}
 
-	if (info->trigger_event_counter == LWIS_EVENT_COUNTER_EVERY_TIME) {
-		/*
-		 * Only clean the transaction struct for this iteration. The
-		 * I/O entries are not being freed.
-		 */
-		kfree(transaction->resp);
-		*lwis_tx = NULL;
-		kfree(transaction);
-	} else {
-		lwis_transaction_free(lwis_dev, lwis_tx);
+	{
+		bool is_repeating =
+			(info->trigger_event_counter == LWIS_EVENT_COUNTER_EVERY_TIME);
+
+		spin_unlock_irqrestore(&client->transaction_lock, flags);
+		if (is_repeating) {
+			/*
+			 * Only clean the transaction struct for this iteration. The
+			 * I/O entries are not being freed.
+			 */
+			kfree(transaction->resp);
+			*lwis_tx = NULL;
+			kfree(transaction);
+		} else {
+			lwis_transaction_free(lwis_dev, lwis_tx);
+		}
 	}
-	spin_unlock_irqrestore(&client->transaction_lock, flags);
 
 	return ret;
 }
@@ -792,6 +797,8 @@ int lwis_transaction_client_cleanup(struct lwis_client *client)
 	struct list_head *it_tran, *it_tran_tmp;
 	struct lwis_transaction *transaction;
 	struct lwis_transaction_event_list *it_evt_list;
+	LIST_HEAD(cancel_list);
+	LIST_HEAD(run_list);
 
 	spin_lock_irqsave(&client->transaction_lock, flags);
 	it_evt_list = event_list_find(client, LWIS_EVENT_ID_CLIENT_CLEANUP |
@@ -811,23 +818,32 @@ int lwis_transaction_client_cleanup(struct lwis_client *client)
 				transaction->info.id);
 		}
 		list_del(&transaction->event_list_node);
-		if (transaction->resp->error_code || client->lwis_dev->enabled == 0) {
-			cancel_transaction(client, &transaction, -ECANCELED, NULL, NULL, false);
-		} else {
-			spin_unlock_irqrestore(&client->transaction_lock, flags);
-			process_transaction(client, &transaction,
-					    /*pending_events=*/NULL,
-					    /*pending_fences=*/NULL,
-					    /*skip_err=*/true,
-					    /*check_transaction_limit=*/false,
-					    /*run_in_irq_context=*/false);
-			spin_lock_irqsave(&client->transaction_lock, flags);
-		}
+		if (transaction->resp->error_code || client->lwis_dev->enabled == 0)
+			list_add_tail(&transaction->event_list_node, &cancel_list);
+		else
+			list_add_tail(&transaction->event_list_node, &run_list);
 	}
 	hash_del(&it_evt_list->node);
 	kfree(it_evt_list);
 
 	spin_unlock_irqrestore(&client->transaction_lock, flags);
+
+	list_for_each_safe(it_tran, it_tran_tmp, &cancel_list) {
+		transaction = list_entry(it_tran, struct lwis_transaction, event_list_node);
+		list_del(&transaction->event_list_node);
+		cancel_transaction(client, &transaction, -ECANCELED, NULL, NULL, false);
+	}
+
+	list_for_each_safe(it_tran, it_tran_tmp, &run_list) {
+		transaction = list_entry(it_tran, struct lwis_transaction, event_list_node);
+		list_del(&transaction->event_list_node);
+		process_transaction(client, &transaction,
+				    /*pending_events=*/NULL,
+				    /*pending_fences=*/NULL,
+				    /*skip_err=*/true,
+				    /*check_transaction_limit=*/false,
+				    /*run_in_irq_context=*/false);
+	}
 	return 0;
 }
 
@@ -1257,6 +1273,7 @@ void lwis_transaction_fence_trigger(struct lwis_client *client, struct dma_fence
 {
 	unsigned long flags = 0;
 	struct lwis_transaction *transaction;
+	struct lwis_transaction *cancel_tx = NULL;
 	int ret;
 	LIST_HEAD(pending_events);
 	LIST_HEAD(pending_fences);
@@ -1284,12 +1301,15 @@ void lwis_transaction_fence_trigger(struct lwis_client *client, struct dma_fence
 						    "dma_fence %p triggered transaction id %llu",
 						    fence, transaction->info.id);
 			} else {
-				cancel_transaction(client, &transaction, -ECANCELED,
-						   &pending_events, &pending_fences, false);
+				cancel_tx = transaction;
 			}
 		}
 	}
 	spin_unlock_irqrestore(&client->transaction_lock, flags);
+
+	if (cancel_tx)
+		cancel_transaction(client, &cancel_tx, -ECANCELED,
+				   &pending_events, &pending_fences, false);
 
 	if (!list_empty(&client->transaction_process_queue))
 		lwis_queue_device_worker(client);
@@ -1298,16 +1318,24 @@ void lwis_transaction_fence_trigger(struct lwis_client *client, struct dma_fence
 	lwis_fences_pending_signal_emit(client->lwis_dev, &pending_fences);
 }
 
+#define LWIS_MAX_NESTED_CANCEL_DEPTH 16
+
 /*
  * Calling this function requires holding the client's transaction_lock.
  */
-static int cancel_waiting_transaction_locked(struct lwis_client *client, int64_t id)
+static int cancel_waiting_transaction_locked(struct lwis_client *client, int64_t id, int depth)
 {
 	int i;
 	struct hlist_node *tmp;
 	struct list_head *it_tran, *it_tran_tmp;
 	struct lwis_transaction_event_list *it_evt_list;
 	struct lwis_transaction *transaction;
+
+	if (depth > LWIS_MAX_NESTED_CANCEL_DEPTH) {
+		dev_err(client->lwis_dev->dev,
+			"Nested transaction cancel depth limit reached for id %lld", id);
+		return -ELOOP;
+	}
 
 	/* Search transactions triggered by events. */
 	hash_for_each_safe(client->transaction_list, i, tmp, it_evt_list, node) {
@@ -1326,7 +1354,8 @@ static int cancel_waiting_transaction_locked(struct lwis_client *client, int64_t
 		if (transaction->info.id == id) {
 			for (i = 0; i < transaction->info.num_nested_transactions; ++i) {
 				if (cancel_waiting_transaction_locked(
-					    client, transaction->info.nested_transaction_ids[i])) {
+					    client, transaction->info.nested_transaction_ids[i],
+					    depth + 1)) {
 					dev_err(client->lwis_dev->dev,
 						"Nested transaction with id %llu not found",
 						transaction->info.nested_transaction_ids[i]);
@@ -1346,7 +1375,7 @@ int lwis_transaction_cancel(struct lwis_client *client, int64_t id)
 	unsigned long flags;
 
 	spin_lock_irqsave(&client->transaction_lock, flags);
-	ret = cancel_waiting_transaction_locked(client, id);
+	ret = cancel_waiting_transaction_locked(client, id, 0);
 	spin_unlock_irqrestore(&client->transaction_lock, flags);
 
 	return ret;

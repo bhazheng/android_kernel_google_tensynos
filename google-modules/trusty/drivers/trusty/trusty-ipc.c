@@ -1350,6 +1350,7 @@ static long filp_send_ioctl(struct file *filp,
 	struct device *dev = &vds->vdev->dev;
 	long timeout = TXBUF_TIMEOUT;
 	struct tipc_msg_buf *txbuf = NULL;
+	bool txbuf_traced = false;
 	long ret = 0;
 	ssize_t data_len = 0;
 	ssize_t shm_len = 0;
@@ -1451,17 +1452,20 @@ iov_import_failed:
 load_shm_args_failed:
 	kfree(shm_handles);
 shm_handles_alloc_failed:
+	if (ret && !txbuf_traced)
+		trace_trusty_ipc_write(dn->chan, ret, NULL, shm);
 	kfree(shm);
 
-	if (ret)
-		trace_trusty_ipc_write(dn->chan, ret, txbuf, shm);
 	return ret;
 
 queue_failed:
+	mutex_lock(&vds->shared_handles_lock);
 	for (release_idx = 0; release_idx < req.shm_cnt; release_idx++)
-		tipc_shared_handle_take(vds,
-					shm_handles[release_idx]->tipc.obj_id);
+		rb_erase(&shm_handles[release_idx]->node, &vds->shared_handles);
+	mutex_unlock(&vds->shared_handles_lock);
 txbuf_write_failed:
+	trace_trusty_ipc_write(dn->chan, ret, txbuf, shm);
+	txbuf_traced = true;
 	tipc_chan_put_txbuf(dn->chan, txbuf);
 get_txbuf_failed:
 shm_share_failed:

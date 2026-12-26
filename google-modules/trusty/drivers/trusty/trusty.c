@@ -1194,7 +1194,8 @@ err_thread_create:
 	}
 	free_percpu(s->nop_works);
 err_alloc_works:
-	trusty_free_msg_buf(s, &pdev->dev);
+	if (s->api_version >= TRUSTY_API_VERSION_MEM_OBJ)
+		trusty_free_msg_buf(s, &pdev->dev);
 err_init_msg_buf:
 err_api_version:
 	s->dev->dma_parms = NULL;
@@ -1229,7 +1230,8 @@ static void trusty_remove(struct platform_device *pdev)
 
 	mutex_destroy(&s->share_memory_msg_lock);
 	mutex_destroy(&s->smc_lock);
-	trusty_free_msg_buf(s, &pdev->dev);
+	if (s->api_version >= TRUSTY_API_VERSION_MEM_OBJ)
+		trusty_free_msg_buf(s, &pdev->dev);
 	s->dev->dma_parms = NULL;
 	kfree(s->version_str);
 	kfree(s);

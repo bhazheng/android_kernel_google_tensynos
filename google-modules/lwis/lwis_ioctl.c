@@ -460,7 +460,7 @@ error_free_buf:
 			void *dma_buffer = k_entries[i].write_to_buffer.buffer->dma_buf;
 
 			dma_buf_end_cpu_access(dma_buffer, DMA_BIDIRECTIONAL);
-			dma_buf_vunmap(dma_buffer, sys_map);
+			dma_buf_vunmap_unlocked(dma_buffer, sys_map);
 			dma_buf_put(dma_buffer);
 			kfree(sys_map);
 			kfree(k_entries[i].write_to_buffer.bytes);

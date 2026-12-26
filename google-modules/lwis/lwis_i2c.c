@@ -117,8 +117,10 @@ int lwis_i2c_set_state(struct lwis_i2c_device *i2c, const char *state_str)
 
 	state = pinctrl_lookup_state(i2c->state_pinctrl, state_str);
 	if (IS_ERR_OR_NULL(state)) {
-		dev_err(i2c->base_dev.dev, "State %s not found (%ld)\n", state_str, PTR_ERR(state));
-		return PTR_ERR(state);
+		int err = state ? PTR_ERR(state) : -ENOENT;
+
+		dev_err(i2c->base_dev.dev, "State %s not found (%d)\n", state_str, err);
+		return err;
 	}
 
 	ret = pinctrl_select_state(i2c->state_pinctrl, state);
@@ -162,15 +164,11 @@ static int i2c_read(struct lwis_i2c_device *i2c, uint64_t offset, uint64_t *valu
 		return -EINVAL;
 	}
 
-	wbuf = kmalloc(offset_bytes, GFP_KERNEL);
+	wbuf = kmalloc(offset_bytes + value_bytes, GFP_KERNEL);
 	if (!wbuf)
 		return -ENOMEM;
 
-	rbuf = kmalloc(value_bytes, GFP_KERNEL);
-	if (!rbuf) {
-		ret = -ENOMEM;
-		goto error_rbuf_alloc;
-	}
+	rbuf = wbuf + offset_bytes;
 
 	msg[0].addr = client->addr;
 	msg[0].flags = 0;
@@ -192,8 +190,6 @@ static int i2c_read(struct lwis_i2c_device *i2c, uint64_t offset, uint64_t *valu
 	*value = lwis_be_buf_to_value(rbuf, value_bytes);
 
 error_transfer:
-	kfree(rbuf);
-error_rbuf_alloc:
 	kfree(wbuf);
 
 	return ret;
@@ -282,6 +278,11 @@ static int i2c_read_batch(struct lwis_i2c_device *i2c, uint64_t start_offset, ui
 		return -EINVAL;
 	}
 
+	if (read_buf_size < 0 || read_buf_size > U16_MAX - offset_bytes) {
+		dev_err(i2c->base_dev.dev, "Invalid read batch size %d\n", read_buf_size);
+		return -EINVAL;
+	}
+
 	wbuf = kmalloc(offset_bytes, GFP_KERNEL);
 	if (!wbuf)
 		return -ENOMEM;
@@ -333,6 +334,11 @@ static int i2c_write_batch(struct lwis_i2c_device *i2c, uint64_t start_offset, u
 	offset_bytes = offset_bits / BITS_PER_BYTE;
 	if (!check_bitwidth(offset_bits, MIN_OFFSET_BITS, MAX_OFFSET_BITS)) {
 		dev_err(i2c->base_dev.dev, "Invalid offset bitwidth %d\n", offset_bits);
+		return -EINVAL;
+	}
+
+	if (write_buf_size < 0 || write_buf_size > U16_MAX - offset_bytes) {
+		dev_err(i2c->base_dev.dev, "Invalid write batch size %d\n", write_buf_size);
 		return -EINVAL;
 	}
 
