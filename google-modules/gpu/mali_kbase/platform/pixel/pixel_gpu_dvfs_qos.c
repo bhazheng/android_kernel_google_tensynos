@@ -33,6 +33,7 @@ static inline void qos_reset(struct gpu_dvfs_qos_vote *vote) {
 	if (unlikely(vote->enabled)) {
 		exynos_pm_qos_update_request_async(&vote->req, EXYNOS_PM_QOS_DEFAULT_VALUE);
 		vote->enabled = false;
+		vote->last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
 	}
 }
 
@@ -44,8 +45,11 @@ static inline void qos_reset(struct gpu_dvfs_qos_vote *vote) {
  */
 static inline void qos_set(struct gpu_dvfs_qos_vote *vote, int value) {
 	if (unlikely(value)) {
+		if (vote->enabled && vote->last_value == value)
+			return;
 		exynos_pm_qos_update_request_async(&vote->req, value);
 		vote->enabled = true;
+		vote->last_value = value;
 	}
 	else {
 		qos_reset(vote);
@@ -176,6 +180,16 @@ int gpu_dvfs_qos_init(struct kbase_device *kbdev)
 	exynos_pm_qos_add_request(&pc->dvfs.qos.cpu2_max.req, PM_QOS_CLUSTER2_FREQ_MAX,
 		PM_QOS_CLUSTER2_FREQ_MAX_DEFAULT_VALUE);
 
+	pc->dvfs.qos.int_min.enabled = false;
+	pc->dvfs.qos.int_min.last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
+	pc->dvfs.qos.mif_min.enabled = false;
+	pc->dvfs.qos.mif_min.last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
+	pc->dvfs.qos.cpu0_min.enabled = false;
+	pc->dvfs.qos.cpu0_min.last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
+	pc->dvfs.qos.cpu1_min.enabled = false;
+	pc->dvfs.qos.cpu1_min.last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
+	pc->dvfs.qos.cpu2_max.enabled = false;
+	pc->dvfs.qos.cpu2_max.last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
 	pc->dvfs.qos.level_last = -1;
 	pc->dvfs.qos.enabled = false;
 

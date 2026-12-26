@@ -125,21 +125,24 @@ static void gpu_slc_liveness_update(struct kbase_context* kctx,
  * Context: Process context. Takes and releases the GPU power domain lock. Expects the caller to
  *          hold the DVFS lock.
  */
+#define GPU_SLC_MAX_BUFFER_COUNT      (1U << 16)
+#define GPU_SLC_MAX_LIVE_RANGES_COUNT (1U << 17)
+
 int gpu_pixel_handle_buffer_liveness_update_ioctl(struct kbase_context* kctx,
                                                   struct kbase_ioctl_buffer_liveness_update* update)
 {
 	int err = -EINVAL;
 	struct gpu_slc_liveness_update_info info;
 	u64* buff = NULL;
+	u64 buffer_info_size;
+	u64 live_ranges_size;
 	u64 total_buff_size;
 
-	/* Compute the sizes of the user space arrays that we need to copy */
-	u64 const buffer_info_size = sizeof(u64) * update->buffer_count;
-	u64 const live_ranges_size =
-	    sizeof(struct kbase_pixel_gpu_slc_liveness_mark) * update->live_ranges_count;
-
-	/* Guard against overflows and empty sizes */
-	if (!buffer_info_size || !live_ranges_size)
+	/* Guard against empty, unbounded, or overflowing counts */
+	if (!update->buffer_count || !update->live_ranges_count)
+		goto done;
+	if (update->buffer_count > GPU_SLC_MAX_BUFFER_COUNT ||
+	    update->live_ranges_count > GPU_SLC_MAX_LIVE_RANGES_COUNT)
 		goto done;
 	if (U64_MAX / sizeof(u64) < update->buffer_count)
 		goto done;
@@ -148,6 +151,12 @@ int gpu_pixel_handle_buffer_liveness_update_ioctl(struct kbase_context* kctx,
 	/* Guard against nullptr */
 	if (!update->live_ranges_address || !update->buffer_sizes_address)
 		goto done;
+
+	/* Compute the sizes of the user space arrays that we need to copy */
+	buffer_info_size = sizeof(u64) * update->buffer_count;
+	live_ranges_size =
+	    sizeof(struct kbase_pixel_gpu_slc_liveness_mark) * update->live_ranges_count;
+
 	/* Calculate the total buffer size required and detect overflows */
 	if ((U64_MAX - live_ranges_size) < buffer_info_size)
 		goto done;
@@ -155,7 +164,7 @@ int gpu_pixel_handle_buffer_liveness_update_ioctl(struct kbase_context* kctx,
 	total_buff_size = buffer_info_size + live_ranges_size;
 
 	/* Allocate the memory we require to copy from user space */
-	buff = kmalloc(total_buff_size, GFP_KERNEL);
+	buff = kvmalloc(total_buff_size, GFP_KERNEL);
 	if (buff == NULL) {
 		dev_err(kctx->kbdev->dev, "pixel: failed to allocate buffer for liveness update");
 		err = -ENOMEM;
@@ -191,7 +200,7 @@ int gpu_pixel_handle_buffer_liveness_update_ioctl(struct kbase_context* kctx,
 	gpu_slc_liveness_update(kctx, &info);
 
 done:
-	kfree(buff);
+	kvfree(buff);
 
 	return err;
 }

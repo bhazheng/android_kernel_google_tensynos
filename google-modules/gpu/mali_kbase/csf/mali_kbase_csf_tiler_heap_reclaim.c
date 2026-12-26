@@ -198,8 +198,9 @@ void kbase_csf_tiler_heap_reclaim_sched_notify_grp_suspend(struct kbase_queue_gr
 	}
 }
 
-unsigned long kbase_csf_tiler_heap_reclaim_unused_pages(struct kbase_device *kbdev,
-							enum heap_reclaim_scenario scenario)
+static unsigned long __kbase_csf_tiler_heap_reclaim_unused_pages(struct kbase_device *kbdev,
+							      enum heap_reclaim_scenario scenario,
+							      unsigned long nr_to_scan)
 {
 	struct kbase_csf_scheduler *const scheduler = &kbdev->csf.scheduler;
 	struct kbase_csf_sched_heap_reclaim_mgr *const mgr = &scheduler->reclaim_mgr;
@@ -211,7 +212,9 @@ unsigned long kbase_csf_tiler_heap_reclaim_unused_pages(struct kbase_device *kbd
 
 	if (scenario == HEAP_RECLAIM_SCENARIO_SHRINKER) {
 		/* triggered by shrinker */
-		max_pages = HEAP_RECLAIM_SCAN_BATCH_SIZE;
+		max_pages = min_t(unsigned long, HEAP_RECLAIM_SCAN_BATCH_SIZE, nr_to_scan);
+		if (!max_pages)
+			return 0;
 		min_prio = KBASE_QUEUE_GROUP_PRIORITY_REALTIME;
 	} else if (scenario == HEAP_RECLAIM_SCENARIO_SCHEDULER) {
 		/* triggered by schedule_on_tick
@@ -328,6 +331,13 @@ unsigned long kbase_csf_tiler_heap_reclaim_unused_pages(struct kbase_device *kbd
 	return total_freed_pages;
 }
 
+unsigned long kbase_csf_tiler_heap_reclaim_unused_pages(struct kbase_device *kbdev,
+							enum heap_reclaim_scenario scenario)
+{
+	return __kbase_csf_tiler_heap_reclaim_unused_pages(kbdev, scenario,
+							   HEAP_RECLAIM_SCAN_BATCH_SIZE);
+}
+
 static unsigned long kbase_csf_tiler_heap_reclaim_count_free_pages(struct kbase_device *kbdev,
 								   struct shrink_control *sc)
 {
@@ -348,27 +358,16 @@ static unsigned long kbase_csf_tiler_heap_reclaim_scan_free_pages(struct kbase_d
 	unsigned long freed = 0;
 	unsigned long avail = 0;
 
-	/* If Scheduler is busy in action, return 0 */
+	/* If Scheduler is busy, stop immediately to avoid sleeping in kswapd */
 	if (!rt_mutex_trylock(&kbdev->csf.scheduler.lock)) {
-		struct kbase_csf_scheduler *const scheduler = &kbdev->csf.scheduler;
-		long remaining = (long)msecs_to_jiffies(2);
-
-		/* Wait for roughly 2-ms */
-		remaining = kbase_csf_fw_io_wait_event_timeout(&kbdev->csf.fw_io,
-							       kbdev->csf.event_wait,
-							       (scheduler->state != SCHED_BUSY),
-							       remaining);
-
-		if (!rt_mutex_trylock(&kbdev->csf.scheduler.lock)) {
-			dev_dbg(kbdev->dev, "Tiler heap reclaim scan see device busy (freed: 0)");
-			return 0;
-		}
+		dev_dbg(kbdev->dev, "Tiler heap reclaim scan see device busy (stop)");
+		return SHRINK_STOP;
 	}
 
 	avail = (unsigned long)atomic_read(&mgr->unused_pages);
-	if (avail)
-		freed = kbase_csf_tiler_heap_reclaim_unused_pages(kbdev,
-								  HEAP_RECLAIM_SCENARIO_SHRINKER);
+	if (avail && sc->nr_to_scan)
+		freed = __kbase_csf_tiler_heap_reclaim_unused_pages(
+			kbdev, HEAP_RECLAIM_SCENARIO_SHRINKER, sc->nr_to_scan);
 
 	rt_mutex_unlock(&kbdev->csf.scheduler.lock);
 

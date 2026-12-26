@@ -659,7 +659,8 @@ void kbase_mem_pool_free_page(struct kbase_mem_pool *pool, struct page *p)
 }
 KBASE_EXPORT_TEST_API(kbase_mem_pool_free_page);
 
-static size_t kbase_mem_pool_shrink_locked(struct kbase_mem_pool *pool, size_t nr_to_shrink)
+static size_t kbase_mem_pool_detach_pages_locked(struct kbase_mem_pool *pool, size_t nr_to_shrink,
+						   struct list_head *free_list)
 {
 	struct page *p;
 	size_t i;
@@ -668,25 +669,41 @@ static size_t kbase_mem_pool_shrink_locked(struct kbase_mem_pool *pool, size_t n
 
 	for (i = 0; i < nr_to_shrink && !kbase_mem_pool_is_empty(pool); i++) {
 		p = kbase_mem_pool_remove_locked(pool, FREE_IN_PROGRESS);
+		list_add(&p->lru, free_list);
+	}
+
+	return i;
+}
+
+static void kbase_mem_pool_free_page_list(struct kbase_mem_pool *pool, struct list_head *free_list)
+{
+	struct page *p, *tmp;
+
+	if (list_empty(free_list))
+		return;
+
+	list_for_each_entry_safe(p, tmp, free_list, lru) {
+		list_del_init(&p->lru);
 		kbase_mem_pool_free_page(pool, p);
 	}
 
 	/* Freeing of pages will be deferred when page migration is enabled. */
 	enqueue_free_pool_pages_work(pool);
-
-	return i;
 }
 
 static size_t kbase_mem_pool_shrink(struct kbase_mem_pool *pool, size_t nr_to_shrink)
 {
+	LIST_HEAD(free_list);
 	size_t nr_freed;
 
 	kbase_mem_pool_lock(pool);
 	if (!pool->dying)
 		kbase_mem_pool_free_pages_from_defer_list_locked(pool, false);
 
-	nr_freed = kbase_mem_pool_shrink_locked(pool, nr_to_shrink);
+	nr_freed = kbase_mem_pool_detach_pages_locked(pool, nr_to_shrink, &free_list);
 	kbase_mem_pool_unlock(pool);
+
+	kbase_mem_pool_free_page_list(pool, &free_list);
 
 	return nr_freed;
 }
@@ -706,11 +723,14 @@ int kbase_mem_pool_grow(struct kbase_mem_pool *pool, size_t nr_to_grow,
 
 	for (i = 0; i < nr_to_grow; i++) {
 		if (pool->dying) {
+			LIST_HEAD(free_list);
+
 			if (pool->pool_supports_reclaim)
 				pool->reclaim_allowed = true;
 
-			kbase_mem_pool_shrink_locked(pool, nr_to_grow);
+			kbase_mem_pool_detach_pages_locked(pool, nr_to_grow, &free_list);
 			kbase_mem_pool_unlock(pool);
+			kbase_mem_pool_free_page_list(pool, &free_list);
 			if (page_owner)
 				dev_info(pool->kbdev->dev, "%s : Ctx of process %s/%d dying",
 					 __func__, page_owner->comm, task_pid_nr(page_owner));
@@ -719,8 +739,15 @@ int kbase_mem_pool_grow(struct kbase_mem_pool *pool, size_t nr_to_grow,
 		}
 		kbase_mem_pool_unlock(pool);
 
-		if (unlikely(!can_alloc_page(pool, page_owner)))
+		if (unlikely(!can_alloc_page(pool, page_owner))) {
+			if (pool->pool_supports_reclaim) {
+				kbase_mem_pool_lock(pool);
+				pool->reclaim_allowed = true;
+				kbase_mem_pool_unlock(pool);
+			}
+
 			return -EPERM;
+		}
 
 		p = kbase_mem_alloc_page(pool);
 		if (!p) {
@@ -774,6 +801,7 @@ KBASE_EXPORT_TEST_API(kbase_mem_pool_trim);
 
 void kbase_mem_pool_set_max_size(struct kbase_mem_pool *pool, size_t max_size)
 {
+	LIST_HEAD(free_list);
 	size_t cur_size;
 	size_t nr_to_shrink;
 
@@ -784,10 +812,12 @@ void kbase_mem_pool_set_max_size(struct kbase_mem_pool *pool, size_t max_size)
 	cur_size = kbase_mem_pool_size(pool);
 	if (max_size < cur_size) {
 		nr_to_shrink = cur_size - max_size;
-		kbase_mem_pool_shrink_locked(pool, nr_to_shrink);
+		kbase_mem_pool_detach_pages_locked(pool, nr_to_shrink, &free_list);
 	}
 
 	kbase_mem_pool_unlock(pool);
+
+	kbase_mem_pool_free_page_list(pool, &free_list);
 }
 KBASE_EXPORT_TEST_API(kbase_mem_pool_set_max_size);
 
@@ -822,6 +852,7 @@ static unsigned long kbase_mem_pool_reclaim_count_objects(struct shrinker *s,
 static unsigned long kbase_mem_pool_reclaim_scan_objects(struct shrinker *s,
 							 struct shrink_control *sc)
 {
+	LIST_HEAD(free_list);
 	struct kbase_mem_pool *pool;
 	unsigned long freed;
 
@@ -841,9 +872,11 @@ static unsigned long kbase_mem_pool_reclaim_scan_objects(struct shrinker *s,
 
 	pool_dbg(pool, "reclaim scan %ld:\n", sc->nr_to_scan);
 
-	freed = kbase_mem_pool_shrink_locked(pool, sc->nr_to_scan);
+	freed = kbase_mem_pool_detach_pages_locked(pool, sc->nr_to_scan, &free_list);
 
 	kbase_mem_pool_unlock(pool);
+
+	kbase_mem_pool_free_page_list(pool, &free_list);
 
 	pool_dbg(pool, "reclaim freed %ld pages\n", freed);
 

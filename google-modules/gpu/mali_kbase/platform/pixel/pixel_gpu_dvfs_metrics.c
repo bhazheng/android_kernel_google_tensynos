@@ -182,7 +182,8 @@ void gpu_dvfs_metrics_update(struct kbase_device *kbdev, int old_level, int new_
 				 */
 				pc->dvfs.table[new_level].metrics.entry_count++;
 				pc->dvfs.table[new_level].metrics.time_last_entry = curr;
-				gpu_dvfs_metrics_transtab_entry(pc, old_level, new_level)++;
+				if (old_level != new_level)
+					gpu_dvfs_metrics_transtab_entry(pc, old_level, new_level)++;
 			}
 		}
 
@@ -191,7 +192,8 @@ void gpu_dvfs_metrics_update(struct kbase_device *kbdev, int old_level, int new_
 
 	pc->dvfs.metrics.last_power_state = power_state;
 	pc->dvfs.metrics.last_time = curr;
-	pc->dvfs.metrics.last_level = new_level;
+	if (power_state)
+		pc->dvfs.metrics.last_level = new_level;
 	spin_unlock_irqrestore(&pc->dvfs.metrics.lock, flags);
 
 	gpu_dvfs_metrics_trace_clock(kbdev, old_level, new_level, power_state);
@@ -348,6 +350,7 @@ int gpu_dvfs_metrics_init(struct kbase_device *kbdev)
 
 	pc->dvfs.metrics.last_time = ktime_get_ns();
 	pc->dvfs.metrics.last_power_state = gpu_pm_get_power_state(kbdev);
+	pc->dvfs.metrics.last_level = pc->dvfs.level;
 
 	pc->dvfs.metrics.transtab = kzalloc(sizeof(int) * gpu_dvfs_metrics_transtab_size(pc),
 		GFP_KERNEL);
