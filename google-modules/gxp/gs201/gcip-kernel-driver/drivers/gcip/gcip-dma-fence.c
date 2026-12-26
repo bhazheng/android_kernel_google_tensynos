@@ -270,7 +270,7 @@ struct dma_fence *gcip_dma_fence_merge_fds(int num_fences, int *fence_fds)
 	struct dma_fence *result;
 	int i;
 
-	if (!num_fences)
+	if (num_fences <= 0)
 		return ERR_PTR(-EINVAL);
 
 	fences = kcalloc(num_fences, sizeof(*fences), GFP_KERNEL);
@@ -297,8 +297,9 @@ out:
 void gcip_dma_fence_array_disable_signaling(struct dma_fence *fence)
 {
 	struct dma_fence_array *array = container_of(fence, struct dma_fence_array, base);
-	struct dma_fence_array_cb *cb = (void *)(&array[1]);
+	struct dma_fence_array_cb *cb = array->callbacks;
 	unsigned long flags;
+	unsigned int num_put = 0;
 	int i;
 
 	if (!dma_fence_is_array(fence))
@@ -311,13 +312,19 @@ void gcip_dma_fence_array_disable_signaling(struct dma_fence *fence)
 
 	for (i = 0; i < array->num_fences; ++i) {
 		if (dma_fence_remove_callback(array->fences[i], &cb[i].cb))
-			dma_fence_put(&array->base);
+			num_put++;
 	}
 
+	/* Restore pending count and drop refs after unlocking. */
+	if (num_put)
+		atomic_add(num_put, &array->num_pending);
 	clear_bit(DMA_FENCE_FLAG_ENABLE_SIGNAL_BIT, &fence->flags);
 
 out:
 	spin_unlock_irqrestore(dma_fence_spinlock(fence), flags);
+
+	while (num_put--)
+		dma_fence_put(&array->base);
 }
 
 EXPORT_SYMBOL(gcip_signal_dma_fence_with_status);

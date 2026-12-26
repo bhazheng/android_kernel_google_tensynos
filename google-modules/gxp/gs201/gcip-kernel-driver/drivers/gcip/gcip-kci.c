@@ -94,24 +94,25 @@ static void gcip_kci_inc_resp_queue_head(struct gcip_mailbox *mailbox, u32 inc)
 	kci->ops->inc_resp_queue_head(kci, inc);
 }
 
-static int gcip_kci_acquire_resp_queue_lock(struct gcip_mailbox *mailbox, bool try, bool *atomic)
+static int gcip_kci_acquire_resp_queue_lock(struct gcip_mailbox *mailbox, bool try, bool *atomic,
+					    unsigned long *flags)
 {
 	struct gcip_kci *kci = gcip_mailbox_get_data(mailbox);
 
 	*atomic = true;
 
 	if (try)
-		return spin_trylock_irqsave(&kci->resp_queue_lock, kci->resp_queue_lock_flags);
+		return spin_trylock_irqsave(&kci->resp_queue_lock, *flags);
 
-	spin_lock_irqsave(&kci->resp_queue_lock, kci->resp_queue_lock_flags);
+	spin_lock_irqsave(&kci->resp_queue_lock, *flags);
 	return 1;
 }
 
-static void gcip_kci_release_resp_queue_lock(struct gcip_mailbox *mailbox)
+static void gcip_kci_release_resp_queue_lock(struct gcip_mailbox *mailbox, unsigned long flags)
 {
 	struct gcip_kci *kci = gcip_mailbox_get_data(mailbox);
 
-	spin_unlock_irqrestore(&kci->resp_queue_lock, kci->resp_queue_lock_flags);
+	spin_unlock_irqrestore(&kci->resp_queue_lock, flags);
 }
 
 static u64 gcip_kci_get_resp_elem_seq(struct gcip_mailbox *mailbox, void *resp)

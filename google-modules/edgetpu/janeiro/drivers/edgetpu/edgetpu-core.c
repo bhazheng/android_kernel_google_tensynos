@@ -21,6 +21,7 @@
 #include <linux/spinlock.h>
 #include <linux/types.h>
 #include <linux/uidgid.h>
+#include <linux/version.h>
 
 #include "edgetpu-config.h"
 #include "edgetpu-device-group.h"

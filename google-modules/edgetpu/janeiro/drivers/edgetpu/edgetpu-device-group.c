@@ -697,7 +697,7 @@ struct edgetpu_device_group *
 edgetpu_device_group_alloc(struct edgetpu_client *client,
 			   const struct edgetpu_mailbox_attr *attr)
 {
-	static uint cur_workload_id;
+	static atomic_t cur_workload_id = ATOMIC_INIT(0);
 	int ret;
 	struct edgetpu_device_group *group;
 	struct edgetpu_iommu_domain *etdomain;
@@ -722,7 +722,7 @@ edgetpu_device_group_alloc(struct edgetpu_client *client,
 	}
 
 	refcount_set(&group->ref_count, 1);
-	group->workload_id = cur_workload_id++;
+	group->workload_id = atomic_inc_return(&cur_workload_id) - 1;
 	INIT_LIST_HEAD(&group->clients);
 	group->n_clients = 0;
 	group->status = EDGETPU_DEVICE_GROUP_WAITING;
@@ -1111,7 +1111,7 @@ static void edgetpu_unmap_node(struct edgetpu_mapping *map)
 
 		if (map->dir == DMA_FROM_DEVICE ||
 		    map->dir == DMA_BIDIRECTIONAL)
-			set_page_dirty(page);
+			set_page_dirty_lock(page);
 
 		unpin_user_page(page);
 		num_pages++;
@@ -1427,22 +1427,28 @@ static void find_sg_to_sync(const struct sg_table *sgt, u64 start, u64 end,
 	sglist->last_sg = NULL;
 	if (unlikely(end == 0))
 		return;
-	for_each_sg(sgt->sgl, sg, sgt->orig_nents, i) {
-		if (cur_offset <= start && start < cur_offset + sg->length)
+	for_each_sg(sgt->sgl, sg, sgt->nents, i) {
+		unsigned int dma_len = sg_dma_len(sg);
+
+		if (cur_offset <= start && start < cur_offset + dma_len)
 			sglist->sg = sg;
 		if (sglist->sg)
 			++sglist->nelems;
-		cur_offset += sg->length;
+		cur_offset += dma_len;
 		if (end <= cur_offset) {
 			sglist->last_sg = sg;
-			sglist->orig_length = sg->length;
+			sglist->orig_length = dma_len;
 			/*
 			 * To let the returned SG list have exact length as
 			 * [start, end).
 			 */
-			sg->length -= cur_offset - end;
+			sg_dma_len(sg) -= cur_offset - end;
 			break;
 		}
+	}
+	if (!sglist->last_sg) {
+		sglist->sg = NULL;
+		sglist->nelems = 0;
 	}
 }
 
@@ -1450,7 +1456,7 @@ static void restore_sg_after_sync(struct sglist_to_sync *sglist)
 {
 	if (!sglist->last_sg)
 		return;
-	sglist->last_sg->length = sglist->orig_length;
+	sg_dma_len(sglist->last_sg) = sglist->orig_length;
 }
 
 /*
@@ -1656,6 +1662,11 @@ int edgetpu_device_group_sync_buffer(struct edgetpu_device_group *group,
 		map = edgetpu_mapping_find_locked(&group->host_mappings,
 						  arg->die_index, tpu_addr);
 	if (!map) {
+		ret = -EINVAL;
+		goto unlock_mapping;
+	}
+
+	if (arg->offset >= map->map_size || arg->size > map->map_size - arg->offset) {
 		ret = -EINVAL;
 		goto unlock_mapping;
 	}

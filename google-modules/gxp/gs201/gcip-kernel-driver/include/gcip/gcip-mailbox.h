@@ -236,13 +236,14 @@ struct gcip_mailbox_ops {
 	 *
 	 * Context: normal and in_interrupt().
 	 */
-	int (*acquire_resp_queue_lock)(struct gcip_mailbox *mailbox, bool try, bool *atomic);
+	int (*acquire_resp_queue_lock)(struct gcip_mailbox *mailbox, bool try, bool *atomic,
+				       unsigned long *flags);
 	/*
 	 * Releases the lock of resp_queue which is acquired by calling `acquire_resp_queue_lock`.
 	 *
 	 * Context: resp_queue_lock.
 	 */
-	void (*release_resp_queue_lock)(struct gcip_mailbox *mailbox);
+	void (*release_resp_queue_lock)(struct gcip_mailbox *mailbox, unsigned long flags);
 	/*
 	 * Gets the sequence number of @resp queue element.
 	 *

@@ -604,18 +604,18 @@ static int gsa_probe(struct platform_device *pdev)
 	if (IS_ERR(s->mb))
 		return (int)PTR_ERR(s->mb);
 
+	/* alloc bounce buffer before populating child devices */
+	s->bb_va = dmam_alloc_coherent(dev, PAGE_SIZE, &s->bb_da, GFP_KERNEL);
+	if (!s->bb_va)
+		return -ENOMEM;
+	s->bb_sz = PAGE_SIZE;
+
 	/* add children */
 	err = devm_of_platform_populate(dev);
 	if (err < 0) {
 		dev_err(dev, "populate children failed (%d)\n", err);
 		return err;
 	}
-
-	/* alloc bounce buffer */
-	s->bb_va = dmam_alloc_coherent(dev, PAGE_SIZE, &s->bb_da, GFP_KERNEL);
-	if (!s->bb_va)
-		return -ENOMEM;
-	s->bb_sz = PAGE_SIZE;
 
 	/* Initialize TZ serice link to HWMGR */
 	gsa_tz_chan_ctx_init(&s->aoc_srv, HWMGR_AOC_PORT, dev);

@@ -554,11 +554,11 @@ static void shrink_sgt_dma_in_region(struct sg_table *sgt, u64 size, struct sg_t
 {
 	u64 cur_offset = 0;
 	struct scatterlist *sg, *prv_sg = NULL, *cur_sg;
+	int i;
 
 	cur_sg = out->sgl;
 	out->nents = 0;
-	for (sg = sgt->sgl; sg;
-	     cur_offset += sg_dma_len(sg), sg = sg_next(sg)) {
+	for_each_sg(sgt->sgl, sg, sgt->nents, i) {
 		u64 remain_size = size - cur_offset;
 		dma_addr_t dma;
 		size_t len;
@@ -580,6 +580,7 @@ static void shrink_sgt_dma_in_region(struct sg_table *sgt, u64 size, struct sg_t
 		}
 		if (remain_size <= sg_dma_len(sg))
 			break;
+		cur_offset += sg_dma_len(sg);
 	}
 }
 

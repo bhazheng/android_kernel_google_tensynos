@@ -734,8 +734,17 @@ static void unmap_tpu_mbx_queue(struct gxp_client *client,
 {
 	struct gxp_dev *gxp = client->gxp;
 	struct edgetpu_ext_client_info gxp_tpu_info;
+	struct file *tpu_file;
 
 	gxp_dma_unmap_tpu_buffer(gxp, client->vd->domain, client->mbx_desc);
+	tpu_file = fget(ibuf->tpu_fd);
+	if (!tpu_file || tpu_file != client->tpu_file) {
+		if (tpu_file)
+			fput(tpu_file);
+		dev_err(gxp->dev, "TPU file mismatch when freeing external mailbox\n");
+		return;
+	}
+	fput(tpu_file);
 	gxp_tpu_info.tpu_fd = ibuf->tpu_fd;
 	edgetpu_ext_driver_cmd(gxp->tpu_dev.dev,
 			       EDGETPU_EXTERNAL_CLIENT_TYPE_DSP,
@@ -1767,6 +1776,7 @@ static void gxp_get_tpu_dev(struct gxp_dev *gxp)
 	tpu_pdev = of_find_device_by_node(np);
 	if (!tpu_pdev) {
 		dev_err(dev, "TPU device not found\n");
+		of_node_put(np);
 		goto out_not_found;
 	}
 	/* get tpu mailbox register base */

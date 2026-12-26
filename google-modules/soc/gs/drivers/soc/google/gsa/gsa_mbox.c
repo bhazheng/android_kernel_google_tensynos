@@ -253,7 +253,7 @@ struct gsa_mbox *gsa_mbox_init(struct platform_device *pdev)
 	mb->irq = platform_get_irq(pdev, 0);
 	if (mb->irq <= 0) {
 		dev_err(dev, "get_irq failed (%d)\n", mb->irq);
-		return ERR_PTR(mb->irq);
+		return ERR_PTR(mb->irq ?: -ENXIO);
 	}
 
 	err = devm_request_irq(dev, mb->irq, gsa_mb_irq_handler, 0,
@@ -315,7 +315,12 @@ static int exec_mbox_cmd_sync_locked(struct gsa_mbox *mb,
 	writel((0x1u << MBOX_HOST_REQ_IRQ), mb->base + MBOX_INTGR1_REG);
 
 	/* wait for response */
-	wait_for_completion(&mb->mbox_cmd_completion);
+	if (!wait_for_completion_timeout(&mb->mbox_cmd_completion,
+					 msecs_to_jiffies(5000))) {
+		dev_err(mb->dev, "mbox cmd %#x timed out\n", req->cmd);
+		ret = -ETIMEDOUT;
+		goto err_bad_rsp;
+	}
 
 	/*  read response */
 	rsp->cmd = readl(mb->base + MBOX_SR_REG(0));
@@ -323,7 +328,7 @@ static int exec_mbox_cmd_sync_locked(struct gsa_mbox *mb,
 	rsp->argc = readl(mb->base + MBOX_SR_REG(2));
 
 	/* check argc: first 3 registers are for cmd, err and argc */
-	if (WARN_ON(rsp->argc + 3 > MBOX_SR_NUM)) {
+	if (WARN_ON(rsp->argc > MBOX_SR_NUM - 3)) {
 		/* malformed response */
 		ret = -EIO;
 		goto err_bad_rsp;

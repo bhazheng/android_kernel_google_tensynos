@@ -16,6 +16,7 @@
 #include <linux/limits.h>
 #include <linux/log2.h>
 #include <linux/math.h>
+#include <linux/mm.h>
 #include <linux/of.h>
 #include <linux/scatterlist.h>
 #include <linux/sched/mm.h>
@@ -514,7 +515,7 @@ static void gcip_iommu_mapping_unmap_buffer(struct gcip_iommu_mapping *mapping)
 	for_each_sg_page(sgt->sgl, &sg_iter, sgt->orig_nents, 0) {
 		page = sg_page_iter_page(&sg_iter);
 		if (dir == DMA_FROM_DEVICE || dir == DMA_BIDIRECTIONAL)
-			set_page_dirty(page);
+			set_page_dirty_lock(page);
 
 		unpin_user_page(page);
 		num_pages++;
@@ -919,9 +920,7 @@ static unsigned int gcip_iommu_get_gup_flags(u64 host_addr, struct device *dev)
 	unsigned int gup_flags;
 
 	mmap_read_lock(current->mm);
-	vma = vma_lookup(current->mm, host_addr & PAGE_MASK);
-	mmap_read_unlock(current->mm);
-
+	vma = vma_lookup(current->mm, untagged_addr(host_addr) & PAGE_MASK);
 	if (!vma) {
 		dev_dbg(dev, "unable to find address in VMA, assuming buffer writable");
 		gup_flags = FOLL_LONGTERM | FOLL_WRITE;
@@ -930,6 +929,7 @@ static unsigned int gcip_iommu_get_gup_flags(u64 host_addr, struct device *dev)
 	} else {
 		gup_flags = FOLL_LONGTERM;
 	}
+	mmap_read_unlock(current->mm);
 
 	return gup_flags;
 }
@@ -1093,6 +1093,8 @@ gcip_iommu_domain_map_dma_buf_sgt(struct gcip_iommu_domain *domain, struct dma_b
 	if (domain->default_domain) {
 		mapping->sgt = sgt;
 		mapping->device_address = sg_dma_address(sgt->sgl);
+		mapping->gcip_map_flags = gcip_map_flags;
+		mapping->dir = GCIP_MAP_FLAGS_GET_DMA_DIRECTION(gcip_map_flags);
 		sync_sg_if_needed(domain->dev, sgt, gcip_map_flags, true);
 		return mapping;
 	}
@@ -1245,7 +1247,7 @@ struct gcip_iommu_mapping *gcip_iommu_domain_map_dma_buf_to_iova(struct gcip_iom
 	attachment = dma_buf_attach(dmabuf, dev);
 	if (IS_ERR(attachment)) {
 		dev_err(dev, "Failed to attach dma-buf (ret=%ld, name=%s)\n", PTR_ERR(attachment),
-			dmabuf->name);
+			dmabuf->exp_name);
 		return ERR_CAST(attachment);
 	}
 
@@ -1256,7 +1258,7 @@ struct gcip_iommu_mapping *gcip_iommu_domain_map_dma_buf_to_iova(struct gcip_iom
 	if (IS_ERR(sgt)) {
 		ret = PTR_ERR(sgt);
 		dev_err(dev, "Failed to get sgt from attachment (ret=%d, name=%s, size=%lu)\n", ret,
-			dmabuf->name, dmabuf->size);
+			dmabuf->exp_name, dmabuf->size);
 		goto err_map_attachment;
 	}
 

@@ -387,25 +387,26 @@ void gxp_mailbox_gcip_ops_inc_resp_queue_head(struct gcip_mailbox *mailbox,
 }
 
 int gxp_mailbox_gcip_ops_acquire_resp_queue_lock(struct gcip_mailbox *mailbox,
-						 bool try, bool *atomic)
+						 bool try, bool *atomic,
+						 unsigned long *flags)
 {
 	struct gxp_mailbox *gxp_mbx = mailbox->data;
 
 	*atomic = true;
 
 	if (try)
-		return spin_trylock_irqsave(&gxp_mbx->resp_queue_lock,
-					    gxp_mbx->resp_queue_lock_flags);
+		return spin_trylock_irqsave(&gxp_mbx->resp_queue_lock, *flags);
 
-	spin_lock_irqsave(&gxp_mbx->resp_queue_lock, gxp_mbx->resp_queue_lock_flags);
+	spin_lock_irqsave(&gxp_mbx->resp_queue_lock, *flags);
 	return 1;
 }
 
-void gxp_mailbox_gcip_ops_release_resp_queue_lock(struct gcip_mailbox *mailbox)
+void gxp_mailbox_gcip_ops_release_resp_queue_lock(struct gcip_mailbox *mailbox,
+						  unsigned long flags)
 {
 	struct gxp_mailbox *gxp_mbx = mailbox->data;
 
-	spin_unlock_irqrestore(&gxp_mbx->resp_queue_lock, gxp_mbx->resp_queue_lock_flags);
+	spin_unlock_irqrestore(&gxp_mbx->resp_queue_lock, flags);
 }
 
 void gxp_mailbox_gcip_ops_acquire_wait_list_lock(struct gcip_mailbox *mailbox,

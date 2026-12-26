@@ -39,9 +39,9 @@
 #define GET_RESP_QUEUE_HEAD() mailbox->ops->get_resp_queue_head(mailbox)
 #define INC_RESP_QUEUE_HEAD(inc) mailbox->ops->inc_resp_queue_head(mailbox, inc)
 #define GET_RESP_QUEUE_TAIL() mailbox->ops->get_resp_queue_tail(mailbox)
-#define ACQUIRE_RESP_QUEUE_LOCK(try, atomic)                                                       \
-	mailbox->ops->acquire_resp_queue_lock(mailbox, try, atomic)
-#define RELEASE_RESP_QUEUE_LOCK() mailbox->ops->release_resp_queue_lock(mailbox)
+#define ACQUIRE_RESP_QUEUE_LOCK(try, atomic, flags)                                                \
+	mailbox->ops->acquire_resp_queue_lock(mailbox, try, atomic, flags)
+#define RELEASE_RESP_QUEUE_LOCK(flags) mailbox->ops->release_resp_queue_lock(mailbox, flags)
 
 #define GET_RESP_ELEM_SEQ(resp) mailbox->ops->get_resp_elem_seq(mailbox, resp)
 #define SET_RESP_ELEM_SEQ(resp, seq) mailbox->ops->set_resp_elem_seq(mailbox, resp, seq)
@@ -321,10 +321,11 @@ static void *gcip_mailbox_fetch_responses(struct gcip_mailbox *mailbox, u32 *tot
 	const u32 elem_size = mailbox->resp_elem_size;
 	void *ret = NULL; /* Array of responses. */
 	void *prev_ptr = NULL; /* Temporary pointer to realloc ret. */
+	unsigned long flags;
 	bool atomic = false;
 
 	/* The block is off or someone is working on consuming - we can leave early. */
-	if (IS_BLOCK_OFF() || !ACQUIRE_RESP_QUEUE_LOCK(trylock, &atomic))
+	if (IS_BLOCK_OFF() || !ACQUIRE_RESP_QUEUE_LOCK(trylock, &atomic, &flags))
 		goto out;
 
 	head = GET_RESP_QUEUE_HEAD();
@@ -373,7 +374,7 @@ static void *gcip_mailbox_fetch_responses(struct gcip_mailbox *mailbox, u32 *tot
 	if (total)
 		INC_RESP_QUEUE_HEAD(total);
 
-	RELEASE_RESP_QUEUE_LOCK();
+	RELEASE_RESP_QUEUE_LOCK(flags);
 
 	if (mailbox->ops->after_fetch_resps)
 		mailbox->ops->after_fetch_resps(mailbox, total);
@@ -387,16 +388,17 @@ static int gcip_mailbox_fetch_one_response(struct gcip_mailbox *mailbox, void *r
 {
 	u32 head;
 	u32 tail;
+	unsigned long flags;
 	bool atomic;
 
-	if (IS_BLOCK_OFF() || !ACQUIRE_RESP_QUEUE_LOCK(true, &atomic))
+	if (IS_BLOCK_OFF() || !ACQUIRE_RESP_QUEUE_LOCK(true, &atomic, &flags))
 		return 0;
 
 	head = GET_RESP_QUEUE_HEAD();
 	tail = GET_RESP_QUEUE_TAIL();
 	/* Queue empty. */
 	if (head == tail) {
-		RELEASE_RESP_QUEUE_LOCK();
+		RELEASE_RESP_QUEUE_LOCK(flags);
 		return 0;
 	}
 
@@ -406,7 +408,7 @@ static int gcip_mailbox_fetch_one_response(struct gcip_mailbox *mailbox, void *r
 	       mailbox->resp_elem_size);
 	INC_RESP_QUEUE_HEAD(1);
 
-	RELEASE_RESP_QUEUE_LOCK();
+	RELEASE_RESP_QUEUE_LOCK(flags);
 
 	if (mailbox->ops->after_fetch_resps)
 		mailbox->ops->after_fetch_resps(mailbox, 1);

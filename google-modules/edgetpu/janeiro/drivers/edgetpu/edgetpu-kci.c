@@ -219,7 +219,10 @@ static void edgetpu_kci_consume_wait_list(
 		if (cur->resp->seq > resp->seq)
 			break;
 		if (cur->resp->seq == resp->seq) {
-			memcpy(cur->resp, resp, sizeof(*resp));
+			cur->resp->seq = resp->seq;
+			cur->resp->code = resp->code;
+			cur->resp->retval = resp->retval;
+			smp_store_release(&cur->resp->status, KCI_STATUS_OK);
 			list_del(&cur->list);
 			kfree(cur);
 			break;
@@ -386,6 +389,7 @@ edgetpu_kci_fetch_one_response(struct edgetpu_kci *kci,
 {
 	u32 head;
 	u32 tail;
+	const u32 size = kci->mailbox->resp_queue_size;
 	const struct edgetpu_kci_response_element *queue = kci->resp_queue;
 
 	if (!spin_trylock(&kci->resp_queue_lock))
@@ -393,6 +397,14 @@ edgetpu_kci_fetch_one_response(struct edgetpu_kci *kci,
 
 	head = kci->mailbox->resp_queue_head;
 	tail = EDGETPU_MAILBOX_RESP_QUEUE_READ_SYNC(kci->mailbox, tail);
+	if (unlikely(tail & ~CIRCULAR_QUEUE_VALID_MASK ||
+		     CIRCULAR_QUEUE_REAL_INDEX(tail) >= size)) {
+		etdev_err_ratelimited(
+			kci->mailbox->etdev,
+			"Invalid response queue tail: %#x\n", tail);
+		spin_unlock(&kci->resp_queue_lock);
+		return 0;
+	}
 	/* queue empty */
 	if (head == tail) {
 		spin_unlock(&kci->resp_queue_lock);
@@ -714,7 +726,7 @@ static int edgetpu_kci_send_cmd_return_resp(
 		return 0;
 
 	ret = wait_event_timeout(kci->wait_list_waitq,
-				 resp->status != KCI_STATUS_WAITING_RESPONSE,
+				 smp_load_acquire(&resp->status) != KCI_STATUS_WAITING_RESPONSE,
 				 msecs_to_jiffies(KCI_TIMEOUT));
 	if (!ret) {
 		etdev_dbg(kci->mailbox->etdev, "%s: event wait timeout",
@@ -722,9 +734,9 @@ static int edgetpu_kci_send_cmd_return_resp(
 		edgetpu_kci_del_wait_resp(kci, resp);
 		return -ETIMEDOUT;
 	}
-	if (resp->status != KCI_STATUS_OK) {
+	if (smp_load_acquire(&resp->status) != KCI_STATUS_OK) {
 		etdev_err(kci->mailbox->etdev, "KCI cmd %u response status %u",
-			  cmd->code, resp->status);
+			  cmd->code, READ_ONCE(resp->status));
 		return -ENOMSG;
 	}
 
