@@ -529,8 +529,10 @@ exynos_drm_wb_conn_create_restriction_property(struct drm_connector *connector)
 	prop = drm_property_create(connector->dev,
 				   DRM_MODE_PROP_IMMUTABLE | DRM_MODE_PROP_BLOB,
 				   "hw restrictions", 0);
-	if (!prop)
+	if (!prop) {
+		drm_property_blob_put(blob);
 		return -ENOMEM;
+	}
 
 	drm_object_attach_property(&connector->base, prop, blob->base.id);
 	wb->props.restriction = prop;
@@ -684,7 +686,7 @@ static int wb_init_resources(struct writeback_device *wb)
 	pdev = container_of(dev, struct platform_device, dev);
 
 	i = of_property_match_string(np, "reg-names", "dma");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		pr_err("failed to get dma resource\n");
 		return -EINVAL;
 	}
@@ -696,25 +698,33 @@ static int wb_init_resources(struct writeback_device *wb)
 	dpp_regs_desc_init(wb->regs.dma_base_regs, res.start, "dma", REGS_DMA, wb->id);
 
 	wb->odma_irq = of_irq_get_byname(np, "dma");
+	if (wb->odma_irq < 0) {
+		pr_err("failed to get DPU DMA irq: %d\n", wb->odma_irq);
+		ret = wb->odma_irq;
+		goto err_unmap;
+	}
 	pr_info("dma irq no = %d\n", wb->odma_irq);
 	ret = devm_request_irq(dev, wb->odma_irq, odma_irq_handler, 0,
 			pdev->name, wb);
 	if (ret) {
 		pr_err("failed to install DPU DMA irq\n");
-		return -EINVAL;
+		ret = -EINVAL;
+		goto err_unmap;
 	}
 	disable_irq(wb->odma_irq);
 
 	if (test_bit(DPP_ATTR_DPP, &wb->attr)) {
 		i = of_property_match_string(np, "reg-names", "dpp");
-		if (of_address_to_resource(np, i, &res)) {
+		if (i < 0 || of_address_to_resource(np, i, &res)) {
 			pr_err("failed to get dpp resource\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		wb->regs.dpp_base_regs = ioremap(res.start, resource_size(&res));
 		if (!wb->regs.dpp_base_regs) {
 			pr_err("failed to remap DPP SFR region\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		dpp_regs_desc_init(wb->regs.dpp_base_regs, res.start, "dpp", REGS_DPP,
 				wb->id);
@@ -722,6 +732,17 @@ static int wb_init_resources(struct writeback_device *wb)
 
 	pr_debug("%s -\n", __func__);
 
+	return ret;
+
+err_unmap:
+	if (wb->regs.dpp_base_regs) {
+		iounmap(wb->regs.dpp_base_regs);
+		wb->regs.dpp_base_regs = NULL;
+	}
+	if (wb->regs.dma_base_regs) {
+		iounmap(wb->regs.dma_base_regs);
+		wb->regs.dma_base_regs = NULL;
+	}
 	return ret;
 }
 

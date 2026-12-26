@@ -1243,7 +1243,7 @@ int exynos_panel_set_brightness(struct exynos_panel *exynos_panel, u16 br)
 {
 	u16 brightness;
 
-	if (exynos_panel->current_mode->exynos_mode.is_lp_mode) {
+	if (exynos_panel->current_mode && exynos_panel->current_mode->exynos_mode.is_lp_mode) {
 		const struct exynos_panel_funcs *funcs;
 
 		funcs = exynos_panel->desc->exynos_panel_func;
@@ -1435,9 +1435,9 @@ static ssize_t gamma_store(struct device *dev, struct device_attribute *attr,
 	const struct mipi_dsi_device *dsi = to_mipi_dsi_device(dev);
 	struct exynos_panel *ctx = mipi_dsi_get_drvdata(dsi);
 	const struct exynos_panel_funcs *funcs;
-	size_t len, ret;
+	ssize_t len, ret;
 	char *input_buf;
-	const char *out_buf;
+	const char *out_buf = NULL;
 
 	if (!is_panel_active(ctx))
 		return -EPERM;
@@ -2416,7 +2416,8 @@ static int exynos_panel_get_lp_mode(struct exynos_drm_connector *exynos_conn,
 	const struct drm_connector_state *conn_state = &exynos_state->base;
 	const struct drm_crtc_state *crtc_state = conn_state->crtc ? conn_state->crtc->state : NULL;
 	struct exynos_panel *ctx = exynos_connector_to_panel(exynos_conn);
-	struct drm_property_blob *blob = ctx->lp_mode_blob;
+	struct drm_property_blob *blob;
+	struct drm_property_blob *old_blob;
 	const struct exynos_panel_mode *cur_mode;
 	struct drm_mode_modeinfo umode;
 
@@ -2428,14 +2429,20 @@ static int exynos_panel_get_lp_mode(struct exynos_drm_connector *exynos_conn,
 	if (unlikely(!ctx->desc->lp_mode))
 		return -EINVAL;
 
+	mutex_lock(&ctx->mode_lock);
+	blob = ctx->lp_mode_blob;
 	if (blob) {
 		if (!cur_mode || is_umode_lp_compatible(cur_mode, blob->data)) {
 			dev_dbg(ctx->dev, "%s: returning existing lp mode blob\n", __func__);
 			*val = blob->base.id;
+			mutex_unlock(&ctx->mode_lock);
 			return 0;
 		}
 		ctx->lp_mode_blob = NULL;
+		mutex_unlock(&ctx->mode_lock);
 		drm_property_blob_put(blob);
+	} else {
+		mutex_unlock(&ctx->mode_lock);
 	}
 
 	/* when mode count is 0, assume driver is only providing single LP mode */
@@ -2468,8 +2475,13 @@ static int exynos_panel_get_lp_mode(struct exynos_drm_connector *exynos_conn,
 	if (IS_ERR(blob))
 		return PTR_ERR(blob);
 
+	mutex_lock(&ctx->mode_lock);
+	old_blob = ctx->lp_mode_blob;
 	ctx->lp_mode_blob = blob;
 	*val = blob->base.id;
+	mutex_unlock(&ctx->mode_lock);
+	if (old_blob)
+		drm_property_blob_put(old_blob);
 
 	return 0;
 }
@@ -2654,7 +2666,7 @@ static void exynos_panel_pre_commit_properties(
 		(MIPI_CMD_SYNC_LHBM | MIPI_CMD_SYNC_GHBM | MIPI_CMD_SYNC_BL);
 
 	if ((conn_state->pending_update_flags & normal_feat_flags) &&
-		ctx->current_mode->exynos_mode.is_lp_mode) {
+		ctx->current_mode && ctx->current_mode->exynos_mode.is_lp_mode) {
 		dev_warn(ctx->dev,
 			 "%s: skip LHBM/GHBM updates during lp mode, pending_update_flags(0x%x)\n",
 			 __func__, conn_state->pending_update_flags);
@@ -2667,8 +2679,10 @@ static void exynos_panel_pre_commit_properties(
 		if (conn_state->mipi_sync & MIPI_CMD_SYNC_LHBM)
 			exynos_panel_lhbm_on_delay_frames(conn_state->base.crtc, ctx);
 
-		exynos_panel_check_mipi_sync_timing(conn_state->base.crtc,
-						    ctx->current_mode, ctx->current_mode, ctx);
+		if (ctx->current_mode)
+			exynos_panel_check_mipi_sync_timing(conn_state->base.crtc,
+							    ctx->current_mode, ctx->current_mode,
+							    ctx);
 
 		exynos_dsi_dcs_write_buffer_force_batch_begin(dsi);
 	}
@@ -2858,12 +2872,17 @@ static void exynos_drm_connector_attach_touch(struct exynos_panel *ctx,
 		return;
 	}
 
-	bridge = of_drm_find_bridge(ctx->touch_dev);
-	if (!bridge || bridge->dev)
+	bridge = of_drm_find_and_get_bridge(ctx->touch_dev);
+	if (!bridge)
 		return;
+	if (bridge->dev) {
+		drm_bridge_put(bridge);
+		return;
+	}
 
 	drm_bridge_attach(encoder, bridge, ctx->bridge, 0);
 	dev_info(ctx->dev, "attach bridge %p to encoder %p\n", bridge, encoder);
+	drm_bridge_put(bridge);
 }
 
 /*
@@ -3185,9 +3204,10 @@ static ssize_t exynos_panel_parse_byte_buf(char *input_str, size_t input_len,
 					   const char **out_buf)
 {
 	size_t len = (input_len + 1) / 2;
-	size_t rc;
+	ssize_t rc;
 	char *out;
 
+	*out_buf = NULL;
 	out = kzalloc(len, GFP_KERNEL);
 	if (!out)
 		return -ENOMEM;
@@ -3557,8 +3577,8 @@ static ssize_t local_hbm_mode_store(struct device *dev,
 	}
 
 	if (crtc && !drm_crtc_vblank_get(crtc)) {
-		struct drm_vblank_crtc vblank = crtc->dev->vblank[crtc->index];
-		u32 delay_us = vblank.framedur_ns / 2000;
+		int framedur_ns = READ_ONCE(crtc->dev->vblank[crtc->index].framedur_ns);
+		u32 delay_us = framedur_ns > 0 ? framedur_ns / 2000 : 0;
 
 		drm_crtc_wait_one_vblank(crtc);
 		drm_crtc_vblank_put(crtc);
@@ -4260,28 +4280,34 @@ static int exynos_panel_bridge_atomic_check(struct drm_bridge *bridge,
 					    struct drm_connector_state *conn_state)
 {
 	struct exynos_panel *ctx = bridge_to_exynos_panel(bridge);
-	struct drm_atomic_commit *state = new_crtc_state->state;
+	struct drm_atomic_commit *state;
 	struct exynos_drm_connector_state *exynos_conn_state =
 						to_exynos_connector_state(conn_state);
-	const struct drm_display_mode *current_mode = &ctx->current_mode->mode;
+	const struct drm_display_mode *current_mode;
 	const struct exynos_panel_funcs *funcs = ctx->desc->exynos_panel_func;
 	int ret;
 
 	if (unlikely(!new_crtc_state))
 		return 0;
 
-	if (unlikely(!current_mode)) {
+	state = new_crtc_state->state;
+	if (unlikely(!ctx->current_mode)) {
 		dev_warn(ctx->dev, "%s: failed to get current mode, skip mode check\n", __func__);
 	} else {
 		struct drm_display_mode *target_mode = &new_crtc_state->adjusted_mode;
-		int current_vrefresh = drm_mode_vrefresh(current_mode);
-		int target_vrefresh = drm_mode_vrefresh(target_mode);
-		int current_bts_fps = exynos_drm_mode_bts_fps(current_mode,
-			ctx->current_mode->exynos_mode.min_bts_fps);
-		int target_bts_fps = exynos_drm_mode_bts_fps(target_mode,
-			exynos_conn_state->exynos_mode.min_bts_fps);
+		int current_vrefresh;
+		int target_vrefresh;
+		int current_bts_fps;
+		int target_bts_fps;
+		int clock = new_crtc_state->adjusted_mode.clock;
 
-		int clock;
+		current_mode = &ctx->current_mode->mode;
+		current_vrefresh = drm_mode_vrefresh(current_mode);
+		target_vrefresh = drm_mode_vrefresh(target_mode);
+		current_bts_fps = exynos_drm_mode_bts_fps(current_mode,
+			ctx->current_mode->exynos_mode.min_bts_fps);
+		target_bts_fps = exynos_drm_mode_bts_fps(target_mode,
+			exynos_conn_state->exynos_mode.min_bts_fps);
 
 		if (current_mode->hdisplay != target_mode->hdisplay &&
 		    current_mode->vdisplay != target_mode->vdisplay) {
@@ -5228,12 +5254,17 @@ static void exynos_panel_normal_mode_work(struct work_struct *work)
 {
 	struct exynos_panel *ctx = container_of(work, struct exynos_panel, normal_mode_work.work);
 
+	if (!is_panel_active(ctx))
+		return;
+
 	dev_info(ctx->dev, "%s\n", __func__);
 	mutex_lock(&ctx->mode_lock);
-	ctx->desc->exynos_panel_func->run_normal_mode_work(ctx);
+	if (is_panel_active(ctx))
+		ctx->desc->exynos_panel_func->run_normal_mode_work(ctx);
 	mutex_unlock(&ctx->mode_lock);
-	schedule_delayed_work(&ctx->normal_mode_work,
-			      msecs_to_jiffies(ctx->normal_mode_work_delay_ms));
+	if (is_panel_active(ctx))
+		schedule_delayed_work(&ctx->normal_mode_work,
+				      msecs_to_jiffies(ctx->normal_mode_work_delay_ms));
 }
 
 static void hbm_data_init(struct exynos_panel *ctx)
@@ -5893,10 +5924,44 @@ EXPORT_SYMBOL_GPL(exynos_panel_probe);
 void exynos_panel_remove(struct mipi_dsi_device *dsi)
 {
 	struct exynos_panel *ctx = mipi_dsi_get_drvdata(dsi);
+	struct drm_property_blob *lp_blob;
 
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
 
+	if (ctx->normal_mode_work_delay_ms)
+		cancel_delayed_work_sync(&ctx->normal_mode_work);
+	cancel_delayed_work_sync(&ctx->idle_work);
+
+	if (ctx->hbm.wq) {
+		cancel_delayed_work_sync(&ctx->hbm.local_hbm.timeout_work);
+		destroy_workqueue(ctx->hbm.wq);
+		ctx->hbm.wq = NULL;
+	}
+	if (!IS_ERR_OR_NULL(ctx->hbm.local_hbm.thread)) {
+		kthread_flush_worker(&ctx->hbm.local_hbm.worker);
+		kthread_stop(ctx->hbm.local_hbm.thread);
+		ctx->hbm.local_hbm.thread = NULL;
+	}
+
+	cancel_work_sync(&ctx->notify_panel_mode_changed.work);
+	cancel_work_sync(&ctx->notify_brightness_changed_work);
+	if (ctx->notify_panel_mode_changed.ws) {
+		wakeup_source_unregister(ctx->notify_panel_mode_changed.ws);
+		ctx->notify_panel_mode_changed.ws = NULL;
+	}
+
+	mutex_lock(&ctx->mode_lock);
+	lp_blob = ctx->lp_mode_blob;
+	ctx->lp_mode_blob = NULL;
+	mutex_unlock(&ctx->mode_lock);
+	if (lp_blob)
+		drm_property_blob_put(lp_blob);
+
+	of_node_put(ctx->touch_dev);
+	ctx->touch_dev = NULL;
+
+	sysfs_remove_files(&dsi->dev.kobj, panel_attrs);
 	sysfs_remove_groups(&ctx->bl->dev.kobj, bl_device_groups);
 	sysfs_remove_file(&ctx->bl->dev.kobj, &dev_attr_cabc_mode.attr);
 	sysfs_remove_file(&ctx->bl->dev.kobj, &dev_attr_acl_mode.attr);

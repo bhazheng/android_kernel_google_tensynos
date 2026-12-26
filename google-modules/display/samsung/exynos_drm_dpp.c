@@ -1380,7 +1380,7 @@ static int dpp_init_resources(struct dpp_device *dpp)
 	pdev = container_of(dev, struct platform_device, dev);
 
 	i = of_property_match_string(np, "reg-names", "dma");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		dpp_err(dpp, "failed to get dma resource\n");
 		return -EINVAL;
 	}
@@ -1393,38 +1393,52 @@ static int dpp_init_resources(struct dpp_device *dpp)
 
 #ifdef CONFIG_DRM_SAMSUNG_ENABLE_DEBUG_IRQS
 	dpp->dma_irq = of_irq_get_byname(np, "dma");
+	if (dpp->dma_irq < 0) {
+		dpp_err(dpp, "failed to get DPU DMA irq: %d\n", dpp->dma_irq);
+		ret = dpp->dma_irq;
+		goto err_unmap;
+	}
 	dpp_info(dpp, "dma irq no = %d\n", dpp->dma_irq);
 	ret = devm_request_irq(dev, dpp->dma_irq, dma_irq_handler, 0,
 			pdev->name, dpp);
 	if (ret) {
 		dpp_err(dpp, "failed to install DPU DMA irq\n");
-		return -EINVAL;
+		ret = -EINVAL;
+		goto err_unmap;
 	}
 	disable_irq(dpp->dma_irq);
 #endif
 
 	if (test_bit(DPP_ATTR_DPP, &dpp->attr)) {
 		i = of_property_match_string(np, "reg-names", "dpp");
-		if (of_address_to_resource(np, i, &res)) {
+		if (i < 0 || of_address_to_resource(np, i, &res)) {
 			dpp_err(dpp, "failed to get dpp resource\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		dpp->regs.dpp_base_regs = of_iomap(np, i);
 		if (!dpp->regs.dpp_base_regs) {
 			dpp_err(dpp, "failed to remap DPP SFR region\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		dpp_regs_desc_init(dpp->regs.dpp_base_regs, res.start, "dpp", REGS_DPP,
 				dpp->id);
 
 #ifdef CONFIG_DRM_SAMSUNG_ENABLE_DEBUG_IRQS
 		dpp->dpp_irq = of_irq_get_byname(np, "dpp");
+		if (dpp->dpp_irq < 0) {
+			dpp_err(dpp, "failed to get DPP irq: %d\n", dpp->dpp_irq);
+			ret = dpp->dpp_irq;
+			goto err_unmap;
+		}
 		dpp_info(dpp, "dpp irq no = %d\n", dpp->dpp_irq);
 		ret = devm_request_irq(dev, dpp->dpp_irq, dpp_irq_handler, 0,
 				pdev->name, dpp);
 		if (ret) {
 			dpp_err(dpp, "failed to install DPP irq\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		disable_irq(dpp->dpp_irq);
 #endif
@@ -1432,14 +1446,16 @@ static int dpp_init_resources(struct dpp_device *dpp)
 
 	if (test_bit(DPP_ATTR_SCL_COEF, &dpp->attr)) {
 		i = of_property_match_string(np, "reg-names", "scl_coef");
-		if (of_address_to_resource(np, i, &res)) {
+		if (i < 0 || of_address_to_resource(np, i, &res)) {
 			dpp_err(dpp, "failed to get scl_coef resource\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		dpp->regs.scl_coef_base_regs = of_iomap(np, i);
 		if (!dpp->regs.scl_coef_base_regs) {
 			dpp_err(dpp, "failed to remap SCL COEF SFR region\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		dpp_regs_desc_init(dpp->regs.scl_coef_base_regs, res.start, "scl_coef", REGS_SCL_COEF,
 				dpp->id);
@@ -1447,14 +1463,16 @@ static int dpp_init_resources(struct dpp_device *dpp)
 
 	if (test_bit(DPP_ATTR_SRAMC, &dpp->attr)) {
 		i = of_property_match_string(np, "reg-names", "sramc");
-		if (of_address_to_resource(np, i, &res)) {
+		if (i < 0 || of_address_to_resource(np, i, &res)) {
 			dpp_err(dpp, "failed to get sramc resource\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		dpp->regs.sramc_base_regs = of_iomap(np, i);
 		if (!dpp->regs.sramc_base_regs) {
 			dpp_err(dpp, "failed to remap SRAMC SFR region\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		dpp_regs_desc_init(dpp->regs.sramc_base_regs, res.start, "sramc", REGS_SRAMC,
 				dpp->id);
@@ -1463,34 +1481,67 @@ static int dpp_init_resources(struct dpp_device *dpp)
 	if (test_bit(DPP_ATTR_HDR, &dpp->attr) ||
 			test_bit(DPP_ATTR_HDR10_PLUS, &dpp->attr)) {
 		i = of_property_match_string(np, "reg-names", "hdr");
-		if (of_address_to_resource(np, i, &res)) {
+		if (i < 0 || of_address_to_resource(np, i, &res)) {
 			dpp_err(dpp, "failed to get hdr resource\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		dpp->regs.hdr_base_regs = of_iomap(np, i);
 		if (!dpp->regs.hdr_base_regs) {
 			dpp_err(dpp, "failed to remap HDR SFR region\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		hdr_regs_desc_init(dpp->regs.hdr_base_regs, res.start, "hdr", dpp->id);
 	}
 
 	if (test_bit(DPP_ATTR_HDR_COMM, &dpp->attr)) {
 		i = of_property_match_string(np, "reg-names", "hdr_comm");
-		if (of_address_to_resource(np, i, &res)) {
+		if (i < 0 || of_address_to_resource(np, i, &res)) {
 			dpp_err(dpp, "failed to get hdr comm resource\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		dpp->regs.hdr_comm_base_regs = of_iomap(np, i);
 		if (!dpp->regs.hdr_comm_base_regs) {
 			dpp_err(dpp, "failed to remap HDR COMM SFR region\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_unmap;
 		}
 		dpp_regs_desc_init(dpp->regs.hdr_comm_base_regs, res.start, "hdr_comm",
 				   REGS_HDR_COMM, dpp->id);
 	}
 	ret = __dpp_init_resources(dpp);
+	if (ret)
+		goto err_unmap;
 
+	return ret;
+
+err_unmap:
+	if (dpp->regs.hdr_comm_base_regs) {
+		iounmap(dpp->regs.hdr_comm_base_regs);
+		dpp->regs.hdr_comm_base_regs = NULL;
+	}
+	if (dpp->regs.hdr_base_regs) {
+		iounmap(dpp->regs.hdr_base_regs);
+		dpp->regs.hdr_base_regs = NULL;
+	}
+	if (dpp->regs.sramc_base_regs) {
+		iounmap(dpp->regs.sramc_base_regs);
+		dpp->regs.sramc_base_regs = NULL;
+	}
+	if (dpp->regs.scl_coef_base_regs) {
+		iounmap(dpp->regs.scl_coef_base_regs);
+		dpp->regs.scl_coef_base_regs = NULL;
+	}
+	if (dpp->regs.dpp_base_regs) {
+		iounmap(dpp->regs.dpp_base_regs);
+		dpp->regs.dpp_base_regs = NULL;
+	}
+	if (dpp->regs.dma_base_regs) {
+		iounmap(dpp->regs.dma_base_regs);
+		dpp->regs.dma_base_regs = NULL;
+	}
 	return ret;
 }
 
@@ -1529,6 +1580,8 @@ struct exynos_dma *exynos_cgc_dma_register(struct decon_device *decon)
 	ret = of_property_read_u32(np, "cgc-dma,id", &dma->id);
 	if (ret < 0) {
 		pr_err("failed to get cgc-dma id\n");
+		iounmap(dma->regs);
+		dma->regs = NULL;
 		return NULL;
 	}
 
@@ -1537,10 +1590,18 @@ struct exynos_dma *exynos_cgc_dma_register(struct decon_device *decon)
 	spin_lock_init(&dma->dma_slock);
 #ifdef CONFIG_DRM_SAMSUNG_ENABLE_DEBUG_IRQS
 	dma->dma_irq = of_irq_get_byname(np, "cgc-dma");
+	if (dma->dma_irq < 0) {
+		pr_err("failed to get CGC DMA irq: %d\n", dma->dma_irq);
+		iounmap(dma->regs);
+		dma->regs = NULL;
+		return NULL;
+	}
 	ret = devm_request_irq(dev, dma->dma_irq, cgc_irq_handler, 0,
 			pdev->name, decon);
 	if (ret) {
 		pr_err("failed to install CGC DMA irq\n");
+		iounmap(dma->regs);
+		dma->regs = NULL;
 		return NULL;
 	}
 #endif

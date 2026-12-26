@@ -1535,7 +1535,7 @@ struct exynos_dqe *exynos_dqe_register(struct decon_device *decon)
 
 	dqe->regs = of_iomap(np, i);
 
-	if (IS_ERR(dqe->regs)) {
+	if (!dqe->regs) {
 		pr_err("failed to remap dqe registers\n");
 		return NULL;
 	}
@@ -1544,17 +1544,22 @@ struct exynos_dqe *exynos_dqe_register(struct decon_device *decon)
 	dqe_regs_desc_init(dqe->regs, res.start, "dqe", dqe_version, decon->id);
 
 	i = of_property_match_string(np, "reg-names", "dqe-cgc");
-	if (i < 0)
+	if (i < 0) {
 		pr_debug("dqe-cgc is not supported\n");
+	} else {
+		if (of_address_to_resource(np, i, &res)) {
+			pr_err("failed to get dqe cgc resource\n");
+			goto err_unmap;
+		}
 
-	if (i >= 0 && of_address_to_resource(np, i, &res)) {
-		pr_err("failed to get dqe cgc resource\n");
-		return NULL;
+		dqe->cgc_regs = of_iomap(np, i);
+		if (!dqe->cgc_regs) {
+			pr_err("failed to remap dqe cgc registers\n");
+			goto err_unmap;
+		}
+
+		dqe_cgc_regs_desc_init(dqe->cgc_regs, res.start, "dqe-cgc", dqe_version, decon->id);
 	}
-
-	dqe->cgc_regs = of_iomap(np, i);
-
-	dqe_cgc_regs_desc_init(dqe->cgc_regs, res.start, "dqe-cgc", dqe_version, decon->id);
 
 	dqe->funcs = &dqe_funcs;
 	dqe->initialized = false;
@@ -1565,18 +1570,22 @@ struct exynos_dqe *exynos_dqe_register(struct decon_device *decon)
 	/* the class keeps this pointer, so it must outlive the probe */
 	dqe_name = devm_kasprintf(dev, GFP_KERNEL, "dqe%u", decon->id);
 	if (!dqe_name)
-		return NULL;
+		goto err_unmap;
 	dqe->dqe_class = class_create(dqe_name);
 	if (IS_ERR(dqe->dqe_class)) {
 		pr_err("failed to create dqe class\n");
-		return NULL;
+		dqe->dqe_class = NULL;
+		goto err_unmap;
 	}
 
 	dqe->dqe_class->dev_groups = atc_groups;
 	dqe->dev = device_create(dqe->dqe_class, dev, 0, dqe, "atc");
 	if (IS_ERR(dqe->dev)) {
 		pr_err("failed to create to atc sysfs device\n");
-		return NULL;
+		class_destroy(dqe->dqe_class);
+		dqe->dqe_class = NULL;
+		dqe->dev = NULL;
+		goto err_unmap;
 	}
 
 	set_default_atc_config(&dqe->force_atc_config);
@@ -1587,4 +1596,13 @@ struct exynos_dqe *exynos_dqe_register(struct decon_device *decon)
 	dma_coerce_mask_and_coherent(dqe->dev, DMA_BIT_MASK(64));
 
 	return dqe;
+
+err_unmap:
+	if (dqe->cgc_regs) {
+		iounmap(dqe->cgc_regs);
+		dqe->cgc_regs = NULL;
+	}
+	iounmap(dqe->regs);
+	dqe->regs = NULL;
+	return NULL;
 }
