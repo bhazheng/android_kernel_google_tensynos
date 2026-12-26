@@ -297,15 +297,17 @@ int dwc3_otg_phy_enable(struct otg_fsm *fsm, int owner, bool on)
 		      dotg->combo_phy_control, dotg->usb2_phy_control,
 		      owner, on);
 
-	if (owner > 1)
+	if (owner < 0 || owner > 1) {
+		ret = -EINVAL;
 		goto out;
+	}
 
 	owner_bit = (1 << owner);
 
-	/* To initialize dwc3_core, it always set DEVICE role */
-	exynos->dwc->current_dr_role = DWC3_GCTL_PRTCAP_DEVICE;
-
 	if (on) {
+		/* To initialize dwc3_core, it always set DEVICE role */
+		exynos->dwc->current_dr_role = DWC3_GCTL_PRTCAP_DEVICE;
+
 		if (dotg->combo_phy_control && dotg->usb2_phy_control) {
 			dotg->combo_phy_control |= owner_bit;
 			dotg->usb2_phy_control |= owner_bit;
@@ -324,7 +326,10 @@ int dwc3_otg_phy_enable(struct otg_fsm *fsm, int owner, bool on)
 			ret = pm_runtime_get_sync(dev);
 			if (ret < 0) {
 				dev_err(dev, "failed to resume exynos device\n");
-				goto err;
+				pm_runtime_put_noidle(dev);
+				if (dotg->pm_qos_int_val)
+					exynos_pm_qos_update_request(&dotg->pm_qos_int_req, 0);
+				goto out;
 			}
 
 			exynos_usbdrd_phy_tune(dwc->usb2_generic_phy[0],

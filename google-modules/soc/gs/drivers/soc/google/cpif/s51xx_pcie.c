@@ -68,6 +68,11 @@ inline int s51xx_pcie_send_doorbell_int(struct pci_dev *pdev, int int_num)
 		return -EAGAIN;
 	}
 
+	if (!s51xx_pcie->doorbell_addr) {
+		mif_err_limited("Can't send Interrupt(doorbell_addr is NULL)!!!\n");
+		return -ENODEV;
+	}
+
 	if (exynos_pcie_rc_get_cpl_timeout_state(s51xx_pcie->pcie_channel_num)) {
 		mif_err_limited("Can't send Interrupt(cto_retry_cnt: %d)!!!\n",
 				mc->pcie_cto_retry_cnt);
@@ -253,14 +258,6 @@ void s51xx_pcie_restore_state(struct pci_dev *pdev, bool boot_on)
 	/* DBG: print out EP config values after restore_state */
 	s51xx_pcie_chk_ep_conf(pdev);
 
-	if (boot_on) {
-		/* Disable L1.2 after PCIe power on when booting */
-		s51xx_pcie_l1ss_ctrl(0, s51xx_pcie->pcie_channel_num);
-	} else {
-		/* Enable L1.2 after PCIe power on */
-		s51xx_pcie_l1ss_ctrl(1, s51xx_pcie->pcie_channel_num);
-	}
-
 	/* BAR0 value correction  */
 	pci_read_config_dword(pdev, PCI_BASE_ADDRESS_0, &val);
 	dev_dbg(&pdev->dev, "restored:PCI_BASE_ADDRESS_0 = %#x\n", val);
@@ -272,8 +269,13 @@ void s51xx_pcie_restore_state(struct pci_dev *pdev, bool boot_on)
 		s51xx_pcie_chk_ep_conf(pdev);
 	}
 
-	/* Enable L1.2 after PCIe power on */
-	s51xx_pcie_l1ss_ctrl(1, s51xx_pcie->pcie_channel_num);
+	if (boot_on) {
+		/* Disable L1.2 after PCIe power on when booting */
+		s51xx_pcie_l1ss_ctrl(0, s51xx_pcie->pcie_channel_num);
+	} else {
+		/* Enable L1.2 after PCIe power on */
+		s51xx_pcie_l1ss_ctrl(1, s51xx_pcie->pcie_channel_num);
+	}
 
 	s51xx_pcie->link_status = 1;
 	/* pci_pme_active(s51xx_pcie.s51xx_pdev, 1); */
@@ -410,16 +412,20 @@ static int s51xx_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *en
 			db_addr, val, (unsigned int)s51xx_pcie->dbaddr_offset);
 
 	mif_info("Disable BAR resources.\n");
-	for (i = 0; i < 6; i++) {
-		pdev->resource[i].start = 0x0;
-		pdev->resource[i].end = 0x0;
+	for (i = 0; i < PCI_STD_NUM_BARS; i++) {
+		struct resource *res = &pdev->resource[i];
+
+		if (!res->flags || !resource_size(res))
+			continue;
 		if (pci_assign_resource(pdev, i))
 			pr_warn("%s: failed to assign pci resource (i=%d)\n", __func__, i);
+		if (res->flags & IORESOURCE_MEM_64)
+			i++;
 	}
 
 	/* EP BAR setup: BAR0 (4kB) */
 	pdev->resource[0].start = val;
-	pdev->resource[0].end = val + SZ_4K;
+	pdev->resource[0].end = val + SZ_4K - 1;
 	if (pci_assign_resource(pdev, 0))
 		pr_warn("%s: failed to assign EP BAR0 pci resource\n", __func__);
 
@@ -443,8 +449,12 @@ static int s51xx_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *en
 		s51xx_pcie->doorbell_addr, (unsigned long)s51xx_pcie->dbaddr_base,
 					(unsigned long)s51xx_pcie->dbaddr_offset);
 
-	if (s51xx_pcie->doorbell_addr == NULL)
+	if (s51xx_pcie->doorbell_addr == NULL) {
 		mif_err("Can't ioremap doorbell address!!!\n");
+		return -ENOMEM;
+	}
+
+	pci_set_drvdata(pdev, s51xx_pcie);
 
 	mif_info("Register PCIE notification LINKDOWN, CPL_TIMEOUT and LINKDOWN_RECOVERY_FAIL events...\n");
 	s51xx_pcie->pcie_event.events =
@@ -458,11 +468,12 @@ static int s51xx_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *en
 	ret = pci_enable_device(pdev);
 	if (ret < 0) {
 		mif_err("pci_enable_device() failed, rc:%d\n", ret);
+		exynos_pcie_deregister_event(&s51xx_pcie->pcie_event);
+		pci_set_drvdata(pdev, NULL);
+		return ret;
 	}
 
 	pci_set_master(pdev);
-
-	pci_set_drvdata(pdev, s51xx_pcie);
 
 	return 0;
 }
@@ -507,10 +518,18 @@ static void s51xx_pcie_remove(struct pci_dev *pdev)
 
 	mif_err("s51xx PCIe Remove!!!\n");
 
+	if (!s51xx_pcie)
+		return;
+
+	exynos_pcie_deregister_event(&s51xx_pcie->pcie_event);
+
 	if (s51xx_pcie->pci_saved_configs)
 		kfree(s51xx_pcie->pci_saved_configs);
 
-	pci_release_regions(pdev);
+	if (pci_is_enabled(pdev))
+		pci_disable_device(pdev);
+
+	pci_set_drvdata(pdev, NULL);
 }
 
 /* For Test */

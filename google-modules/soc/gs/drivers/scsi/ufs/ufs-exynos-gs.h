@@ -114,6 +114,10 @@ struct exynos_ufs {
 	spinlock_t dbg_lock;
 	int under_dump;
 
+	/* serialize updates to HCI_UTRL_NEXUS_TYPE */
+	spinlock_t nexus_lock;
+	u32 utrl_nexus_type;
+
 	/* Support system power mode */
 	int idle_ip_index;
 

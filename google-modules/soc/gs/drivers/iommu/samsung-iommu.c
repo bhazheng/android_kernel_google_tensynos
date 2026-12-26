@@ -8,6 +8,7 @@
 #include <linux/err.h>
 #include <linux/kmemleak.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of_iommu.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
@@ -73,6 +74,7 @@ static const unsigned int sysmmu_reg_set[MAX_SET_IDX][MAX_REG_IDX] = {
 static struct iommu_ops samsung_sysmmu_ops;
 static struct platform_driver samsung_sysmmu_driver;
 
+static DEFINE_MUTEX(sysmmu_global_init_lock);
 static bool sysmmu_global_init_done;
 static struct device sync_dev;
 static struct kmem_cache *flpt_cache, *slpt_cache;
@@ -411,6 +413,7 @@ static int samsung_sysmmu_attach_dev(struct iommu_domain *dom,
 	struct sysmmu_groupdata *groupdata;
 	struct sysmmu_drvdata *drvdata;
 	struct iommu_group *group = dev->iommu_group;
+	struct iommu_group *old_group;
 	unsigned long flags;
 	phys_addr_t page_table;
 	int i, ret = -EINVAL;
@@ -425,6 +428,7 @@ static int samsung_sysmmu_attach_dev(struct iommu_domain *dom,
 		return -EBUSY;
 	}
 
+	old_group = domain->group;
 	domain->group = group;
 	groupdata = iommu_group_get_iommudata(group);
 	page_table = virt_to_phys(domain->page_table);
@@ -474,6 +478,7 @@ err_drvdata_add:
 		samsung_sysmmu_detach_drvdata(drvdata);
 	}
 	spin_unlock_irqrestore(&groupdata->sysmmu_list_lock[0], flags);
+	domain->group = old_group;
 
 	return ret;
 }
@@ -986,7 +991,7 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
 			return -ENOMEM;
 		}
 		dev_iommu_priv_set(dev, client);
-		devres_add(&sysmmu->dev, client);
+		devres_add(dev, client);
 	}
 
 	client = (struct sysmmu_clientdata *) dev_iommu_priv_get(dev);
@@ -1088,16 +1093,21 @@ static int samsung_sysmmu_set_dev_pasid(struct iommu_domain *dom, struct device 
 	for (i = 0; i < (int)client->sysmmu_count; i++) {
 		drvdata = client->sysmmus[i];
 		spin_lock(&drvdata->lock);
-		if (drvdata->attached_count[vid]++ == 0) {
+		if (drvdata->attached_count[vid] == 0) {
+			drvdata->attached_count[vid] = 1;
 			list_add(&drvdata->list[vid], &groupdata->sysmmu_list[vid]);
 			drvdata->pgtable[vid] = page_table;
-			drvdata->domain = domain;
 
 			if (pm_runtime_active(drvdata->dev))
 				__sysmmu_enable_vid(drvdata, vid);
 		} else if (drvdata->pgtable[vid] != page_table) {
 			dev_err(dev, "%s vid %u is already attached to other domain\n",
 				dev_name(drvdata->dev), vid);
+			spin_unlock(&drvdata->lock);
+			ret = -EBUSY;
+			goto err_pasid_add;
+		} else {
+			drvdata->attached_count[vid]++;
 		}
 		spin_unlock(&drvdata->lock);
 	}
@@ -1110,6 +1120,27 @@ static int samsung_sysmmu_set_dev_pasid(struct iommu_domain *dom, struct device 
 group_put:
 	iommu_group_put(group);
 	return ret;
+
+err_pasid_add:
+	while (i-- > 0) {
+		drvdata = client->sysmmus[i];
+		spin_lock(&drvdata->lock);
+		if (drvdata->attached_count[vid] && --drvdata->attached_count[vid] == 0) {
+			list_del(&drvdata->list[vid]);
+			drvdata->pgtable[vid] = 0;
+			if (pm_runtime_active(drvdata->dev))
+				__sysmmu_disable_vid(drvdata, vid);
+		}
+		spin_unlock(&drvdata->lock);
+	}
+	spin_unlock_irqrestore(&groupdata->sysmmu_list_lock[vid], flags);
+
+	vid_map = groupdata->vid_map;
+	do {
+		map = vid_map;
+		cpu_relax();
+	} while ((vid_map = cmpxchg(&groupdata->vid_map, map, map & ~BIT(vid))) != map);
+	goto group_put;
 }
 
 static void samsung_sysmmu_remove_dev_pasid(struct device *dev, ioasid_t pasid,
@@ -1143,10 +1174,9 @@ static void samsung_sysmmu_remove_dev_pasid(struct device *dev, ioasid_t pasid,
 		if (!drvdata->has_vcr)
 			continue;
 		spin_lock(&drvdata->lock);
-		if (--drvdata->attached_count[vid] == 0) {
+		if (drvdata->attached_count[vid] && --drvdata->attached_count[vid] == 0) {
 			list_del(&drvdata->list[vid]);
 			drvdata->pgtable[vid] = 0;
-			drvdata->domain = NULL;
 			if (pm_runtime_active(drvdata->dev))
 				__sysmmu_disable_vid(drvdata, vid);
 		}
@@ -1523,13 +1553,16 @@ static int samsung_sysmmu_device_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	mutex_lock(&sysmmu_global_init_lock);
 	if (!sysmmu_global_init_done) {
 		ret = samsung_sysmmu_init_global();
 		if (ret) {
+			mutex_unlock(&sysmmu_global_init_lock);
 			dev_err(dev, "failed to initialize global data\n");
 			return ret;
 		}
 	}
+	mutex_unlock(&sysmmu_global_init_lock);
 
 	ret = iommu_device_sysfs_add(&data->iommu, data->dev,
 				     NULL, dev_name(dev));
