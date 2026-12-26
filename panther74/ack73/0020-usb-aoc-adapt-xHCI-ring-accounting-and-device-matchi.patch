@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 20/38] usb: aoc: adapt xHCI ring accounting and device
  matching
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: usb: aoc: adapt xHCI ring accounting and device matching.
+
+Modified paths: google-modules/aoc/usb/aoc_usb_dev.c, google-modules/aoc/usb/xhci_hooks_impl_whi.c.
+
+
 
 diff --git a/google-modules/aoc/usb/aoc_usb_dev.c b/google-modules/aoc/usb/aoc_usb_dev.c
 index 692335498409eb980a10f0596fe0a4c30c7f1a34..8d084c4bc44242c8930336012b0eee209d4f2e77 100644

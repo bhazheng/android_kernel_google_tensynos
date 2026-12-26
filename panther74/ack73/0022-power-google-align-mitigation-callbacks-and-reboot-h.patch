@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 22/38] power: google: align mitigation callbacks and reboot
  helpers
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: power: google: align mitigation callbacks and reboot helpers.
+
+Modified paths: google-modules/power/mitigation/bcl.h, google-modules/power/mitigation/google_bcl_core.c, google-modules/power/mitigation/google_bcl_data_logging.c, and 2 more files.
+
+
 
 diff --git a/google-modules/power/mitigation/bcl.h b/google-modules/power/mitigation/bcl.h
 index 6276cd9..510c882 100644

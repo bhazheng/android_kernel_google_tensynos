@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 16/38] media: port MFC queues, controls and video interfaces
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: media: port MFC queues, controls and video interfaces.
+
+Modified paths: google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc.c, google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core.c, google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc_core_ops.c, and 10 more files.
+
+
 
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc.c b/google-modules/soc/gs/drivers/media/platform/exynos/mfc/mfc.c
 index 02f61b3..42cc463 100644

@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 26/38] gpu: mali: adapt Kbuild, memory mapping and Pixel SSCD
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: gpu: mali: adapt Kbuild, memory mapping and Pixel SSCD.
+
+Modified paths: google-modules/gpu/common/include/linux/version_compat_defs.h, google-modules/gpu/mali_kbase/Kbuild, google-modules/gpu/mali_kbase/backend/gpu/mali_kbase_irq_linux.c, and 17 more files.
+
+
 
 diff --git a/google-modules/gpu/common/include/linux/version_compat_defs.h b/google-modules/gpu/common/include/linux/version_compat_defs.h
 index 88e2840..e66617a 100644

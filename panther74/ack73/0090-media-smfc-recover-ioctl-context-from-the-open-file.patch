@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 18:56:09 +0700
 Subject: [PATCH] media: smfc: recover ioctl context from the open file
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: media: smfc: recover ioctl context from the open file.
+
+Modified paths: google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-v4l2-ioctls.c.
+
+
 
 diff --git a/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-v4l2-ioctls.c b/google-modules/soc/gs/drivers/media/platform/exynos/smfc/smfc-v4l2-ioctls.c
 index 64d6a46..7d239c6 100644

@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 35/38] wifi: bcmdhd: update timers, string handling and build
  paths
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: wifi: bcmdhd: update timers, string handling and build paths.
+
+Modified paths: google-modules/wlan/bcm4389/Kbuild, google-modules/wlan/bcm4389/bcmutils.c, google-modules/wlan/bcm4389/dhd_common.c, and 15 more files.
+
+
 
 diff --git a/google-modules/wlan/bcm4389/Kbuild b/google-modules/wlan/bcm4389/Kbuild
 index 29501b7..5d17a91 100644

@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 34/38] uwb: mcps802154: declare shared MAC callbacks and
  localize helpers
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: uwb: mcps802154: declare shared MAC callbacks and localize helpers.
+
+Modified paths: google-modules/uwb/qorvo/dw3000/mac/ca.c, google-modules/uwb/qorvo/dw3000/mac/fira_region.c, google-modules/uwb/qorvo/dw3000/mac/fira_round_hopping_sequence.c, and 8 more files.
+
+
 
 diff --git a/google-modules/uwb/qorvo/dw3000/mac/ca.c b/google-modules/uwb/qorvo/dw3000/mac/ca.c
 index 6c8301fddbf57f5f0f8b4510975bd8bfbee0e43b..b15719548e0937425681f93cdade3f61020d3bd5 100644

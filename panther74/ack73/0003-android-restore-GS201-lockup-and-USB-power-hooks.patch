@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 03/38] android: restore GS201 lockup and USB power hooks
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: android: restore GS201 lockup and USB power hooks.
+
+Modified paths: arch/arm64/kernel/debug-monitors.c, drivers/usb/core/driver.c, drivers/usb/host/xhci-ring.c, and 3 more files.
+
+
 
 diff --git a/arch/arm64/kernel/debug-monitors.c b/arch/arm64/kernel/debug-monitors.c
 index e271fbac5f82749479d85b859eed42bb06ac1276..94b299746c7a10456a32074492b6ae59d319994a 100644

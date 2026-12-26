@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 37/38] trusty: update driver interfaces for ACK 7.3
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: trusty: update driver interfaces for ACK 7.3.
+
+Modified paths: google-modules/trusty/drivers/trusty/trusty-ipc.c, google-modules/trusty/drivers/trusty/trusty-virtio.c.
+
+
 
 diff --git a/google-modules/trusty/drivers/trusty/trusty-ipc.c b/google-modules/trusty/drivers/trusty/trusty-ipc.c
 index 7dc0b7096c4d625d930c9567e80026bc2bc13852..cf9a7c2592118c2656254c082af80ccf119214ce 100644

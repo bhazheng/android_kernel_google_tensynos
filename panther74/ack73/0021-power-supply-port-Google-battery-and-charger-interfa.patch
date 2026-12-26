@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 21/38] power: supply: port Google battery and charger
  interfaces
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: power: supply: port Google battery and charger interfaces.
+
+Modified paths: google-modules/bms/google_battery.c, google-modules/bms/google_ccd.c, google-modules/bms/google_charger.c, and 18 more files.
+
+
 
 diff --git a/google-modules/bms/google_battery.c b/google-modules/bms/google_battery.c
 index b68d106..f426f22 100644

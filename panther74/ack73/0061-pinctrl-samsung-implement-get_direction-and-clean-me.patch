@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 08:00:00 +0700
 Subject: [PATCH 62/62] devfreq: memlat: clean dynamic OPPs on probe defer
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: devfreq: memlat: clean dynamic OPPs on probe defer.
+
+Modified paths: google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c.
+
+
 diff --git a/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c b/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c
 index 0958ccb..b1dd4c4 100644
 --- a/google-modules/soc/gs/drivers/devfreq/google/memlat-devfreq.c

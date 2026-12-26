@@ -1,6 +1,11 @@
 From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Subject: [PATCH 64/64] gs201: drop unused SPI controller-data cs-gpio, add GSA-safe pinctrl get_direction, fix s2mpg12-key alias
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: gs201: drop unused SPI controller-data cs-gpio, add GSA-safe pinctrl get_direction, fix s2mpg12-key alias.
+
+Modified paths: google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-cloudripper-ese.dtsi, google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-panther-audio.dtsi, google-modules/soc/gs/drivers/input/keyboard/s2mpg12-key.c, google-modules/soc/gs/drivers/pinctrl/gs/pinctrl-samsung.c.
+
+
 diff --git a/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-cloudripper-ese.dtsi b/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-cloudripper-ese.dtsi
 index a07a714..f58fcd4 100644
 --- a/google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-cloudripper-ese.dtsi

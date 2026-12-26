@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 28/38] edgetpu: update Janeiro thermal and driver interfaces
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: edgetpu: update Janeiro thermal and driver interfaces.
+
+Modified paths: google-modules/edgetpu/janeiro/drivers/edgetpu/edgetpu-core.c, google-modules/edgetpu/janeiro/drivers/edgetpu/edgetpu-dmabuf.c, google-modules/edgetpu/janeiro/drivers/edgetpu/edgetpu-domain-pool.c, google-modules/edgetpu/janeiro/drivers/edgetpu/mobile-thermal.c.
+
+
 
 diff --git a/google-modules/edgetpu/janeiro/drivers/edgetpu/edgetpu-core.c b/google-modules/edgetpu/janeiro/drivers/edgetpu/edgetpu-core.c
 index 26e1aa1..6095b53 100644

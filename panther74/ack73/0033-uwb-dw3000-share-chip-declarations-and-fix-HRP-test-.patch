@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 33/38] uwb: dw3000: share chip declarations and fix HRP test
  parameters
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: uwb: dw3000: share chip declarations and fix HRP test parameters.
+
+Modified paths: google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_chip_c0.c, google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_chip_d0.c, google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_chip_e0.c, and 7 more files.
+
+
 
 diff --git a/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_chip_c0.c b/google-modules/uwb/qorvo/dw3000/kernel/drivers/net/ieee802154/dw3000_chip_c0.c
 index 2401504029dd47b4968c954e919346e1bc70a0c0..5389896eb7b5ac11fd92bdadd28eac9bc6c394d7 100644

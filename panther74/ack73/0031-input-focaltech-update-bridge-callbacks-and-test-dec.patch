@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 31/38] input: focaltech: update bridge callbacks and test
  declarations
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: input: focaltech: update bridge callbacks and test declarations.
+
+Modified paths: google-modules/touch/common/goog_touch_interface.c, google-modules/touch/common/goog_touch_interface.h, google-modules/touch/common/heatmap.c, and 5 more files.
+
+
 
 diff --git a/google-modules/touch/common/goog_touch_interface.c b/google-modules/touch/common/goog_touch_interface.c
 index f51195f..b05c372 100644

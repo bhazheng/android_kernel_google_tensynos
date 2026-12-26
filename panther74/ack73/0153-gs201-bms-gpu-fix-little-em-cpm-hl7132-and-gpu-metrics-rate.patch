@@ -4,6 +4,10 @@ Date: Sat, 26 Dec 2026 02:11:42 +0700
 Subject: [PATCH] google-modules: gs201/bms/gpu: fix LITTLE CPU EM, CPM
  fcc_retries, HL7132 IRQ error path, and GPU metrics rate
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: google-modules: gs201/bms/gpu: fix LITTLE CPU EM, CPM fcc_retries, HL7132 IRQ error path, and GPU metrics rate.
+
+Modified paths: google-modules/bms/google_cpm.c, google-modules/bms/hl7132_charger.c, google-modules/gpu/mali_kbase/mali_kbase_config_defaults.h, google-modules/soc/gs/arch/arm64/boot/dts/google/gs201-cpu.dtsi.
+
 ---
  google-modules/bms/google_cpm.c                           | 2 ++
  google-modules/bms/hl7132_charger.c                       | 2 --

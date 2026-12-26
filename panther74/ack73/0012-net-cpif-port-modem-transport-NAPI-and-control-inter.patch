@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 12/38] net: cpif: port modem transport, NAPI and control
  interfaces
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: net: cpif: port modem transport, NAPI and control interfaces.
+
+Modified paths: google-modules/soc/gs/drivers/soc/google/cpif/bootdump_io_device.c, google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.c, google-modules/soc/gs/drivers/soc/google/cpif/cpif_tp_monitor.h, and 15 more files.
+
+
 
 diff --git a/google-modules/soc/gs/drivers/soc/google/cpif/bootdump_io_device.c b/google-modules/soc/gs/drivers/soc/google/cpif/bootdump_io_device.c
 index c2a4ba7..d3e296f 100644

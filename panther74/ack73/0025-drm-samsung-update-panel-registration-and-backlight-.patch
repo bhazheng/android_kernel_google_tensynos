@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 25/38] drm: samsung: update panel registration and backlight
  state
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: drm: samsung: update panel registration and backlight state.
+
+Modified paths: google-modules/display/samsung/panel/panel-boe-nt37290.c, google-modules/display/samsung/panel/panel-samsung-drv.c, google-modules/display/samsung/panel/panel-samsung-drv.h, and 5 more files.
+
+
 
 diff --git a/google-modules/display/samsung/panel/panel-boe-nt37290.c b/google-modules/display/samsung/panel/panel-boe-nt37290.c
 index c4fe5f8f2d8acc9446ec84453b26e1bf366663db..f9a85d7cd00b58f0d5a1f6db45d51ae9b4e915f3 100644

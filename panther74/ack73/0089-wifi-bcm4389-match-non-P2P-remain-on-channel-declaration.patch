@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 18:53:50 +0700
 Subject: [PATCH] wifi: bcm4389: match non-P2P remain-on-channel declaration
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: wifi: bcm4389: match non-P2P remain-on-channel declaration.
+
+Modified paths: google-modules/wlan/bcm4389/wl_cfgscan.h.
+
+
 
 diff --git a/google-modules/wlan/bcm4389/wl_cfgscan.h b/google-modules/wlan/bcm4389/wl_cfgscan.h
 index 4223b01..5500a26 100644

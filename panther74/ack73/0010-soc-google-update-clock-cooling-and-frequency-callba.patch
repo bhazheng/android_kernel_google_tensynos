@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 10/38] soc: google: update clock, cooling and frequency
  callbacks
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: soc: google: update clock, cooling and frequency callbacks.
+
+Modified paths: google-modules/soc/gs/drivers/bts/exynos-bts.c, google-modules/soc/gs/drivers/clk/gs/composite.c, google-modules/soc/gs/drivers/cpufreq/exynos-acme.c, and 12 more files.
+
+
 
 diff --git a/google-modules/soc/gs/drivers/bts/exynos-bts.c b/google-modules/soc/gs/drivers/bts/exynos-bts.c
 index 6f0090b..4e5f6c2 100644

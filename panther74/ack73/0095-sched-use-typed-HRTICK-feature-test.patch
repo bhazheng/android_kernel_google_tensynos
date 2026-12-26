@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 20:27:23 +0700
 Subject: [PATCH] sched: use the typed HRTICK branch for the Pixel procfs read
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: sched: use the typed HRTICK branch for the Pixel procfs read.
+
+Modified paths: google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/procfs_node.c.
+
+
 
 diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/procfs_node.c b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/procfs_node.c
 index c8712d2..6bd3e16 100644

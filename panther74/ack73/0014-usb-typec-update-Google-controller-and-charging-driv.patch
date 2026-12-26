@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 14/38] usb: typec: update Google controller and charging
  drivers
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: usb: typec: update Google controller and charging drivers.
+
+Modified paths: google-modules/soc/gs/drivers/usb/dwc3/core-exynos.h, google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos-otg.c, google-modules/soc/gs/drivers/usb/dwc3/dwc3-exynos.c, and 6 more files.
+
+
 
 diff --git a/google-modules/soc/gs/drivers/usb/dwc3/core-exynos.h b/google-modules/soc/gs/drivers/usb/dwc3/core-exynos.h
 index 17b4cb2..dcea7ce 100644

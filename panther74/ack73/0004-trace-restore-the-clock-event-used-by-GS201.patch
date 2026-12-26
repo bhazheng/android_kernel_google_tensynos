@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 04/38] trace: restore the clock event used by GS201
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: trace: restore the clock event used by GS201.
+
+Modified paths: include/trace/events/power.h, kernel/trace/power-traces.c.
+
+
 
 diff --git a/include/trace/events/power.h b/include/trace/events/power.h
 index 370f8df2fdb4bce5041ea3a9012088d7a8162c2f..54e59dde5d1753bdccdb807eb4989454975f3e4b 100644

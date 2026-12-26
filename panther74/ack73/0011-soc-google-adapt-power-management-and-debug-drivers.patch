@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 11/38] soc: google: adapt power management and debug drivers
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: soc: google: adapt power management and debug drivers.
+
+Modified paths: google-modules/soc/gs/drivers/soc/google/acpm/acpm_ipc.c, google-modules/soc/gs/drivers/soc/google/debug/debug-snapshot-log.c, google-modules/soc/gs/drivers/soc/google/debug/etm2dram.c, and 12 more files.
+
+
 
 diff --git a/google-modules/soc/gs/drivers/soc/google/acpm/acpm_ipc.c b/google-modules/soc/gs/drivers/soc/google/acpm/acpm_ipc.c
 index cdbf541..60d9ea9 100644

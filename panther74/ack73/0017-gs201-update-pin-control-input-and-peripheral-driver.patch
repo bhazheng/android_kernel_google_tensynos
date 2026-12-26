@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 17/38] gs201: update pin control, input and peripheral drivers
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: gs201: update pin control, input and peripheral drivers.
+
+Modified paths: google-modules/soc/gs/drivers/iio/power/odpm.c, google-modules/soc/gs/drivers/input/fingerprint/platform.c, google-modules/soc/gs/drivers/input/keycombo.c, and 15 more files.
+
+
 
 diff --git a/google-modules/soc/gs/drivers/iio/power/odpm.c b/google-modules/soc/gs/drivers/iio/power/odpm.c
 index fb569aa..40d21e4 100644

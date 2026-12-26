@@ -1,6 +1,11 @@
 From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Subject: [PATCH 63/63] gs201: clean early boot cpufreq, memlat softdep, OF props, cpm debugfs, and fg refcounts
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: gs201: clean early boot cpufreq, memlat softdep, OF props, cpm debugfs, and fg refcounts.
+
+Modified paths: google-modules/bms/google_cpm.c, google-modules/bms/max77779_fg.c, google-modules/display/samsung/exynos_drm_decon.c, and 4 more files.
+
+
 diff --git a/google-modules/bms/google_cpm.c b/google-modules/bms/google_cpm.c
 index fbe4b3b..67eec51 100644
 --- a/google-modules/bms/google_cpm.c

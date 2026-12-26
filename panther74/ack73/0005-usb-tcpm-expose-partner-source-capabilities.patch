@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 05/38] usb: tcpm: expose partner source capabilities
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: usb: tcpm: expose partner source capabilities.
+
+Modified paths: drivers/usb/typec/tcpm/tcpm.c, include/linux/usb/tcpm.h.
+
+
 
 diff --git a/drivers/usb/typec/tcpm/tcpm.c b/drivers/usb/typec/tcpm/tcpm.c
 index 06692feb6d4653bf0cf33b76fc28d90e16254fd3..2d346bb51173204dbdc450ccfed211a13b0a1445 100644

@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 09/38] iommu: adapt Samsung paging domains and DMA interfaces
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: iommu: adapt Samsung paging domains and DMA interfaces.
+
+Modified paths: google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c, google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu-exp.h, google-modules/soc/gs/drivers/iommu/exynos-pcie-iommu.c, and 2 more files.
+
+
 
 diff --git a/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c b/google-modules/soc/gs/drivers/dma-buf/heaps/samsung/samsung_heap.c
 index 431371b..f45f3f9 100644

@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 01/38] kbuild: integrate GS201 Google modules into ACK
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: kbuild: integrate GS201 Google modules into ACK.
+
+Modified paths: Kbuild, Kconfig.
+
+
 
 diff --git a/Kbuild b/Kbuild
 index a6a0192dea08..8d63ff89a6d6 100644

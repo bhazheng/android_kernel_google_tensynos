@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 29/38] gxp: adapt GS201 coprocessor and GCIP interfaces
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: gxp: adapt GS201 coprocessor and GCIP interfaces.
+
+Modified paths: google-modules/gxp/gs201/amalthea-platform.c, google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-dma-fence.c, google-modules/gxp/gs201/gcip-kernel-driver/drivers/gcip/gcip-domain-pool.c, and 4 more files.
+
+
 
 diff --git a/google-modules/gxp/gs201/amalthea-platform.c b/google-modules/gxp/gs201/amalthea-platform.c
 index e37774d..53bda46 100644

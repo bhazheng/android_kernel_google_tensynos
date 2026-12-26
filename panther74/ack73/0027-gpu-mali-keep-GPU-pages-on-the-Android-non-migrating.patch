@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 27/38] gpu: mali: keep GPU pages on the Android non-migrating
  path
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: gpu: mali: keep GPU pages on the Android non-migrating path.
+
+Modified paths: google-modules/gpu/mali_kbase/mali_kbase_mem_migrate.c, google-modules/gpu/mali_kbase/mmu/mali_kbase_mmu.c.
+
+
 
 diff --git a/google-modules/gpu/mali_kbase/mali_kbase_mem_migrate.c b/google-modules/gpu/mali_kbase/mali_kbase_mem_migrate.c
 index d65934cb06699580d5bf6dda3567500136e10a62..635a37b1bee48fc19b901ee154d1ca3c24c444cb 100644

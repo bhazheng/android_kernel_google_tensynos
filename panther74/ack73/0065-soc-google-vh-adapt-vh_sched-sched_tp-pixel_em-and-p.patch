@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 10:45:00 +0700
 Subject: [PATCH 66/66] soc: google: vh: adapt vh_sched, sched_tp, pixel_em, and preemptirq_long to ACK 7.3
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: soc: google: vh: adapt vh_sched, sched_tp, pixel_em, and preemptirq_long to ACK 7.3.
+
+Modified paths: google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/Kbuild, google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/core.c, google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/cpufreq_gov.c, and 10 more files.
+
+
 diff --git a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/Kbuild b/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/Kbuild
 index 85ab647..32eaa9c 100644
 --- a/google-modules/soc/gs/drivers/soc/google/vh/kernel/sched/Kbuild

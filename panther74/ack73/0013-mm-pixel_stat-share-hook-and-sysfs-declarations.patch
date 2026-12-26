@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 13/38] mm: pixel_stat: share hook and sysfs declarations
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: mm: pixel_stat: share hook and sysfs declarations.
+
+Modified paths: google-modules/soc/gs/drivers/soc/google/pixel_stat/mm/cma.c, google-modules/soc/gs/drivers/soc/google/pixel_stat/mm/filemap.c, google-modules/soc/gs/drivers/soc/google/pixel_stat/mm/init.c, and 5 more files.
+
+
 
 diff --git a/google-modules/soc/gs/drivers/soc/google/pixel_stat/mm/cma.c b/google-modules/soc/gs/drivers/soc/google/pixel_stat/mm/cma.c
 index d31995627963e330447f18f74b096bf9129be477..9ef902913e6ff3fcbf1cc9584979855c6e682ddc 100644

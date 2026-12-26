@@ -5,6 +5,7 @@ tree=${1:?Usage: bash apply-ack73.sh PATH_TO_KERNEL}
 dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/ack73" && pwd)
 patches=()
 while IFS= read -r name || [[ -n $name ]]; do
+  [[ -z $name || $name == \#* ]] && continue
   [[ $name =~ ^[0-9]{4}-[a-zA-Z0-9._-]+\.patch$ && -f $dir/$name ]] ||
     { echo "Invalid series entry: $name" >&2; exit 1; }
   patches+=("$dir/$name")

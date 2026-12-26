@@ -4,6 +4,11 @@ Date: Wed, 23 Dec 2026 19:12:43 +0700
 Subject: [PATCH] ufs: preserve ACK distinction between SCSI and reserved
  commands
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: ufs: preserve ACK distinction between SCSI and reserved commands.
+
+Modified paths: drivers/ufs/core/ufshcd-priv.h, google-modules/soc/gs/drivers/scsi/ufs/ufs-pixel.c.
+
+
 
 diff --git a/drivers/ufs/core/ufshcd-priv.h b/drivers/ufs/core/ufshcd-priv.h
 index 0bc5176..70bcb1c 100644

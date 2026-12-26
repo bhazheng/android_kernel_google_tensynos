@@ -4,6 +4,10 @@ Date: Sat, 26 Dec 2026 02:07:43 +0700
 Subject: [PATCH] google-modules: gpu/lwis: add Linux 7.4 Mali tracking VMA
  VM_PFNMAP and LWIS shared GPIO output ordering
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: google-modules: gpu/lwis: add Linux 7.4 Mali tracking VMA VM_PFNMAP and LWIS shared GPIO output ordering.
+
+Modified paths: google-modules/gpu/mali_kbase/mali_kbase_mem_linux.c, google-modules/lwis/lwis_gpio.c.
+
 ---
  .../gpu/mali_kbase/mali_kbase_mem_linux.c        |  2 +-
  google-modules/lwis/lwis_gpio.c                  | 16 +++++++++++++++-

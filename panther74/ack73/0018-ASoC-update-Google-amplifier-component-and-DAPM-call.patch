@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 18/38] ASoC: update Google amplifier component and DAPM calls
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: ASoC: update Google amplifier component and DAPM calls.
+
+Modified paths: google-modules/amplifiers/cs35l41/cs35l41.c, google-modules/amplifiers/cs40l26/cs40l26-codec.c, google-modules/amplifiers/cs40l26/cs40l26.c, and 2 more files.
+
+
 
 diff --git a/google-modules/amplifiers/cs35l41/cs35l41.c b/google-modules/amplifiers/cs35l41/cs35l41.c
 index 434723c..4f551b6 100644

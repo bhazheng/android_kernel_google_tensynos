@@ -3,6 +3,11 @@ From: bhazheng <70946115+bhazheng@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 38/38] gps: broadcom: keep local SPI and BBD helpers private
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: gps: broadcom: keep local SPI and BBD helpers private.
+
+Modified paths: google-modules/gps/broadcom/bcm47765/bbd.c, google-modules/gps/broadcom/bcm47765/bcm_gps_spi.c.
+
+
 
 diff --git a/google-modules/gps/broadcom/bcm47765/bbd.c b/google-modules/gps/broadcom/bcm47765/bbd.c
 index 1d2b744..c737e07 100644

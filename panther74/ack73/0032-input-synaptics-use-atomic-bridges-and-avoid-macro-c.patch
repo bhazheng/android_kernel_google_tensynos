@@ -4,6 +4,11 @@ Date: Tue, 22 Dec 2026 09:26:38 +0700
 Subject: [PATCH 32/38] input: synaptics: use atomic bridges and avoid macro
  collisions
 
+Adapt GS201/Pixel 7 kernel code for ACK 7.4: input: synaptics: use atomic bridges and avoid macro collisions.
+
+Modified paths: google-modules/touch/synaptics/syna_c10/syna_tcm2.c, google-modules/touch/synaptics/syna_c10/syna_tcm2.h, google-modules/touch/synaptics/syna_c10/syna_tcm2_platform_i2c.c, and 2 more files.
+
+
 
 diff --git a/google-modules/touch/synaptics/syna_c10/syna_tcm2.c b/google-modules/touch/synaptics/syna_c10/syna_tcm2.c
 index 90e183f..4b931d1 100644
