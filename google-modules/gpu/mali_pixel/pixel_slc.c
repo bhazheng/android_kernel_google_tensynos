@@ -292,6 +292,8 @@ static int init_partition(struct slc_data *data, struct slc_partition *pt, u32 i
 	pbha = pt_pbha(data->dev->of_node, index);
 	if (pbha == PT_PBHA_INVALID) {
 		dev_err(data->dev, "failed to get PBHA for pt: %d\n", index);
+		pt_client_disable(data->pt_handle, index);
+		pt_client_free(data->pt_handle, index);
 		goto err_exit;
 	}
 
@@ -367,13 +369,14 @@ int slc_init_data(struct slc_data *data, struct device* dev)
 		/* Obtain a handle to the ACPM provided GPU partition signal */
 		if ((ret = acpm_ipc_get_buffer("GPU_SIGNAL", &data->signal, &size))) {
 			dev_err(data->dev, "failed to retrieve SLC GPU signal: %d", ret);
-			goto err_exit;
+			goto pt_init_err_exit;
 		}
 
 		/* Validate the signal buffer size */
 		if (size != sizeof(u64)) {
 			dev_err(data->dev, "SLC GPU signal size incorrect: %d", size);
-			goto err_exit;
+			ret = -EINVAL;
+			goto pt_init_err_exit;
 		}
 	}
 

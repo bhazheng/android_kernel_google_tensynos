@@ -2562,6 +2562,8 @@ static int kbase_cpu_mmap(struct kbase_context *kctx, struct kbase_va_region *re
 
 		if (!aliased) {
 			err = -EINVAL;
+			vma->vm_ops = NULL;
+			vma->vm_private_data = NULL;
 			kfree(map);
 			goto out;
 		}
@@ -2590,6 +2592,8 @@ static int kbase_cpu_mmap(struct kbase_context *kctx, struct kbase_va_region *re
 	}
 
 	if (err) {
+		vma->vm_ops = NULL;
+		vma->vm_private_data = NULL;
 		kfree(map);
 		goto out;
 	}
@@ -2872,7 +2876,10 @@ int kbase_context_mmap(struct kbase_context *const kctx, struct vm_area_struct *
 			}
 
 			if (reg->cpu_alloc->type == KBASE_MEM_TYPE_IMPORTED_UMM) {
-				if (0 != (vma->vm_pgoff - reg->start_pfn)) {
+				struct dma_buf *dmabuf = reg->cpu_alloc->imported.umm.dma_buf;
+				unsigned long pgoff = vma->vm_pgoff - reg->start_pfn;
+
+				if (0 != pgoff) {
 					err = -EINVAL;
 					dev_warn(
 						dev,
@@ -2880,9 +2887,11 @@ int kbase_context_mmap(struct kbase_context *const kctx, struct vm_area_struct *
 						__FILE__, __LINE__);
 					goto out_unlock;
 				}
-				err = dma_buf_mmap(reg->cpu_alloc->imported.umm.dma_buf, vma,
-						   vma->vm_pgoff - reg->start_pfn);
-				goto out_unlock;
+				get_dma_buf(dmabuf);
+				kbase_gpu_vm_unlock_with_pmode_sync(kctx);
+				err = dma_buf_mmap(dmabuf, vma, pgoff);
+				dma_buf_put(dmabuf);
+				goto out;
 			}
 
 			if (reg->cpu_alloc->type == KBASE_MEM_TYPE_ALIAS) {
@@ -2910,6 +2919,15 @@ int kbase_context_mmap(struct kbase_context *const kctx, struct vm_area_struct *
 	} /* switch */
 
 	err = kbase_cpu_mmap(kctx, reg, vma, kaddr, nr_pages, aligned_offset, free_on_close);
+	if (err) {
+#if defined(CONFIG_MALI_VECTOR_DUMP)
+		if (kaddr)
+			vfree(kaddr);
+#endif /* defined(CONFIG_MALI_VECTOR_DUMP) */
+		if (free_on_close && reg)
+			kbase_mem_free_region(kctx, reg);
+		goto out_unlock;
+	}
 #if defined(CONFIG_MALI_VECTOR_DUMP)
 	if (vma->vm_pgoff == PFN_DOWN(BASE_MEM_MMU_DUMP_HANDLE)) {
 		/* MMU dump - userspace should now have a reference on
@@ -3141,18 +3159,18 @@ static int kbase_vmap_phy_pages(struct kbase_context *kctx, struct kbase_va_regi
 	 * - kbase_vmap() requires no access checks to be made/enforced
 	 */
 	cpu_addr = vmap(pages, page_count, VM_MAP, prot);
+	kfree(pages);
+
+	if (!cpu_addr)
+		return -ENOMEM;
 
 	/* If page migration is enabled, increment the number of VMA mappings
 	 * of all physical pages. In case of errors, e.g. too many mappings,
 	 * make the page not movable to prevent trouble.
 	 */
 	if (kbase_is_page_migration_enabled() && !kbase_mem_is_imported(reg->gpu_alloc->type))
-		kbase_vmap_phy_pages_migrate_count_increment(page_array, page_count, reg->flags);
-
-	kfree(pages);
-
-	if (!cpu_addr)
-		return -ENOMEM;
+		kbase_vmap_phy_pages_migrate_count_increment(&page_array[page_index], page_count,
+							     reg->flags);
 
 	map->offset_in_page = offset_in_page;
 	map->cpu_alloc = reg->cpu_alloc;

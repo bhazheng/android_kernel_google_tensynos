@@ -71,34 +71,46 @@ static void pixel_gpu_uevent_send_worker(struct work_struct *data)
         ENV_IDX_MAX
     };
     char *env[ENV_IDX_MAX] = {0};
-    unsigned long flags, current_ts = jiffies;
-    bool suppress_uevent = false;
+    unsigned long flags;
     struct gpu_uevent evt = {0};
 
     if (!kfifo_initialized(&gpu_uevent_ctx->evts_fifo))
         return;
 
-    spin_lock_irqsave(&gpu_uevent_ctx->lock, flags);
+    for (;;) {
+        unsigned long current_ts = jiffies;
+        bool has_evt = false;
+        bool suppress_uevent = false;
 
-    if (kfifo_out(&gpu_uevent_ctx->evts_fifo, &evt, 1 /* nelems */) &&
-        gpu_uevent_check_valid(&evt) &&
-        time_after(current_ts, gpu_uevent_ctx->last_uevent_ts[evt.type]
-            + msecs_to_jiffies(GPU_UEVENT_RATELIMIT_MS))) {
-        gpu_uevent_ctx->last_uevent_ts[evt.type] = current_ts;
-    } else {
-        suppress_uevent = true;
+        spin_lock_irqsave(&gpu_uevent_ctx->lock, flags);
+
+        if (kfifo_out(&gpu_uevent_ctx->evts_fifo, &evt, 1 /* nelems */)) {
+            has_evt = true;
+            if (gpu_uevent_check_valid(&evt) &&
+                (!gpu_uevent_ctx->has_sent[evt.type] ||
+                 time_after(current_ts, gpu_uevent_ctx->last_uevent_ts[evt.type]
+                    + msecs_to_jiffies(GPU_UEVENT_RATELIMIT_MS)))) {
+                gpu_uevent_ctx->has_sent[evt.type] = true;
+                gpu_uevent_ctx->last_uevent_ts[evt.type] = current_ts;
+            } else {
+                suppress_uevent = true;
+            }
+        }
+
+        spin_unlock_irqrestore(&gpu_uevent_ctx->lock, flags);
+
+        if (!has_evt)
+            break;
+
+        if (suppress_uevent)
+            continue;
+
+        env[ENV_IDX_TYPE] = (char *) gpu_uevent_type_str(evt.type);
+        env[ENV_IDX_INFO] = (char *) gpu_uevent_info_str(evt.info);
+        env[ENV_IDX_NULL] = NULL;
+
+        kobject_uevent_env(&kbdev->dev->kobj, KOBJ_CHANGE, env);
     }
-
-    spin_unlock_irqrestore(&gpu_uevent_ctx->lock, flags);
-
-    if (suppress_uevent)
-        return;
-
-    env[ENV_IDX_TYPE] = (char *) gpu_uevent_type_str(evt.type);
-    env[ENV_IDX_INFO] = (char *) gpu_uevent_info_str(evt.info);
-    env[ENV_IDX_NULL] = NULL;
-
-    kobject_uevent_env(&kbdev->dev->kobj, KOBJ_CHANGE, env);
 }
 
 void pixel_gpu_uevent_send(struct kbase_device *kbdev, const struct gpu_uevent *evt)
@@ -118,7 +130,8 @@ void pixel_gpu_uevent_send(struct kbase_device *kbdev, const struct gpu_uevent *
 
     spin_lock_irqsave(&gpu_uevent_ctx->lock, flags);
 
-    if (time_after(current_ts, gpu_uevent_ctx->last_uevent_ts[evt->type]
+    if (!gpu_uevent_ctx->has_sent[evt->type] ||
+        time_after(current_ts, gpu_uevent_ctx->last_uevent_ts[evt->type]
             + msecs_to_jiffies(GPU_UEVENT_RATELIMIT_MS))) {
         if (!kfifo_avail(&gpu_uevent_ctx->evts_fifo)) {
             /* Drop the oldest unprocessed uevent if the queue is full. */

@@ -1659,14 +1659,24 @@ static void mmu_insert_pages_failure_recovery(struct kbase_device *kbdev,
 
 		/* need to check if this is a 2MB page or a small page */
 		for (level = MIDGARD_MMU_TOPLEVEL; level <= MIDGARD_MMU_BOTTOMLEVEL; level++) {
+			phys_addr_t next_pgd;
+
 			idx = (vpfn >> ((3 - level) * 9)) & 0x1FF;
 			pgds[level] = pgd;
 			page = kmap_pgd(p, pgd);
 			if (mmu_mode->ate_is_valid(page[idx], level))
 				break; /* keep the mapping */
+			if (!mmu_mode->pte_is_valid(page[idx], level)) {
+				kunmap_pgd(p, page);
+				dev_warn(kbdev->dev, "%s: invalid PTE at level %d", __func__,
+					 level);
+				goto next;
+			}
+			next_pgd = mmu_mode->pte_to_phy_addr(
+				kbdev->mgm_dev->ops.mgm_pte_to_original_pte(
+					kbdev->mgm_dev, MGM_DEFAULT_PTE_GROUP, level, page[idx]));
 			kunmap_pgd(p, page);
-			pgd = mmu_mode->pte_to_phy_addr(kbdev->mgm_dev->ops.mgm_pte_to_original_pte(
-				kbdev->mgm_dev, MGM_DEFAULT_PTE_GROUP, level, page[idx]));
+			pgd = next_pgd;
 			p = phys_to_page(pgd);
 		}
 
@@ -1681,6 +1691,7 @@ static void mmu_insert_pages_failure_recovery(struct kbase_device *kbdev,
 			break;
 		default:
 			dev_warn(kbdev->dev, "%sNo support for ATEs at level %d", __func__, level);
+			kunmap_pgd(p, page);
 			goto next;
 		}
 
@@ -3411,7 +3422,7 @@ static void mmu_undo_migrate_pgd_sub_page(struct kbase_mmu_table *mmut, phys_add
 	kbdev->mmu_mode->entry_set_pte(&managed_pte, old_pgd_phys);
 	target = &parent_pgd_page[index];
 	*target = kbdev->mgm_dev->ops.mgm_update_gpu_pte(kbdev->mgm_dev, MGM_DEFAULT_PTE_GROUP,
-							 level, PBHA_ID_DEFAULT, PTE_FLAGS_NONE,
+							 PBHA_ID_DEFAULT, PTE_FLAGS_NONE, level,
 							 managed_pte);
 
 	kbdev->mmu_mode->set_num_valid_entries(parent_pgd_page, num_of_valid_entries);
@@ -3764,6 +3775,7 @@ int kbase_mmu_migrate_pgd_page(struct tagged_addr old_pgd_phys, struct tagged_ad
 				page_md->data.pt_mapped.pgd_vpfn_level[sub_page_index]);
 		}
 
+		mutex_lock(&kbdev->mmu_hw_mutex);
 		spin_lock_irqsave(&kbdev->hwaccess_lock, hwaccess_flags);
 		if (mmu_register_updateable(kbdev) && mmut->kctx->as_nr >= 0) {
 			struct kbase_mmu_hw_op_param op_param = {
@@ -3789,6 +3801,7 @@ int kbase_mmu_migrate_pgd_page(struct tagged_addr old_pgd_phys, struct tagged_ad
 			CSTD_UNUSED(local_ret);
 		}
 		spin_unlock_irqrestore(&kbdev->hwaccess_lock, hwaccess_flags);
+		mutex_unlock(&kbdev->mmu_hw_mutex);
 	}
 
 	rt_mutex_unlock(&mmut->mmu_lock);

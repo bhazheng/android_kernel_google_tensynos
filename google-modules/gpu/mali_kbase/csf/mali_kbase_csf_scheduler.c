@@ -3175,13 +3175,15 @@ static void program_csg_slot(struct kbase_queue_group *group, s8 slot, u8 prio)
 	unsigned long flags, fw_io_flags;
 	u64 normal_suspend_buf;
 	u64 protm_suspend_buf;
-	struct kbase_csf_csg_slot *csg_slot = &kbdev->csf.scheduler.csg_slots[slot];
+	struct kbase_csf_csg_slot *csg_slot;
 	struct kbase_csf_fw_io *fw_io = &kbdev->csf.fw_io;
 
 	lockdep_assert_held(&kbdev->csf.scheduler.lock);
 
-	if (WARN_ON(slot < 0) && WARN_ON((u32)slot >= global_iface->group_num))
+	if (WARN_ON(slot < 0 || (u32)slot >= global_iface->group_num))
 		return;
+
+	csg_slot = &kbdev->csf.scheduler.csg_slots[slot];
 
 	WARN_ON(atomic_read(&csg_slot->state) != CSG_SLOT_READY);
 
@@ -6721,8 +6723,10 @@ int kbase_csf_scheduler_group_copy_suspend_buf(struct kbase_queue_group *group,
 
 	if (on_slot) {
 		DECLARE_BITMAP(slot_mask, BASEP_QUEUE_GROUP_MAX) = { 0 };
+		int slot = kbase_csf_scheduler_group_get_slot(group);
 
-		set_bit(kbase_csf_scheduler_group_get_slot(group), slot_mask);
+		if (slot >= 0)
+			set_bit(slot, slot_mask);
 
 		if (!WARN_ON(scheduler->state == SCHED_SUSPENDED))
 			suspend_queue_group(group);
@@ -7418,7 +7422,8 @@ static int kbase_csf_scheduler_kthread(void *data)
 	while (scheduler->kthread_running) {
 		if (wait_for_completion_interruptible(&scheduler->kthread_signal) != 0)
 			continue;
-		reinit_completion(&scheduler->kthread_signal);
+		while (try_wait_for_completion(&scheduler->kthread_signal))
+			;
 
 		/*
 		 * The order in which these requests are handled is based on
@@ -7469,8 +7474,12 @@ static int kbase_csf_scheduler_kthread(void *data)
 	}
 
 	/* Wait for the other thread, that signaled the exit, to call kthread_stop() */
-	while (!kthread_should_stop())
-		;
+	while (!kthread_should_stop()) {
+		set_current_state(TASK_INTERRUPTIBLE);
+		if (!kthread_should_stop())
+			schedule();
+		__set_current_state(TASK_RUNNING);
+	}
 
 	return 0;
 }
@@ -7514,7 +7523,8 @@ static int kbase_csf_scheduler_kcpuq_kthread(void *data)
 	while (scheduler->kcpuq_kthread_running) {
 		if (wait_for_completion_interruptible(&scheduler->kcpuq_kthread_signal) != 0)
 			continue;
-		reinit_completion(&scheduler->kcpuq_kthread_signal);
+		while (try_wait_for_completion(&scheduler->kcpuq_kthread_signal))
+			;
 
 		handle_pending_kcpuq_commands(scheduler);
 
@@ -7522,8 +7532,12 @@ static int kbase_csf_scheduler_kcpuq_kthread(void *data)
 	}
 
 	/* Wait for the other thread, that signaled the exit, to call kthread_stop() */
-	while (!kthread_should_stop())
-		;
+	while (!kthread_should_stop()) {
+		set_current_state(TASK_INTERRUPTIBLE);
+		if (!kthread_should_stop())
+			schedule();
+		__set_current_state(TASK_RUNNING);
+	}
 
 	return 0;
 }
