@@ -367,6 +367,9 @@ static void vendor_hook_cpu_idle_enter(void *data, int *state, struct cpuidle_de
 
 	pm->next_hrtimer = dev->next_hrtimer;
 
+	if (*state < 0 || *state >= CPUIDLE_STATE_MAX)
+		return;
+
 	pm->entered_state = *state;
 	cpuidle_profile_begin(&pm->stat[pm->entered_state]);
 }
@@ -572,7 +575,7 @@ static ssize_t time_in_state_show(struct device *dev,
 					pm->stat[i].entry_count,
 					pm->stat[i].cancel_count,
 					pm->stat[i].residency_time,
-					pm->stat[i].residency_time * 100 / total);
+					total ? pm->stat[i].residency_time * 100 / total : 0);
 		}
 		ret += snprintf(buf + ret, PAGE_SIZE - ret, "\n");
 	}
@@ -584,7 +587,7 @@ static ssize_t time_in_state_show(struct device *dev,
 				mode->stat.entry_count,
 				mode->stat.cancel_count,
 				mode->stat.residency_time,
-				mode->stat.residency_time * 100 / total);
+				total ? mode->stat.residency_time * 100 / total : 0);
 	}
 
 	ret += snprintf(buf + ret, PAGE_SIZE - ret,

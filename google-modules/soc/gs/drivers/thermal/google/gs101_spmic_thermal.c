@@ -379,8 +379,9 @@ static void gs101_spmic_thermal_wait_sensor(struct kthread_work *work)
 		if (j < 0)
 			dev_warn(dev, "Sensor %d timeout, give up...\n", i);
 
-		thermal_zone_device_update(gs101_spmic_thermal->sensor[i].tzd,
-					   THERMAL_EVENT_UNSPECIFIED);
+		if (gs101_spmic_thermal->sensor[i].tzd)
+			thermal_zone_device_update(gs101_spmic_thermal->sensor[i].tzd,
+						   THERMAL_EVENT_UNSPECIFIED);
 	}
 }
 
@@ -416,11 +417,17 @@ static int gs101_spmic_thermal_register_tzd(struct gs101_spmic_thermal_chip *gs1
 			thermal_zone_device_disable(tzd);
 		gs101_spmic_thermal->kobjs[i] =
 			kobject_create_and_add("adc_channel", &tzd->device.kobj);
-		ret = sysfs_create_file(gs101_spmic_thermal->kobjs[i], &channel_temp_attr.attr);
-		if (ret < 0)
+		if (gs101_spmic_thermal->kobjs[i]) {
+			ret = sysfs_create_file(gs101_spmic_thermal->kobjs[i],
+						&channel_temp_attr.attr);
+			if (ret < 0)
+				dev_err(dev,
+					"Error creating sysfs file for thermal zone:%ld for channel:%u\n",
+					PTR_ERR(tzd), i);
+		} else {
 			dev_err(dev,
-				"Error creating sysfs file for thermal zone:%ld for channel:%u\n",
-				PTR_ERR(tzd), i);
+				"Error creating sysfs kobject for channel:%u\n", i);
+		}
 		temp = gs101_spmic_thermal_get_hot_temp(tzd);
 		gs101_spmic_thermal_set_hot_trip(&gs101_spmic_thermal->sensor[i], temp);
 	}
@@ -440,8 +447,9 @@ static irqreturn_t gs101_spmic_thermal_irq(int irq, void *data)
 		if (chip->sensor[i].irq == irq) {
 			dev_info_ratelimited(dev, "PMIC_THERM[%d] IRQ, %d\n", i,
 					     irq);
-			thermal_zone_device_update(chip->sensor[i].tzd,
-						   THERMAL_EVENT_UNSPECIFIED);
+			if (chip->sensor[i].tzd)
+				thermal_zone_device_update(chip->sensor[i].tzd,
+							   THERMAL_EVENT_UNSPECIFIED);
 			return IRQ_HANDLED;
 		}
 	}
@@ -460,8 +468,10 @@ gs101_spmic_thermal_unregister_tzd(struct gs101_spmic_thermal_chip *chip)
 
 	for (i = 0; i < GTHERM_CHAN_NUM; i++) {
 		dev_info(dev, "Unregistering %d sensor\n", i);
-		sysfs_remove_file(chip->kobjs[i], &channel_temp_attr.attr);
-		kobject_put(chip->kobjs[i]);
+		if (chip->kobjs[i]) {
+			sysfs_remove_file(chip->kobjs[i], &channel_temp_attr.attr);
+			kobject_put(chip->kobjs[i]);
+		}
 	}
 }
 
@@ -588,6 +598,8 @@ adc_chan_en_store(struct device *dev, struct device_attribute *devattr,
 	chip->adc_chan_en = value;
 
 	for (i = 0; i < GTHERM_CHAN_NUM; i++, mask <<= 1) {
+		if (!chip->sensor[i].tzd)
+			continue;
 		if (chip->adc_chan_en & mask)
 			thermal_zone_device_enable(chip->sensor[i].tzd);
 		else
@@ -702,6 +714,8 @@ static int gs101_spmic_thermal_probe(struct platform_device *pdev)
 			continue;
 
 #if IS_ENABLED(CONFIG_PIXEL_METRICS)
+		if (!tzd)
+			continue;
 		tr_stats_handle = register_temp_residency_stats(tzd->type, thermal_group);
 		if (tr_stats_handle < 0) {
 			dev_err(&pdev->dev,

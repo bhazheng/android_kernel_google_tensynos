@@ -35,11 +35,13 @@ struct exynos_pm_domain *exynos_pd_lookup_name(const char *domain_name)
 			if (!pdev)
 				continue;
 			pd = platform_get_drvdata(pdev);
-			if (!strcmp(pd->name, domain_name)) {
+			if (pd && !strcmp(pd->name, domain_name)) {
 				exypd = pd;
+				put_device(&pdev->dev);
 				of_node_put(np);
 				break;
 			}
+			put_device(&pdev->dev);
 		}
 	}
 	return exypd;
@@ -62,11 +64,13 @@ void *exynos_pd_lookup_cmu_id(u32 cmu_id)
 		if (!pdev)
 			continue;
 		pd = platform_get_drvdata(pdev);
-		if (pd->cmu_id == cmu_id) {
+		if (pd && pd->cmu_id == cmu_id) {
 			exypd = pd;
+			put_device(&pdev->dev);
 			of_node_put(np);
 			break;
 		}
+		put_device(&pdev->dev);
 	}
 	return exypd;
 }
@@ -448,6 +452,7 @@ static int exynos_pd_probe(struct platform_device *pdev)
 	ret = of_property_read_u32(np, "cal_id", (u32 *)&pd->cal_pdid);
 	if (ret) {
 		dev_err(dev, "failed to get cal_pdid from of %s\n", pd->name);
+		kfree(pd->name);
 		return -ENODEV;
 	}
 

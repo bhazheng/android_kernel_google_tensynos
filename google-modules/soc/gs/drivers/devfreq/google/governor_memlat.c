@@ -561,6 +561,12 @@ int register_compute(struct device *dev, struct memlat_hwmon *hw)
 		compute_use_cnt++;
 	mutex_unlock(&state_lock);
 
+	if (ret) {
+		mutex_lock(&list_lock);
+		list_del(&node->list);
+		mutex_unlock(&list_lock);
+	}
+
 out:
 	if (!ret)
 		dev_info(dev, "Compute governor registered.\n");
@@ -591,6 +597,12 @@ int register_memlat(struct device *dev, struct memlat_hwmon *hw)
 	if (!ret)
 		memlat_use_cnt++;
 	mutex_unlock(&state_lock);
+
+	if (ret) {
+		mutex_lock(&list_lock);
+		list_del(&node->list);
+		mutex_unlock(&list_lock);
+	}
 
 out:
 	if (!ret)

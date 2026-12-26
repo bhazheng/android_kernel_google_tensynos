@@ -188,6 +188,7 @@ static int get_property(struct gpufreq_cooling_device *gpufreq_cdev, unsigned lo
 	if (property == GET_FREQ)
 		level = descend ? input : (max_level - input);
 
+	freq = CPUFREQ_ENTRY_INVALID;
 	cpufreq_for_each_valid_entry(pos, table) {
 		/* ignore duplicate entry */
 		if (freq == pos->frequency)
@@ -272,12 +273,16 @@ static int build_dyn_power_table(struct gpufreq_cooling_device *gpufreq_cdev,
 
 		/* Get frequency and voltage */
 		if (gpufreq_cdev->gpu_fns->get_freqs_for_level(gpufreq_cdev->gpu_drv_data,
-			num_opps - i - 1, NULL, &freq))
+			num_opps - i - 1, NULL, &freq)) {
+			kfree(power_table);
 			return -EINVAL;
+		}
 
 		if (gpufreq_cdev->gpu_fns->get_vols_for_level(gpufreq_cdev->gpu_drv_data,
-			num_opps - i - 1, NULL, &voltage_mv))
+			num_opps - i - 1, NULL, &voltage_mv)) {
+			kfree(power_table);
 			return -EINVAL;
+		}
 
 		voltage_mv /= 1000;
 

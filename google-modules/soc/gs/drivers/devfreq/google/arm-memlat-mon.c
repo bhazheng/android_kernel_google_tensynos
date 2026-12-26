@@ -116,6 +116,7 @@ struct memlat_mon_spec {
 
 static struct workqueue_struct *memlat_wq;
 static LIST_HEAD(cpu_grp_list);
+static DEFINE_MUTEX(cpu_grp_list_lock);
 static DEFINE_PER_CPU(struct memlat_cpu_grp*, cpu_grp_p);
 
 #define MAX_COUNT_LIM 0xFFFFFFFFFFFFFFFF
@@ -391,6 +392,7 @@ static int memlat_cpuhp_up(unsigned int cpu)
 	if (!attr)
 		return -ENOMEM;
 
+	mutex_lock(&cpu_grp_list_lock);
 	list_for_each_entry(iter, &cpu_grp_list, node) {
 		if (!iter->initialized)
 			continue;
@@ -400,6 +402,7 @@ static int memlat_cpuhp_up(unsigned int cpu)
 			break;
 		}
 	}
+	mutex_unlock(&cpu_grp_list_lock);
 
 	if (!cpu_grp) {
 		kfree(attr);
@@ -455,6 +458,7 @@ static int memlat_cpuhp_down(unsigned int cpu)
 	struct cpu_data *cpu_data;
 	struct event_data *common_evs;
 
+	mutex_lock(&cpu_grp_list_lock);
 	list_for_each_entry(iter, &cpu_grp_list, node) {
 		if (!iter->initialized)
 			continue;
@@ -463,6 +467,7 @@ static int memlat_cpuhp_down(unsigned int cpu)
 			break;
 		}
 	}
+	mutex_unlock(&cpu_grp_list_lock);
 
 	if (!cpu_grp)
 		return -EINVAL;
@@ -507,6 +512,8 @@ static int init_memlat_cpuhp(void)
 }
 
 
+static void free_common_evs(struct memlat_cpu_grp *cpu_grp);
+
 static int init_common_evs(struct memlat_cpu_grp *cpu_grp,
 			   struct perf_event_attr *attr)
 {
@@ -521,11 +528,15 @@ static int init_common_evs(struct memlat_cpu_grp *cpu_grp,
 			ret = set_event(&common_evs[i], cpu,
 					cpu_grp->common_ev_ids[i], attr);
 			if (ret)
-				break;
+				goto err_out;
 		}
 	}
 	cpu_grp->initialized = true;
 
+	return 0;
+
+err_out:
+	free_common_evs(cpu_grp);
 	return ret;
 }
 
@@ -602,10 +613,12 @@ static int start_hwmon(struct memlat_hwmon *hw)
 	if (should_init_cpu_grp) {
 		ret = init_common_evs(cpu_grp, attr);
 		if (ret)
-			goto unlock_out;
+			goto err_dec;
 
 		INIT_LIST_HEAD(&cpu_grp->node);
+		mutex_lock(&cpu_grp_list_lock);
 		list_add(&cpu_grp->node, &cpu_grp_list);
+		mutex_unlock(&cpu_grp_list_lock);
 		INIT_DEFERRABLE_WORK(&cpu_grp->work, &memlat_monitor_work);
 	}
 
@@ -616,7 +629,7 @@ static int start_hwmon(struct memlat_hwmon *hw)
 			ret = set_event(&mon->miss_ev[idx], cpu,
 					mon->miss_ev_id, attr);
 			if (ret)
-				goto unlock_out;
+				goto err_miss_ev;
 		}
 	}
 
@@ -625,8 +638,26 @@ static int start_hwmon(struct memlat_hwmon *hw)
 	if (should_init_cpu_grp)
 		queue_cpugrp_work(cpu_grp);
 
+	mutex_unlock(&cpu_grp->mons_lock);
+	kfree(attr);
 
-unlock_out:
+	return 0;
+
+err_miss_ev:
+	for_each_cpu(cpu, &mon->cpus) {
+		unsigned int idx = cpu - cpumask_first(&mon->cpus);
+
+		delete_event(&mon->miss_ev[idx]);
+	}
+	if (should_init_cpu_grp) {
+		mutex_lock(&cpu_grp_list_lock);
+		list_del(&cpu_grp->node);
+		mutex_unlock(&cpu_grp_list_lock);
+		free_common_evs(cpu_grp);
+		cpu_grp->initialized = false;
+	}
+err_dec:
+	cpu_grp->num_active_mons--;
 	mutex_unlock(&cpu_grp->mons_lock);
 	kfree(attr);
 
@@ -659,7 +690,9 @@ static void stop_hwmon(struct memlat_hwmon *hw)
 		cancel_delayed_work(&cpu_grp->work);
 		free_common_evs(cpu_grp);
 		cpu_grp->initialized=false;
+		mutex_lock(&cpu_grp_list_lock);
 		list_del(&cpu_grp->node);
+		mutex_unlock(&cpu_grp_list_lock);
 	}
 	mutex_unlock(&cpu_grp->mons_lock);
 }

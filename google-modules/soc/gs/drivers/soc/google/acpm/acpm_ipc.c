@@ -465,12 +465,15 @@ static void check_response(struct acpm_ipc_ch *channel, struct ipc_config *cfg)
 	 */
 	if (cfg != NULL) {
 		cfg_seq = (cfg->cmd[0] >> ACPM_IPC_PROTOCOL_SEQ_NUM) & 0x3f;
-		data = (channel->ch_cfg[cfg_seq - 1].cmd[0] >> ACPM_IPC_PROTOCOL_SEQ_NUM) & 0x3f;
-		if (data == cfg_seq) {
-			memcpy_align_4(cfg->cmd,
-				channel->ch_cfg[data - 1].cmd,
-				channel->rx_ch.size);
-			clear_bit(data - 1, channel->bitmap_seqnum);
+		if (cfg_seq && cfg_seq < SEQ_NUM_MAX) {
+			data = (channel->ch_cfg[cfg_seq - 1].cmd[0] >>
+				ACPM_IPC_PROTOCOL_SEQ_NUM) & 0x3f;
+			if (data == cfg_seq) {
+				memcpy_align_4(cfg->cmd,
+					channel->ch_cfg[data - 1].cmd,
+					channel->rx_ch.size);
+				clear_bit(data - 1, channel->bitmap_seqnum);
+			}
 		}
 	}
 
@@ -556,7 +559,7 @@ static irqreturn_t acpm_ipc_irq_handler_thread(int irq, void *data)
 
 	pr_debug("[ACPM]%s, status=0x%X\n", __func__, ipc->intr_status);
 	for (i = 0; i < acpm_ipc->num_channels; i++)
-		if (!ipc->channel[i].polling && (ipc->intr_status & (1 << i)))
+		if (!ipc->channel[i].polling && (ipc->intr_status & (1U << ipc->channel[i].id)))
 			dequeue_policy(&ipc->channel[i]);
 
 	return IRQ_HANDLED;
@@ -578,7 +581,7 @@ int acpm_ipc_send_data_sync(unsigned int channel_id, struct ipc_config *cfg)
 			if (!ret) {
 				pr_err("[%s] ipc_timeout!!!\n", __func__);
 				ret = -ETIMEDOUT;
-			} else {
+			} else if (ret > 0) {
 				ret = 0;
 			}
 		}
@@ -599,7 +602,7 @@ static void acpm_alloc_irq_info(bool usage)
 	kfree(irq_info);
 	if (usage) {
 		irq_info_nr = irq_get_nr_irqs();
-		irq_info = kcalloc(irq_info_nr, sizeof(struct cpu_irq_info), GFP_KERNEL);
+		irq_info = kcalloc(irq_info_nr, sizeof(struct cpu_irq_info), GFP_ATOMIC);
 		if (!irq_info)
 			irq_info_nr = 0;
 	} else {
@@ -637,7 +640,7 @@ static void cpu_irq_info_dump(u32 retry)
 			continue;
 
 		desc = irq_data_to_desc(data);
-		if (!desc)
+		if (!desc || !desc->kstat_irqs)
 			continue;
 
 		for_each_possible_cpu(cpu)
@@ -702,7 +705,7 @@ static int __acpm_ipc_send_data(unsigned int channel_id, struct ipc_config *cfg)
 	unsigned long flags;
 	unsigned int cnt_10us = 0;
 
-	if (channel_id >= acpm_ipc->num_channels && !cfg)
+	if (channel_id >= acpm_ipc->num_channels || !cfg)
 		return -EIO;
 
 	channel = &acpm_ipc->channel[channel_id];
@@ -756,10 +759,18 @@ static int __acpm_ipc_send_data(unsigned int channel_id, struct ipc_config *cfg)
 	check_response(channel, NULL);
 
 	/* Prevent channel->seq_num from being re-used */
-	do {
-		if (++channel->seq_num == SEQ_NUM_MAX)
-			channel->seq_num = 1;
-	} while (test_bit(channel->seq_num - 1, channel->bitmap_seqnum));
+	{
+		unsigned int tries = 0;
+
+		do {
+			if (tries++ >= SEQ_NUM_MAX - 1) {
+				spin_unlock_irqrestore(&channel->tx_lock, flags);
+				return -EBUSY;
+			}
+			if (++channel->seq_num == SEQ_NUM_MAX)
+				channel->seq_num = 1;
+		} while (test_bit(channel->seq_num - 1, channel->bitmap_seqnum));
+	}
 
 	/* Clear ch_cfg for upcoming responses */
 	memset(channel->ch_cfg[channel->seq_num - 1].cmd, 0,
@@ -829,13 +840,13 @@ retry:
 						acpm_ktop_init();
 					}
 					++retry_cnt;
+					cnt_10us = 0;
 
 					goto retry;
 				} else {
 					++retry_cnt;
 					continue;
 				}
-				cnt_10us = 0;
 			} else {
 				if (preemptible()) {
 					/*assume at least 50us delay here*/
@@ -899,8 +910,8 @@ static int log_buffer_init(struct device *dev, struct device_node *node)
 	void __iomem *base;
 
 	acpm_debug = devm_kzalloc(dev, sizeof(struct acpm_debug_info), GFP_KERNEL);
-	if (IS_ERR(acpm_debug))
-		return PTR_ERR(acpm_debug);
+	if (!acpm_debug)
+		return -ENOMEM;
 
 	base = acpm_ipc->sram_base;
 	acpm_debug->time_index = base + acpm_ipc->initdata->ktime_index;
@@ -1081,8 +1092,8 @@ int acpm_ipc_probe(struct platform_device *pdev)
 	acpm_ipc = devm_kzalloc(&pdev->dev,
 				sizeof(struct acpm_ipc_info), GFP_KERNEL);
 
-	if (IS_ERR(acpm_ipc))
-		return PTR_ERR(acpm_ipc);
+	if (!acpm_ipc)
+		return -ENOMEM;
 
 	acpm_ipc->irq = irq_of_parse_and_map(node, 0);
 

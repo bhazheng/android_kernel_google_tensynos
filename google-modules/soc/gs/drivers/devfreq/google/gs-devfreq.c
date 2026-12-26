@@ -137,7 +137,8 @@ static int exynos_devfreq_dm_call(struct device *parent,
 		max_opp = dev_pm_opp_find_freq_ceil(devfreq->dev.parent, &exynos_pm_qos_max);
 	}
 
-	dev_pm_opp_put(max_opp);
+	if (!IS_ERR(max_opp))
+		dev_pm_opp_put(max_opp);
 
 	if (data->suspend_flag)
 		policy_update_call_to_DM(dm_type, str_freq,
@@ -420,6 +421,9 @@ int exynos_devfreq_get_boundary(unsigned int devfreq_type,
 {
 	struct exynos_devfreq_data *data = NULL;
 
+	if (!devfreq_data)
+		return -ENODEV;
+
 	if ((devfreq_type >= DEVFREQ_MIF) && (devfreq_type < DEVFREQ_TYPE_END)) {
 		data = devfreq_data[devfreq_type];
 	} else
@@ -441,6 +445,9 @@ int exynos_devfreq_lock_freq(unsigned int devfreq_type, unsigned int target_freq
 {
 	struct exynos_devfreq_data *data = NULL;
 	int ret;
+
+	if (!devfreq_data)
+		return -ENODEV;
 
 	if ((devfreq_type >= DEVFREQ_MIF) && (devfreq_type < DEVFREQ_TYPE_END)) {
 		data = devfreq_data[devfreq_type];

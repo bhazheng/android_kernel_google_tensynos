@@ -28,16 +28,19 @@ void deferred_free(struct deferred_freelist_item *item,
 		   size_t nr_pages)
 {
 	unsigned long flags;
+	bool wake;
 
 	INIT_LIST_HEAD(&item->list);
 	item->nr_pages = nr_pages;
 	item->free = free;
 
 	spin_lock_irqsave(&free_list_lock, flags);
+	wake = (list_nr_pages == 0);
 	list_add(&item->list, &free_list);
 	list_nr_pages += nr_pages;
 	spin_unlock_irqrestore(&free_list_lock, flags);
-	wake_up(&freelist_waitqueue);
+	if (wake)
+		wake_up(&freelist_waitqueue);
 }
 EXPORT_SYMBOL_GPL(deferred_free);
 
@@ -96,14 +99,17 @@ static unsigned long freelist_shrink_scan(struct shrinker *shrinker,
 		total_freed += pages_freed;
 	}
 
-	return total_freed;
+	return total_freed ? total_freed : SHRINK_STOP;
 }
 
 static int deferred_free_thread(void *data)
 {
-	while (true) {
+	while (!kthread_should_stop()) {
 		wait_event_freezable(freelist_waitqueue,
-				     get_freelist_nr_pages() > 0);
+				     get_freelist_nr_pages() > 0 ||
+				     kthread_should_stop());
+		if (kthread_should_stop())
+			break;
 
 		free_one_item(DF_NORMAL);
 	}
@@ -129,6 +135,8 @@ static int __init freelist_init_shrinker(void)
 
 static int __init deferred_freelist_init(void)
 {
+	int ret;
+
 	list_nr_pages = 0;
 
 	init_waitqueue_head(&freelist_waitqueue);
@@ -136,16 +144,26 @@ static int __init deferred_freelist_init(void)
 				    "%s", "dmabuf-deferred-free-worker");
 	if (IS_ERR(freelist_task)) {
 		pr_err("Creating thread for deferred free failed\n");
-		return -1;
+		return PTR_ERR(freelist_task);
 	}
 	sched_set_normal(freelist_task, 19);
 
-	return freelist_init_shrinker();
+	ret = freelist_init_shrinker();
+	if (ret) {
+		kthread_stop(freelist_task);
+		freelist_task = NULL;
+	}
+
+	return ret;
 }
 
 static void __exit deferred_freelist_exit(void)
 {
 	shrinker_free(freelist_shrinker);
+	if (!IS_ERR_OR_NULL(freelist_task)) {
+		kthread_stop(freelist_task);
+		freelist_task = NULL;
+	}
 }
 
 module_init(deferred_freelist_init);

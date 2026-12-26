@@ -135,10 +135,10 @@ EXPORT_SYMBOL_GPL(dmabuf_page_pool_free);
 
 static int dmabuf_page_pool_total(struct dmabuf_page_pool *pool, bool high)
 {
-	int count = pool->count[POOL_LOWPAGE];
+	int count = READ_ONCE(pool->count[POOL_LOWPAGE]);
 
 	if (high)
-		count += pool->count[POOL_HIGHPAGE];
+		count += READ_ONCE(pool->count[POOL_HIGHPAGE]);
 
 	return count << pool->order;
 }
@@ -274,9 +274,12 @@ static unsigned long dmabuf_page_pool_shrink_count(struct shrinker *shrinker,
 static unsigned long dmabuf_page_pool_shrink_scan(struct shrinker *shrinker,
 						  struct shrink_control *sc)
 {
+	int freed;
+
 	if (sc->nr_to_scan == 0)
 		return 0;
-	return dmabuf_page_pool_shrink(sc->gfp_mask, sc->nr_to_scan);
+	freed = dmabuf_page_pool_shrink(sc->gfp_mask, sc->nr_to_scan);
+	return freed ? freed : SHRINK_STOP;
 }
 
 static struct shrinker *pool_shrinker;

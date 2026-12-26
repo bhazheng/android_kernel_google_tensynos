@@ -317,8 +317,10 @@ static int build_static_power_table(struct device_node *np,
 
 free_asv_coeff:
 	kfree(cpufreq_cdev->asv_coeff);
+	cpufreq_cdev->asv_coeff = NULL;
 free_var_coeff:
 	kfree(cpufreq_cdev->var_coeff);
+	cpufreq_cdev->var_coeff = NULL;
 err_mem:
 	return -ENOMEM;
 }
@@ -980,15 +982,15 @@ __exynos_cpu_cooling_register(struct device_node *np,
 	struct thermal_cooling_device_ops *cooling_ops = &exynos_cpu_cooling_ops;
 	u32 power;
 
+	if (IS_ERR_OR_NULL(policy)) {
+		pr_err("%s: cpufreq policy isn't valid: %p\n", __func__, policy);
+		return ERR_PTR(-EINVAL);
+	}
+
 	dev = get_cpu_device(policy->cpu);
 	if (unlikely(!dev)) {
 		pr_warn("No cpu device for cpu %d\n", policy->cpu);
 		return ERR_PTR(-ENODEV);
-	}
-
-	if (IS_ERR_OR_NULL(policy)) {
-		pr_err("%s: cpufreq policy isn't valid: %p\n", __func__, policy);
-		return ERR_PTR(-EINVAL);
 	}
 
 	i = cpufreq_table_count_valid_entries(policy);
@@ -1069,18 +1071,21 @@ __exynos_cpu_cooling_register(struct device_node *np,
 	ret = device_create_file(&cdev->device, &dev_attr_user_vote);
 	if (ret) {
 		thermal_cooling_device_unregister(cdev);
+		cdev = ERR_PTR(ret);
 		goto remove_qos_req;
 	}
 
 	ret = device_create_file(&cdev->device, &dev_attr_user_vote_bypass);
 	if (ret) {
 		thermal_cooling_device_unregister(cdev);
+		cdev = ERR_PTR(ret);
 		goto remove_qos_req;
 	}
 
 	ret = device_create_file(&cdev->device, &dev_attr_state2power_table);
 	if (ret) {
 		thermal_cooling_device_unregister(cdev);
+		cdev = ERR_PTR(ret);
 		goto remove_qos_req;
 	}
 
@@ -1115,6 +1120,9 @@ free_table:
 free_idle_time:
 	kfree(cpufreq_cdev->idle_time);
 free_cdev:
+	kfree(cpufreq_cdev->var_table);
+	kfree(cpufreq_cdev->var_coeff);
+	kfree(cpufreq_cdev->asv_coeff);
 	kfree(cpufreq_cdev);
 	return cdev;
 }
@@ -1171,6 +1179,11 @@ exynos_cpufreq_cooling_register(struct device_node *np, struct cpufreq_policy *p
 		pwr_coeff = ect_gen_param_get_table(gen_block, "DTM_PWR_Coeff");
 		if (!pwr_coeff) {
 			pr_err("%s: Failed to get power coeff from ECT\n", __func__);
+			goto regist;
+		}
+		if (pwr_coeff->num_of_row <= 0 || pwr_coeff->num_of_col <= 0 ||
+		    index >= (u32)(pwr_coeff->num_of_row * pwr_coeff->num_of_col)) {
+			pr_err("%s: Invalid ect-coeff-index %u\n", __func__, index);
 			goto regist;
 		}
 		capacitance = pwr_coeff->parameter[index];

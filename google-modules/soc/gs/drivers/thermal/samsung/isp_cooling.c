@@ -158,6 +158,7 @@ static int get_property(unsigned int isp, unsigned long input,
 
 	i = 0;
 	level = (int)input;
+	fps = ISP_FPS_ENTRY_INVALID;
 	isp_fps_for_each_valid_entry(pos, table) {
 		/* ignore duplicate entry */
 		if (fps == pos->fps)
