@@ -84,12 +84,16 @@ static struct power_supply *google_get_power_supply(struct bcl_device *bcl_dev, 
 	static struct power_supply *psy[2];
 	static struct power_supply *batt_psy;
 	int err = 0;
+	int i;
 
 	batt_psy = NULL;
 	err = power_supply_get_by_reference_array(dev_fwnode(bcl_dev->device), str,
 						psy, ARRAY_SIZE(psy));
-	if (err > 0)
+	if (err > 0) {
 		batt_psy = psy[0];
+		for (i = 1; i < err; i++)
+			power_supply_put(psy[i]);
+	}
 	return batt_psy;
 }
 
@@ -407,7 +411,7 @@ static int google_bcl_remove_thermal(struct bcl_device *bcl_dev)
 
 	if (IS_ERR_OR_NULL(bcl_dev))
 		return 0;
-        if (bcl_dev->batt_psy_initialized)
+	if (bcl_dev->batt_psy_initialized)
 		power_supply_unreg_notifier(&bcl_dev->psy_nb);
 	for (i = 0; i < TRIGGERED_SOURCE_MAX; i++) {
 		if (!bcl_dev->zone[i])
@@ -426,8 +430,9 @@ static int google_bcl_remove_thermal(struct bcl_device *bcl_dev)
 			cancel_work_sync(&zone->irq_triggered_work);
 		if (zone->warn_work.work.func != NULL)
 			cancel_delayed_work_sync(&zone->warn_work);
-		devm_kfree(bcl_dev->device, zone);
 	}
+	if (bcl_dev->setup_main_odpm_work.work.func != NULL)
+		cancel_delayed_work_sync(&bcl_dev->setup_main_odpm_work);
 	if (bcl_dev->setup_sub_odpm_work.work.func != NULL)
 		cancel_delayed_work_sync(&bcl_dev->setup_sub_odpm_work);
 
@@ -438,7 +443,15 @@ static int google_bcl_remove_thermal(struct bcl_device *bcl_dev)
 		cancel_delayed_work_sync(&bcl_dev->sub_pwr_irq_work);
 #endif
 	google_bcl_remove_qos(bcl_dev);
-	destroy_workqueue(bcl_dev->qos_update_wq);
+	for (i = 0; i < TRIGGERED_SOURCE_MAX; i++) {
+		if (!bcl_dev->zone[i])
+			continue;
+		zone = bcl_dev->zone[i];
+		bcl_dev->zone[i] = NULL;
+		devm_kfree(bcl_dev->device, zone);
+	}
+	if (bcl_dev->qos_update_wq)
+		destroy_workqueue(bcl_dev->qos_update_wq);
 	if (bcl_dev->soc_work.work.func != NULL)
 		cancel_delayed_work_sync(&bcl_dev->soc_work);
 
@@ -482,12 +495,18 @@ struct bcl_device *google_retrieve_bcl_handle(void)
 	struct bcl_device *bcl_dev;
 
 	np = of_find_node_by_name(NULL, "google,mitigation");
-	if (!np || !virt_addr_valid(np) || !of_device_is_available(np))
+	if (!np)
 		return NULL;
+	if (!virt_addr_valid(np) || !of_device_is_available(np)) {
+		of_node_put(np);
+		return NULL;
+	}
 	pdev = of_find_device_by_node(np);
+	of_node_put(np);
 	if (!pdev)
 		return NULL;
 	bcl_dev = platform_get_drvdata(pdev);
+	put_device(&pdev->dev);
 	if (IS_ERR_OR_NULL(bcl_dev))
 		return NULL;
 
@@ -995,6 +1014,7 @@ static void google_bcl_setup_main_odpm(struct work_struct *work) {
 				i++;
 			}
 		}
+		of_node_put(p_np);
 	}
 #endif
 
@@ -1053,6 +1073,7 @@ static void google_bcl_setup_sub_odpm(struct work_struct *work) {
 				i++;
 			}
 		}
+		of_node_put(p_np);
 	}
 #endif
 
@@ -1122,10 +1143,12 @@ static int google_set_sub_pmic(struct bcl_device *bcl_dev)
 	if (p_np) {
 		i2c = of_find_i2c_device_by_node(p_np);
 		if (!i2c) {
+			of_node_put(p_np);
 			dev_err(bcl_dev->device, "Cannot find sub-power I2C\n");
 			return -ENODEV;
 		}
 		sub_dev = i2c_get_clientdata(i2c);
+		put_device(&i2c->dev);
 	}
 	of_node_put(p_np);
 	if (!sub_dev) {
@@ -1214,6 +1237,8 @@ static void google_bcl_parse_qos(struct bcl_device *bcl_dev)
 		bcl_dev->zone[idx]->bcl_qos = devm_kzalloc(bcl_dev->device,
 		                                           sizeof(struct qos_throttle_limit),
 		                                           GFP_KERNEL);
+		if (!bcl_dev->zone[idx]->bcl_qos)
+			continue;
 		if (of_property_read_u32(child, "cpucl0",
 					 &bcl_dev->zone[idx]->bcl_qos->cpu0_limit) != 0)
 			bcl_dev->zone[idx]->bcl_qos->cpu0_limit = INT_MAX;
@@ -1230,6 +1255,7 @@ static void google_bcl_parse_qos(struct bcl_device *bcl_dev)
 					 &bcl_dev->zone[idx]->bcl_qos->tpu_limit) != 0)
 			bcl_dev->zone[idx]->bcl_qos->tpu_limit = INT_MAX;
 	}
+	of_node_put(p_np);
 	bcl_dev->throttle = false;
 }
 
@@ -1856,10 +1882,12 @@ static int google_set_main_pmic(struct bcl_device *bcl_dev)
 	if (p_np) {
 		i2c = of_find_i2c_device_by_node(p_np);
 		if (!i2c) {
+			of_node_put(p_np);
 			dev_err(bcl_dev->device, "Cannot find main-power I2C\n");
 			return -ENODEV;
 		}
 		main_dev = i2c_get_clientdata(i2c);
+		put_device(&i2c->dev);
 	}
 	of_node_put(p_np);
 	if (!main_dev) {
@@ -1950,14 +1978,24 @@ static void google_bcl_enable_vdroop_irq(struct bcl_device *bcl_dev)
 #endif
 #if IS_ENABLED(CONFIG_REGULATOR_S2MPG14)
 	gpio_alive = ioremap(GPIO_ALIVE_BASE, SZ_4K);
+	if (!gpio_alive) {
+		dev_err(bcl_dev->device, "Failed to ioremap GPIO_ALIVE_BASE\n");
+		return;
+	}
 	reg = __raw_readl(gpio_alive + GPA9_CON);
 	reg |= 0xFF0000;
 	__raw_writel(0xFFFFF22, gpio_alive + GPA9_CON);
+	iounmap(gpio_alive);
 #elif IS_ENABLED(CONFIG_REGULATOR_S2MPG12)
 	gpio_alive = ioremap(GPIO_ALIVE_BASE, SZ_4K);
+	if (!gpio_alive) {
+		dev_err(bcl_dev->device, "Failed to ioremap GPIO_ALIVE_BASE\n");
+		return;
+	}
 	reg = __raw_readl(gpio_alive + GPA5_CON);
 	reg |= 0xFF0000;
 	__raw_writel(0xFFFFF22, gpio_alive + GPA5_CON);
+	iounmap(gpio_alive);
 #endif
 }
 
@@ -2123,8 +2161,10 @@ static void google_bcl_parse_irq_config(struct bcl_device *bcl_dev)
 	/* This enables BATOILO2 as well */
 	irq_config(bcl_dev->zone[SMPL_WARN], of_property_read_bool(child, "irq,smpl_warn"));
 	irq_config(bcl_dev->zone[BATOILO2], of_property_read_bool(child, "irq,batoilo2"));
-	if (bcl_dev->ifpmic == MAX77779)
+	if (bcl_dev->ifpmic == MAX77779) {
+		of_node_put(child);
 		return;
+	}
 	irq_config(bcl_dev->zone[BATOILO], of_property_read_bool(child, "irq,batoilo"));
 	irq_config(bcl_dev->zone[OCP_WARN_CPUCL1], of_property_read_bool(child, "irq,ocp_cpu1"));
 	irq_config(bcl_dev->zone[OCP_WARN_CPUCL2], of_property_read_bool(child, "irq,ocp_cpu2"));
@@ -2138,6 +2178,7 @@ static void google_bcl_parse_irq_config(struct bcl_device *bcl_dev)
 		   of_property_read_bool(child, "irq,soft_ocp_tpu"));
 	irq_config(bcl_dev->zone[SOFT_OCP_WARN_GPU],
 		   of_property_read_bool(child, "irq,soft_ocp_gpu"));
+	of_node_put(child);
 
 }
 
@@ -2230,6 +2271,7 @@ static void google_bcl_parse_dtree(struct bcl_device *bcl_dev)
 				i++;
 			}
 		}
+		of_node_put(p_np);
 	}
 
 	/* parse ODPM sub mitigation module */
@@ -2246,6 +2288,7 @@ static void google_bcl_parse_dtree(struct bcl_device *bcl_dev)
 				i++;
 			}
 		}
+		of_node_put(p_np);
 	}
 
 	/* parse and init non-monitored modules */
@@ -2363,6 +2406,7 @@ static int google_bcl_probe(struct platform_device *pdev)
 	batt_psy = power_supply_get_by_reference(dev_fwnode(&pdev->dev), PSY_NAME);
 	if (IS_ERR_OR_NULL(batt_psy))
 		return -EPROBE_DEFER;
+	power_supply_put(batt_psy);
 
 	bcl_dev = devm_kzalloc(&pdev->dev, sizeof(*bcl_dev), GFP_KERNEL);
 	if (IS_ERR_OR_NULL(bcl_dev))
@@ -2439,9 +2483,10 @@ static void google_bcl_remove(struct platform_device *pdev)
 {
 	struct bcl_device *bcl_dev = platform_get_drvdata(pdev);
 
-	pmic_device_destroy(bcl_dev->mitigation_dev->devt);
+	smp_store_release(&bcl_dev->enabled, false);
+	if (!IS_ERR_OR_NULL(bcl_dev->mitigation_dev))
+		pmic_device_destroy(bcl_dev->mitigation_dev->devt);
 	debugfs_remove_recursive(bcl_dev->debug_entry);
-	cpu_pm_unregister_notifier(&bcl_dev->cpu_nb);
 	google_bcl_remove_thermal(bcl_dev);
 	wakeup_source_unregister(bcl_dev->ws);
 }

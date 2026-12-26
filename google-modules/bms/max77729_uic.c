@@ -218,6 +218,9 @@ static int max77729_uic_opcode_read(struct i2c_client *client,
 	uint8_t buf[2];
 
 	mutex_lock(&data->io_lock);
+	data->cmd_pending = op;
+	reinit_completion(&data->cmd_done);
+
 	buf[0] = MAX77729_AP_DATAOUT0;
 	buf[1] = op;
 	rc = i2c_master_send(client, buf, 2);
@@ -244,6 +247,7 @@ static int max77729_uic_opcode_read(struct i2c_client *client,
 	*val = buf[0];
 
 opcode_read_out:
+	data->cmd_pending = 0;
 	mutex_unlock(&data->io_lock);
 	return rc;
 }
@@ -278,8 +282,8 @@ static int max77729_uic_opcode_write(struct i2c_client *client,
 
 	rc = max77729_uic_wait(client);
 
-	data->cmd_pending = 0;
 opcode_write_out:
+	data->cmd_pending = 0;
 	mutex_unlock(&data->io_lock);
 
 	return rc;
@@ -315,9 +319,13 @@ int max77729_gpio_set(struct i2c_client *client, unsigned int gpio,
 	uint8_t gpio_dir_offset = 0, gpio_current_setting = 0,
 		gpio_read_back;
 	struct max77729_uic_data *data = i2c_get_clientdata(client);
+	int rc;
 
 	if (!data || !data->probe_done)
 		return -EAGAIN;
+
+	if (gpio < 1 || gpio > 4)
+		return -EINVAL;
 
 	gpio_dir_val = dir_out ? GPIO_DIR_OUT : GPIO_DIR_IN;
 	if (dir_out)
@@ -328,21 +336,30 @@ int max77729_gpio_set(struct i2c_client *client, unsigned int gpio,
 	gpio_val = ((gpio_out_val << 1) | gpio_dir_val) << gpio_dir_offset;
 
 	mutex_lock(&data->gpio_lock);
-	max77729_uic_opcode_read(client, OP_GPIOX_READ,
-				 &gpio_current_setting);
+	rc = max77729_uic_opcode_read(client, OP_GPIOX_READ,
+				      &gpio_current_setting);
+	if (rc < 0)
+		goto out;
 
 	/* Leave other gpios in the same state */
 	gpio_current_setting &= (0xFF & ~(3 << gpio_dir_offset));
 	gpio_current_setting |= gpio_val;
 
-	max77729_uic_opcode_write(client, OP_GPIOX_WRITE,
-				  gpio_current_setting);
+	rc = max77729_uic_opcode_write(client, OP_GPIOX_WRITE,
+				       gpio_current_setting);
+	if (rc < 0)
+		goto out;
 
-	max77729_uic_opcode_read(client, OP_GPIOX_READ,
-				 &gpio_read_back);
+	rc = max77729_uic_opcode_read(client, OP_GPIOX_READ,
+				      &gpio_read_back);
+	if (rc < 0)
+		goto out;
+
+	rc = gpio_current_setting == gpio_read_back ? 0 : -1;
+out:
 	mutex_unlock(&data->gpio_lock);
 
-	return gpio_current_setting == gpio_read_back ? 0 : -1;
+	return rc;
 }
 EXPORT_SYMBOL_GPL(max77729_gpio_set);
 

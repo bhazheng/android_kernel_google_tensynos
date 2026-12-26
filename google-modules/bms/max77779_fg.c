@@ -339,13 +339,14 @@ int max77779_external_fg_reg_read(struct device *dev, uint16_t reg, uint16_t *va
 	unsigned int tmp = 0;
 	int ret;
 
+	if (!val)
+		return -EINVAL;
+
 	if (!chip || !chip->regmap.regmap)
 		return -ENODEV;
 
 	if (max77779_fg_resume_check(chip))
 		return -EAGAIN;
-
-	tmp = *val;
 
 	ret = regmap_read(chip->regmap.regmap, reg, &tmp);
 	if (ret < 0)

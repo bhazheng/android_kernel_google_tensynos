@@ -128,7 +128,7 @@ static struct gbms_cache_entry *gbms_cache_add(gbms_tag_t tag,
 					struct gbms_storage_provider *slot)
 {
 	unsigned long flags;
-	struct gbms_cache_entry *entry;
+	struct gbms_cache_entry *entry, *existing;
 
 	if (!gbms_cache_pool || !slot)
 		return 0;
@@ -157,6 +157,13 @@ static struct gbms_cache_entry *gbms_cache_add(gbms_tag_t tag,
 	}
 
 	spin_lock_irqsave(&providers_lock, flags);
+	hash_for_each_possible(gbms_cache, existing, hnode, gbms_cache_hash(tag)) {
+		if (existing->tag == tag) {
+			spin_unlock_irqrestore(&providers_lock, flags);
+			gen_pool_free(gbms_cache_pool, (unsigned long)entry, sizeof(*entry));
+			return existing;
+		}
+	}
 	hash_add(gbms_cache, &entry->hnode, gbms_cache_hash(tag));
 	spin_unlock_irqrestore(&providers_lock, flags);
 
@@ -223,8 +230,8 @@ static int gbms_storage_register_internal(struct gbms_storage_desc *desc,
 
 	slot = &gbms_providers[index];
 	slot->name = name;
-	slot->dsc = desc;
 	slot->ptr = ptr;
+	smp_store_release(&slot->dsc, desc);
 
 	/* resolve refs and check dupes only on real providers */
 	if (slot->dsc && desc) {

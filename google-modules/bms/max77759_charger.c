@@ -339,15 +339,14 @@ int max77759_chg_insel_write(struct i2c_client *client, u8 mask, u8 value)
 
 	/* changing [CHGIN|WCIN]_INSEL: works when protection is disabled  */
 	ret = regmap_write_bits(data->regmap, MAX77759_CHG_CNFG_12, mask, value);
-	if (ret < 0 || prot == 0)
-		return ret;
-
-	prot = max77759_chg_prot(data->regmap, true);
-	if (prot < 0) {
-		pr_err("%s: cannot restore protection bits (%d)\n",
-		       __func__, prot);
-		return prot;
-	};
+	if (prot > 0) {
+		prot = max77759_chg_prot(data->regmap, true);
+		if (prot < 0) {
+			pr_err("%s: cannot restore protection bits (%d)\n",
+			       __func__, prot);
+			return ret < 0 ? ret : prot;
+		}
+	}
 
 	return ret;
 }
@@ -382,6 +381,7 @@ static int max77759_find_pmic(struct max77759_chgr_data *data)
 		return -ENXIO;
 
 	data->pmic_i2c_client = of_find_i2c_device_by_node(dn);
+	of_node_put(dn);
 	if (!data->pmic_i2c_client)
 		return -EAGAIN;
 

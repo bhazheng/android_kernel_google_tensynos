@@ -174,7 +174,7 @@ static struct regmap_config max777x9_pmic_regmap_cfg = {
 	.reg_bits = 8,
 	.val_bits = 8,
 	.val_format_endian = REGMAP_ENDIAN_NATIVE,
-	.max_register = MAX77729_PMIC_INTSRCMASK,
+	.max_register = MAX77729_PMIC_TOPSYS_INT_MASK,
 	.readable_reg = max77729_pmic_is_reg,
 	.volatile_reg = max77729_pmic_is_reg,
 };
@@ -202,7 +202,7 @@ static inline int max77729_pmic_writen(struct max77729_pmic_data *data,
 		pr_err("regmap_write failed for address %04x rc=%d\n",
 			addr, rc);
 
-	return 0;
+	return rc;
 }
 
 
@@ -375,12 +375,6 @@ static irqreturn_t max777x9_pmic_irq(int irq, void *ptr)
 			max777x9_pmic_route_irq(data, MAX77759_GPIO6_OFF);
 	}
 
-	if (intsrc & MAX77759_PMIC_TOPSYS_INT_SYSUVLO_INT)
-		atomic_inc(&data->sysuvlo_cnt);
-
-	if (intsrc & MAX77759_PMIC_TOPSYS_INT_SYSOVLO_INT)
-		atomic_inc(&data->sysovlo_cnt);
-
 	if (intsrc & MAX77759_PMIC_INTSRC_TOPSYS_INT) {
 		uint8_t tsi;
 
@@ -390,6 +384,12 @@ static irqreturn_t max777x9_pmic_irq(int irq, void *ptr)
 					"TOPSYS_INT: read error %d\n", ret);
 			return IRQ_NONE;
 		}
+
+		if (tsi & MAX77759_PMIC_TOPSYS_INT_SYSUVLO_INT)
+			atomic_inc(&data->sysuvlo_cnt);
+
+		if (tsi & MAX77759_PMIC_TOPSYS_INT_SYSOVLO_INT)
+			atomic_inc(&data->sysovlo_cnt);
 
 		ret = max77729_pmic_wr8(data, MAX77729_PMIC_TOPSYS_INT, tsi);
 		if (ret < 0) {
