@@ -6074,26 +6074,30 @@ wl_fils_add_hlp_container(struct bcm_cfg80211 *cfg, struct net_device *dev,
 
 	if ((hlp_ie = (const bcm_tlv_ext_t*)bcm_parse_tlvs_dot11((const uint8 *)ie_buf, ie_len,
 		FILS_HLP_CONTAINER_EXT_ID, TRUE))) {
-		u16 hlp_len = hlp_ie->len;
+		uint hlp_len = 0;
 		u16 left_len = (ie_len - ((const uint8*)hlp_ie - ie_buf));
 		bcm_iov_buf_t *iov_buf = 0;
 		uint8* pxtlv;
 		int err;
 		size_t iov_buf_len;
-		bcm_tlv_dot11_frag_tot_len(ie_buf, ie_len, FILS_HLP_CONTAINER_EXT_ID,
-			TRUE, (uint*)&hlp_len);
+
+		/* A length query has no output buffer for the payload. */
+		err = bcm_tlv_dot11_frag_tot_len(ie_buf, ie_len, FILS_HLP_CONTAINER_EXT_ID,
+						TRUE, &hlp_len);
+		if (err != BCME_OK && err != BCME_BUFTOOSHORT)
+			return -EINVAL;
 
 		hlp_len += BCM_TLV_EXT_HDR_SIZE;
 
 		if ((hlp_len > DOT11_MAX_MPDU_BODY_LEN) || (hlp_len > left_len)) {
-			WL_ERR(("bad HLP length %d\n", hlp_len));
-			return EFAULT;
+			WL_ERR(("bad HLP length %u\n", hlp_len));
+			return -EINVAL;
 		}
 		iov_buf_len = sizeof(bcm_iov_buf_t) + sizeof(bcm_xtlv_t) - 1 + hlp_len;
 		iov_buf = MALLOCZ(cfg->osh, iov_buf_len);
 		if (iov_buf == NULL) {
 			WL_ERR(("failed to allocated iov_buf\n"));
-			return ENOMEM;
+			return -ENOMEM;
 		}
 
 		prhex("HLP, HLP", (const uchar *)hlp_ie, hlp_len);
