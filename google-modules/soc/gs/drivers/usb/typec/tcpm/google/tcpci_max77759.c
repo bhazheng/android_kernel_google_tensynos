@@ -863,7 +863,7 @@ static void enable_dp_pulse(struct max77759_plat *chip)
 	if (ret < 0)
 		LOG(LOG_LVL_DEBUG, chip->log, "%s failed to set dpDnMan and dpDrv", __func__);
 
-	mdelay(100);
+	msleep(100);
 
 	ret = max77759_update_bits8(regmap, VENDOR_BC_CTRL2, DPDNMAN | DPDRV,
 				    DPDRV_OPEN << DPDRV_SHIFT);

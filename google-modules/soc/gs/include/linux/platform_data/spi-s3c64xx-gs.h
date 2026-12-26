@@ -134,6 +134,7 @@ struct s3c64xx_spi_driver_data {
 
 	struct s3c64xx_spi_port_config	*port_conf;
 	unsigned int			port_id;
+	int				fifo_lvl_mask;
 	unsigned long			gpios[4];
 
 	struct pinctrl			*pinctrl;

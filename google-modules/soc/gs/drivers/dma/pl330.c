@@ -2307,6 +2307,14 @@ static int dmac_free_threads(struct pl330_dmac *pl330)
 	for (i = 0; i < pl330->pcfg.num_chan; i++) {
 		thrd = &pl330->channels[i];
 		pl330_release_channel(thrd);
+		if (thrd->ar_wrapper) {
+			iounmap(thrd->ar_wrapper);
+			thrd->ar_wrapper = NULL;
+		}
+		if (thrd->aw_wrapper) {
+			iounmap(thrd->aw_wrapper);
+			thrd->aw_wrapper = NULL;
+		}
 	}
 
 	/* Free memory */
@@ -2324,8 +2332,16 @@ static void pl330_del(struct pl330_dmac *pl330)
 	/* Free DMAC resources */
 	dmac_free_threads(pl330);
 
+	if (pl330->inst_wrapper) {
+		iounmap(pl330->inst_wrapper);
+		pl330->inst_wrapper = NULL;
+	}
+
 	dma_free_coherent(pl330->ddma.dev, pl330->pcfg.num_chan * pl330->mcbufsz,
 			  pl330->mcode_cpu, pl330->mcode_bus);
+
+	kfree(pl330->peripherals);
+	pl330->peripherals = NULL;
 }
 
 /* forward declaration */
@@ -2600,10 +2616,12 @@ static int pl330_terminate_all(struct dma_chan *chan)
 	spin_lock_irqsave(&pch->lock, flags);
 
 	spin_lock(&pl330->lock);
-	_stop(pch->thread);
-	pch->thread->req[0].desc = NULL;
-	pch->thread->req[1].desc = NULL;
-	pch->thread->req_running = -1;
+	if (pch->thread) {
+		_stop(pch->thread);
+		pch->thread->req[0].desc = NULL;
+		pch->thread->req[1].desc = NULL;
+		pch->thread->req_running = -1;
+	}
 	spin_unlock(&pl330->lock);
 
 	power_down = pch->active;
@@ -2620,9 +2638,11 @@ static int pl330_terminate_all(struct dma_chan *chan)
 		dma_cookie_complete(&desc->txd);
 	}
 
+	spin_lock(&pl330->pool_lock);
 	list_splice_tail_init(&pch->submitted_list, &pl330->desc_pool);
 	list_splice_tail_init(&pch->work_list, &pl330->desc_pool);
 	list_splice_tail_init(&pch->completed_list, &pl330->desc_pool);
+	spin_unlock(&pl330->pool_lock);
 	spin_unlock_irqrestore(&pch->lock, flags);
 	pm_runtime_mark_last_busy(pl330->ddma.dev);
 	if (power_down)
@@ -2649,7 +2669,8 @@ static int pl330_pause(struct dma_chan *chan)
 	spin_lock_irqsave(&pch->lock, flags);
 
 	spin_lock(&pl330->lock);
-	_stop(pch->thread);
+	if (pch->thread)
+		_stop(pch->thread);
 	spin_unlock(&pl330->lock);
 
 	spin_unlock_irqrestore(&pch->lock, flags);
@@ -2670,11 +2691,16 @@ static void pl330_free_chan_resources(struct dma_chan *chan)
 	pm_runtime_get_sync(pch->dmac->ddma.dev);
 	spin_lock_irqsave(&pl330->lock, flags);
 
-	pl330_release_channel(pch->thread);
-	pch->thread = NULL;
+	if (pch->thread) {
+		pl330_release_channel(pch->thread);
+		pch->thread = NULL;
+	}
 
-	if (pch->cyclic)
+	if (pch->cyclic) {
+		spin_lock(&pl330->pool_lock);
 		list_splice_tail_init(&pch->work_list, &pch->dmac->desc_pool);
+		spin_unlock(&pl330->pool_lock);
+	}
 
 	spin_unlock_irqrestore(&pl330->lock, flags);
 	pm_runtime_mark_last_busy(pch->dmac->ddma.dev);
@@ -2728,6 +2754,10 @@ pl330_tx_status(struct dma_chan *chan, dma_cookie_t cookie,
 		goto out;
 
 	spin_lock_irqsave(&pch->lock, flags);
+	if (!pch->thread) {
+		spin_unlock_irqrestore(&pch->lock, flags);
+		goto out;
+	}
 	spin_lock(&pch->thread->dmac->lock);
 
 	if (pch->thread->req_running != -1)
@@ -2997,7 +3027,7 @@ struct dma_async_tx_descriptor *__pl330_prep_dma_cyclic(struct dma_chan *chan,
 	dma_addr_t src;
 	unsigned int *infinite = context;
 
-	if (len % period_len != 0)
+	if (!period_len || (len % period_len != 0))
 		return NULL;
 
 	if (!is_slave_direction(direction)) {
@@ -3058,7 +3088,7 @@ struct dma_async_tx_descriptor *__pl330_prep_dma_cyclic(struct dma_chan *chan,
 		desc->rqcfg.brst_size = pch->burst_sz;
 		desc->rqcfg.brst_len = pch->burst_len;
 		desc->bytes_requested = period_len;
-		desc->infiniteloop = *infinite;
+		desc->infiniteloop = infinite ? *infinite : 0;
 		fill_px(&desc->px, dst, src, period_len);
 
 		if (!first)
@@ -3243,7 +3273,7 @@ int pl330_dma_debug(struct dma_chan *chan)
 	struct pl330_thread *thrd;
 	unsigned int idx;
 
-	if (unlikely(!pch))
+	if (unlikely(!pch || !pch->thread))
 		return -EINVAL;
 
 	thrd = pch->thread;
@@ -3273,8 +3303,12 @@ int pl330_dma_debug(struct dma_chan *chan)
 	if (pch->dmac->inst_wrapper)
 		dev_info(pch->dmac->ddma.dev,
 			 "arwrapper_inst:0x%x\n", readl(pch->dmac->inst_wrapper));
-	dev_info(pch->dmac->ddma.dev, "arwrapper:0x%x\n", readl(thrd->ar_wrapper));
-	dev_info(pch->dmac->ddma.dev, "awwrapper:0x%x\n", readl(thrd->aw_wrapper));
+	if (thrd->ar_wrapper)
+		dev_info(pch->dmac->ddma.dev, "arwrapper:0x%x\n",
+			 readl(thrd->ar_wrapper));
+	if (thrd->aw_wrapper)
+		dev_info(pch->dmac->ddma.dev, "awwrapper:0x%x\n",
+			 readl(thrd->aw_wrapper));
 	dev_info(pch->dmac->ddma.dev, "DBGSTATUS:0x%x\n", readl(regs + DBGSTATUS));
 	dev_info(pch->dmac->ddma.dev, "INTMIS:0x%x\n", readl(regs + INTSTATUS));
 	dev_info(pch->dmac->ddma.dev, "INTEN:0x%x\n", readl(regs + INTEN));
@@ -3300,7 +3334,7 @@ int pl330_dma_getposition(struct dma_chan *chan, dma_addr_t *src, dma_addr_t *ds
 	void __iomem *regs;
 	struct pl330_thread *thrd;
 
-	if (unlikely(!pch))
+	if (unlikely(!pch || !pch->thread))
 		return -EINVAL;
 
 	thrd = pch->thread;
@@ -3309,8 +3343,10 @@ int pl330_dma_getposition(struct dma_chan *chan, dma_addr_t *src, dma_addr_t *ds
 	*src = readl(regs + SA(thrd->id));
 	*dst = readl(regs + DA(thrd->id));
 
-	*src |= (dma_addr_t)readl(thrd->ar_wrapper) << 32;
-	*dst |= (dma_addr_t)readl(thrd->aw_wrapper) << 32;
+	if (thrd->ar_wrapper)
+		*src |= (dma_addr_t)readl(thrd->ar_wrapper) << 32;
+	if (thrd->aw_wrapper)
+		*dst |= (dma_addr_t)readl(thrd->aw_wrapper) << 32;
 
 	return 0;
 }

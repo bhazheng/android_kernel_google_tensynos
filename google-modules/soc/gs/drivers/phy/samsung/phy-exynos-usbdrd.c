@@ -2262,14 +2262,17 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 
 	reg_pmu = syscon_node_to_regmap(syscon_np);
 	if (IS_ERR(reg_pmu)) {
+		of_node_put(syscon_np);
 		dev_err(dev, "Failed to lookup PMU regmap\n");
-		return ret;
+		return PTR_ERR(reg_pmu);
 	}
 
 	if (of_address_to_resource(syscon_np, 0, &pmu_res)) {
+		of_node_put(syscon_np);
 		dev_err(dev, "failed to get syscon base address\n");
 		return -ENOMEM;
 	}
+	of_node_put(syscon_np);
 
 	ret = of_property_read_u32(dev->of_node, "pmu_offset", &pmu_offset);
 	if (ret < 0) {
@@ -2372,13 +2375,15 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 				return PTR_ERR(phy_drd->reg_phy3);
 
 			res = platform_get_resource(pdev, IORESOURCE_MEM, 3);
+			if (!res)
+				return -EINVAL;
 			/* In case of phy driver, we use ioremap() function
 			 * because same address will be used at USB driver.
 			 */
 			phy_drd->reg_link =
 				ioremap(res->start, resource_size(res));
-			if (IS_ERR(phy_drd->reg_link))
-				return PTR_ERR(phy_drd->reg_link);
+			if (!phy_drd->reg_link)
+				return -ENOMEM;
 
 			phy_drd->usbphy_sub_info.ctrl_base = phy_drd->reg_phy;
 			phy_drd->usbphy_sub_info.pma_base = phy_drd->reg_phy2;
@@ -2399,7 +2404,7 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 						  &exynos_usbdrd_phy_ops);
 		if (IS_ERR(phy)) {
 			dev_err(dev, "Failed to create usbdrd_phy phy\n");
-			return ret;
+			return PTR_ERR(phy);
 		}
 
 		phy_drd->phys[i].phy = phy;
@@ -2438,7 +2443,7 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 	phy_provider = devm_of_phy_provider_register(dev,
 						     exynos_usbdrd_phy_xlate);
 	if (IS_ERR(phy_provider))
-		return ret;
+		return PTR_ERR(phy_provider);
 
 	spin_lock_init(&phy_drd->lock);
 

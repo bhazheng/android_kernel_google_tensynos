@@ -148,8 +148,8 @@ static ssize_t btl_read(struct file *filep, char __user *buf, size_t count, loff
 			goto link_exit;
 		}
 
-		btl->mem.v_base = devm_ioremap(ld->dev, btl->mem.p_base, BTL_MAP_SIZE);
-		if (IS_ERR_OR_NULL(btl->mem.v_base)) {
+		btl->mem.v_base = ioremap(btl->mem.p_base, BTL_MAP_SIZE);
+		if (!btl->mem.v_base) {
 			mif_err("%s: failed to map\n", btl->name);
 			ret = -EFAULT;
 			goto link_exit;
@@ -170,8 +170,8 @@ static ssize_t btl_read(struct file *filep, char __user *buf, size_t count, loff
 link_exit:
 		if (btl_buf)
 			vfree(btl_buf);
-		if (!IS_ERR_OR_NULL(btl->mem.v_base)) {
-			devm_iounmap(ld->dev, btl->mem.v_base);
+		if (btl->mem.v_base) {
+			iounmap(btl->mem.v_base);
 			btl->mem.v_base = NULL;
 		}
 		mutex_unlock(&mc->pcie_check_lock);
@@ -355,11 +355,11 @@ int cp_btl_create(struct cp_btl *btl, struct device *dev)
 		exynos_smc(SMC_ID_CLK, SSS_CLK_ENABLE, 0, 0);
 
 		ret = (int)exynos_smc(SMC_ID, CP_BOOT_REQ_CP_RAM_LOGGING, 0, 0);
+		exynos_smc(SMC_ID_CLK, SSS_CLK_DISABLE, 0, 0);
 		if (ret) {
 			mif_err("exynos_smc() error:%d\n", ret);
 			goto create_exit;
 		}
-		exynos_smc(SMC_ID_CLK, SSS_CLK_DISABLE, 0, 0);
 		break;
 
 	case LINKDEV_PCIE:
@@ -411,10 +411,13 @@ int cp_btl_destroy(struct cp_btl *btl)
 		return -ENODEV;
 	}
 
-	if (btl->mem.v_base)
+	if (btl->mem.v_base) {
 		vunmap(btl->mem.v_base);
+		btl->mem.v_base = NULL;
+	}
 
-	misc_deregister(&btl->miscdev);
+	if (btl->enabled)
+		misc_deregister(&btl->miscdev);
 
 	return 0;
 }
