@@ -33,6 +33,7 @@
 #define SYNC_MAX_RETRIES		5
 #define SYNC_TIMEOUT			5
 #define SYNC_TIMEOUT_MULTIPLIER		3
+#define STATUS_WAIT_MAX_ATTEMPTS	100000
 
 #define CTX_CFG_ENTRY(ctxid, nr_ctx, vid) \
 	(CONTEXT_CFG_VALID_VID_CTX_VID(ctxid, vid) \
@@ -241,11 +242,20 @@ static bool __wait_until(void __iomem *addr, u32 mask, size_t max_attempts)
 	return false;
 }
 
-/* Poll the given SFR as long as its value has all bits of a given mask set. */
-static void __wait_while(void __iomem *addr, u32 mask)
+/*
+ * Poll the given SFR as long as any bit of a given mask is set.
+ * Returns true if cleared, false if not cleared after a given number of
+ * attempts.
+ */
+static bool __wait_while(void __iomem *addr, u32 mask, size_t max_attempts)
 {
-	while ((readl_relaxed(addr) & mask) == mask)
-		continue;
+	size_t i;
+
+	for (i = 0; i < max_attempts; i++) {
+		if ((readl_relaxed(addr) & mask) == 0)
+			return true;
+	}
+	return false;
 }
 
 static void __sync_cmd_start(struct pkvm_iommu *sync)
@@ -301,7 +311,8 @@ static void __invalidation_barrier_complete(struct pkvm_iommu *dev)
 	/* Must not access SFRs while S2MPU is busy invalidating */
 	if (is_version(dev, S2MPU_VERSION_2) || is_version(dev, S2MPU_VERSION_9)) {
 		__wait_while(dev->va + REG_NS_STATUS,
-			     STATUS_BUSY | STATUS_ON_INVALIDATING);
+			     STATUS_BUSY | STATUS_ON_INVALIDATING,
+			     STATUS_WAIT_MAX_ATTEMPTS);
 	}
 }
 

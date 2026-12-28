@@ -20,4 +20,9 @@ void pcie_sysmmu_disable(int hsi_block_num);
 void pcie_sysmmu_all_buff_free(int hsi_block_num);
 void print_pcie_sysmmu_tlb(int hsi_block_num);
 
+struct notifier_block;
+void pcie_iommu_tlb_invalidate_all(int hsi_block_num);
+void pcie_iommu_tlb_invalidate_range(dma_addr_t iova, size_t size, int hsi_block_num);
+int pcie_sysmmu_register_fault_handler(struct notifier_block *nb, int hsi_block_num);
+
 #endif /* _EXYNOS_PCIE_IOMMU_EXP_H_ */

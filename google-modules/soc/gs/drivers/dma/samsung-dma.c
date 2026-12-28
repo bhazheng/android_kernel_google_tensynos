@@ -29,7 +29,11 @@ static unsigned long samsung_dmadev_request(enum dma_ch dma_ch,
 		return 0;
 	}
 
-	channel = (unsigned long)dma_request_slave_channel(dev, ch_name);
+	{
+		struct dma_chan *chan = dma_request_chan(dev, ch_name);
+
+		channel = IS_ERR(chan) ? 0 : (unsigned long)chan;
+	}
 	return channel;
 }
 
@@ -157,4 +161,5 @@ void *samsung_dmadev_get_ops(void)
 }
 EXPORT_SYMBOL(samsung_dmadev_get_ops);
 
+MODULE_DESCRIPTION("Samsung DMA controller support");
 MODULE_LICENSE("GPL");

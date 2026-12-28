@@ -5,8 +5,10 @@
 
 #define pr_fmt(fmt) "sysmmu: " fmt
 
+#include <linux/err.h>
 #include <linux/kmemleak.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of_iommu.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
@@ -72,6 +74,7 @@ static const unsigned int sysmmu_reg_set[MAX_SET_IDX][MAX_REG_IDX] = {
 static struct iommu_ops samsung_sysmmu_ops;
 static struct platform_driver samsung_sysmmu_driver;
 
+static DEFINE_MUTEX(sysmmu_global_init_lock);
 static bool sysmmu_global_init_done;
 static struct device sync_dev;
 static struct kmem_cache *flpt_cache, *slpt_cache;
@@ -239,16 +242,9 @@ static bool samsung_sysmmu_capable(struct device *dev, enum iommu_cap cap)
 	return cap == IOMMU_CAP_CACHE_COHERENCY;
 }
 
-static struct iommu_domain *samsung_sysmmu_domain_alloc(unsigned int type)
+static struct iommu_domain *samsung_sysmmu_domain_alloc_paging(struct device *dev)
 {
 	struct samsung_sysmmu_domain *domain;
-
-	if (type != IOMMU_DOMAIN_UNMANAGED &&
-	    type != IOMMU_DOMAIN_DMA &&
-	    type != IOMMU_DOMAIN_IDENTITY) {
-		pr_err("invalid domain type %u\n", type);
-		return NULL;
-	}
 
 	domain = kzalloc(sizeof(*domain), GFP_KERNEL);
 	if (!domain)
@@ -268,6 +264,7 @@ static struct iommu_domain *samsung_sysmmu_domain_alloc(unsigned int type)
 	pgtable_flush(domain->page_table, domain->page_table + NUM_LV1ENTRIES);
 
 	spin_lock_init(&domain->pgtablelock);
+	domain->domain.pgsize_bitmap = SECT_SIZE | LPAGE_SIZE | SPAGE_SIZE;
 
 	return &domain->domain;
 
@@ -302,7 +299,7 @@ static inline void samsung_sysmmu_detach_drvdata(struct sysmmu_drvdata *data)
 	unsigned long flags;
 
 	spin_lock_irqsave(&data->lock, flags);
-	if (--data->attached_count[0] == 0) {
+	if (data->attached_count[0] && --data->attached_count[0] == 0) {
 		if (pm_runtime_active(data->dev))
 			__sysmmu_disable(data);
 
@@ -408,13 +405,15 @@ static struct samsung_sysmmu_domain *attach_helper(struct iommu_domain *dom, str
 }
 
 static int samsung_sysmmu_attach_dev(struct iommu_domain *dom,
-				     struct device *dev)
+				     struct device *dev,
+				     struct iommu_domain *old)
 {
 	struct sysmmu_clientdata *client;
 	struct samsung_sysmmu_domain *domain;
 	struct sysmmu_groupdata *groupdata;
 	struct sysmmu_drvdata *drvdata;
 	struct iommu_group *group = dev->iommu_group;
+	struct iommu_group *old_group;
 	unsigned long flags;
 	phys_addr_t page_table;
 	int i, ret = -EINVAL;
@@ -429,6 +428,7 @@ static int samsung_sysmmu_attach_dev(struct iommu_domain *dom,
 		return -EBUSY;
 	}
 
+	old_group = domain->group;
 	domain->group = group;
 	groupdata = iommu_group_get_iommudata(group);
 	page_table = virt_to_phys(domain->page_table);
@@ -439,7 +439,8 @@ static int samsung_sysmmu_attach_dev(struct iommu_domain *dom,
 		drvdata = client->sysmmus[i];
 
 		spin_lock(&drvdata->lock);
-		if (drvdata->attached_count[0]++ == 0) {
+		if (drvdata->attached_count[0] == 0) {
+			drvdata->attached_count[0] = 1;
 			list_add(&drvdata->list[0], &groupdata->sysmmu_list[0]);
 			groupdata->has_vcr &= drvdata->has_vcr;
 			drvdata->group = group;
@@ -454,6 +455,8 @@ static int samsung_sysmmu_attach_dev(struct iommu_domain *dom,
 			spin_unlock(&drvdata->lock);
 			spin_unlock_irqrestore(&groupdata->sysmmu_list_lock[0], flags);
 			goto err_drvdata_add;
+		} else {
+			drvdata->attached_count[0]++;
 		}
 		spin_unlock(&drvdata->lock);
 	}
@@ -468,11 +471,14 @@ static int samsung_sysmmu_attach_dev(struct iommu_domain *dom,
 	return 0;
 
 err_drvdata_add:
+	spin_lock_irqsave(&groupdata->sysmmu_list_lock[0], flags);
 	while (i-- > 0) {
 		drvdata = client->sysmmus[i];
 
 		samsung_sysmmu_detach_drvdata(drvdata);
 	}
+	spin_unlock_irqrestore(&groupdata->sysmmu_list_lock[0], flags);
+	domain->group = old_group;
 
 	return ret;
 }
@@ -747,7 +753,7 @@ static int samsung_sysmmu_iotlb_sync_map(struct iommu_domain *dom,
 		if (end < section_end)
 			section_end = end;
 
-		if (lv1ent_section(sent))
+		if (!lv1ent_page(sent))
 			goto next_section;
 
 		pent = page_entry(sent, iova);
@@ -869,6 +875,7 @@ static struct iommu_group *samsung_sysmmu_device_group(struct device *dev)
 	struct platform_device *pdev;
 	struct sysmmu_groupdata *groupdata;
 	unsigned int i;
+	const char *np_name;
 	bool need_unmanaged_domain = false;
 
 	if (device_iommu_mapped(dev))
@@ -890,13 +897,16 @@ static struct iommu_group *samsung_sysmmu_device_group(struct device *dev)
 	if (of_property_read_bool(np, "samsung,unmanaged-domain"))
 		need_unmanaged_domain = true;
 
+	np_name = np->name;
 	of_node_put(np);
 
 	group = platform_get_drvdata(pdev);
 	if (!group) {
-		dev_err(dev, "no group in device_node[%s]\n", np->name);
+		dev_err(dev, "no group in device_node[%s]\n", np_name);
+		put_device(&pdev->dev);
 		return ERR_PTR(-EPROBE_DEFER);
 	}
+	put_device(&pdev->dev);
 
 	if (iommu_group_get_iommudata(group))
 		return group;
@@ -918,12 +928,19 @@ static struct iommu_group *samsung_sysmmu_device_group(struct device *dev)
 
 	if (need_unmanaged_domain) {
 		int ret;
-		struct iommu_domain *domain =
-				iommu_domain_alloc(&platform_bus_type);
+		struct iommu_domain *domain = iommu_paging_domain_alloc(dev);
+
+		if (IS_ERR(domain)) {
+			dev_err(dev, "can't alloc iommu domain\n");
+			iommu_group_put(group);
+			return ERR_CAST(domain);
+		}
 
 		ret = iommu_attach_group(domain, group);
 		if (ret) {
 			dev_err(dev, "failed to attach group, ret:%d\n", ret);
+			iommu_domain_free(domain);
+			iommu_group_put(group);
 			return ERR_PTR(ret);
 		}
 	}
@@ -942,16 +959,26 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
 				   const struct of_phandle_args *args)
 {
 	struct platform_device *sysmmu = of_find_device_by_node(args->np);
-	struct sysmmu_drvdata *data = platform_get_drvdata(sysmmu);
+	struct sysmmu_drvdata *data;
 	struct sysmmu_drvdata **new_link;
 	struct sysmmu_clientdata *client;
 	struct iommu_fwspec *fwspec;
 	unsigned int fwid = 0;
 	int ret;
 
+	if (!sysmmu)
+		return -ENODEV;
+
+	data = platform_get_drvdata(sysmmu);
+	if (!data) {
+		put_device(&sysmmu->dev);
+		return -EPROBE_DEFER;
+	}
+
 	ret = iommu_fwspec_add_ids(dev, &fwid, 1);
 	if (ret) {
 		dev_err(dev, "failed to add fwspec. (err:%d)\n", ret);
+		put_device(&sysmmu->dev);
 		return ret;
 	}
 
@@ -959,9 +986,12 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
 	if (!dev_iommu_priv_get(dev)) {
 		client = devres_alloc(samsung_sysmmu_clientdata_release,
 				      sizeof(*client), GFP_KERNEL);
-		if (!client)
+		if (!client) {
+			put_device(&sysmmu->dev);
 			return -ENOMEM;
+		}
 		dev_iommu_priv_set(dev, client);
+		/* The driver core requires an empty client devres list before probe. */
 		devres_add(&sysmmu->dev, client);
 	}
 
@@ -969,8 +999,10 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
 	new_link = krealloc(client->sysmmus,
 			    sizeof(data) * (client->sysmmu_count + 1),
 			    GFP_KERNEL);
-	if (!new_link)
+	if (!new_link) {
+		put_device(&sysmmu->dev);
 		return -ENOMEM;
+	}
 
 	client->sysmmus = new_link;
 	client->sysmmus[client->sysmmu_count++] = data;
@@ -978,11 +1010,12 @@ static int samsung_sysmmu_of_xlate(struct device *dev,
 	dev_info(dev, "has sysmmu %s (total count:%d)\n",
 		 dev_name(data->dev), client->sysmmu_count);
 
+	put_device(&sysmmu->dev);
 	return ret;
 }
 
 static int samsung_sysmmu_set_dev_pasid(struct iommu_domain *dom, struct device *dev,
-					ioasid_t pasid)
+					ioasid_t pasid, struct iommu_domain *old)
 {
 	struct sysmmu_clientdata *client;
 	struct samsung_sysmmu_domain *domain;
@@ -1061,16 +1094,21 @@ static int samsung_sysmmu_set_dev_pasid(struct iommu_domain *dom, struct device 
 	for (i = 0; i < (int)client->sysmmu_count; i++) {
 		drvdata = client->sysmmus[i];
 		spin_lock(&drvdata->lock);
-		if (drvdata->attached_count[vid]++ == 0) {
+		if (drvdata->attached_count[vid] == 0) {
+			drvdata->attached_count[vid] = 1;
 			list_add(&drvdata->list[vid], &groupdata->sysmmu_list[vid]);
 			drvdata->pgtable[vid] = page_table;
-			drvdata->domain = domain;
 
 			if (pm_runtime_active(drvdata->dev))
 				__sysmmu_enable_vid(drvdata, vid);
 		} else if (drvdata->pgtable[vid] != page_table) {
 			dev_err(dev, "%s vid %u is already attached to other domain\n",
 				dev_name(drvdata->dev), vid);
+			spin_unlock(&drvdata->lock);
+			ret = -EBUSY;
+			goto err_pasid_add;
+		} else {
+			drvdata->attached_count[vid]++;
 		}
 		spin_unlock(&drvdata->lock);
 	}
@@ -1083,6 +1121,27 @@ static int samsung_sysmmu_set_dev_pasid(struct iommu_domain *dom, struct device 
 group_put:
 	iommu_group_put(group);
 	return ret;
+
+err_pasid_add:
+	while (i-- > 0) {
+		drvdata = client->sysmmus[i];
+		spin_lock(&drvdata->lock);
+		if (drvdata->attached_count[vid] && --drvdata->attached_count[vid] == 0) {
+			list_del(&drvdata->list[vid]);
+			drvdata->pgtable[vid] = 0;
+			if (pm_runtime_active(drvdata->dev))
+				__sysmmu_disable_vid(drvdata, vid);
+		}
+		spin_unlock(&drvdata->lock);
+	}
+	spin_unlock_irqrestore(&groupdata->sysmmu_list_lock[vid], flags);
+
+	vid_map = groupdata->vid_map;
+	do {
+		map = vid_map;
+		cpu_relax();
+	} while ((vid_map = cmpxchg(&groupdata->vid_map, map, map & ~BIT(vid))) != map);
+	goto group_put;
 }
 
 static void samsung_sysmmu_remove_dev_pasid(struct device *dev, ioasid_t pasid,
@@ -1116,10 +1175,9 @@ static void samsung_sysmmu_remove_dev_pasid(struct device *dev, ioasid_t pasid,
 		if (!drvdata->has_vcr)
 			continue;
 		spin_lock(&drvdata->lock);
-		if (--drvdata->attached_count[vid] == 0) {
+		if (drvdata->attached_count[vid] && --drvdata->attached_count[vid] == 0) {
 			list_del(&drvdata->list[vid]);
 			drvdata->pgtable[vid] = 0;
-			drvdata->domain = NULL;
 			if (pm_runtime_active(drvdata->dev))
 				__sysmmu_disable_vid(drvdata, vid);
 		}
@@ -1194,16 +1252,58 @@ static void samsung_sysmmu_get_resv_regions(struct device *dev, struct list_head
 	}
 }
 
+static int blocked_domain_attach_dev(struct iommu_domain *dom,
+				     struct device *dev,
+				     struct iommu_domain *old)
+{
+	struct sysmmu_clientdata *client = dev_iommu_priv_get(dev);
+	struct iommu_group *group = dev->iommu_group;
+	struct sysmmu_groupdata *groupdata;
+	unsigned long flags;
+	int i;
+
+	if (!old || old == dom || !client || !group)
+		return 0;
+
+	groupdata = iommu_group_get_iommudata(group);
+	if (!groupdata)
+		return 0;
+
+	spin_lock_irqsave(&groupdata->sysmmu_list_lock[0], flags);
+	for (i = 0; i < (int)client->sysmmu_count; i++) {
+		samsung_sysmmu_detach_drvdata(client->sysmmus[i]);
+	}
+	spin_unlock_irqrestore(&groupdata->sysmmu_list_lock[0], flags);
+
+	return 0;
+}
+
+static int blocked_domain_set_dev_pasid(struct iommu_domain *domain,
+					struct device *dev, ioasid_t pasid,
+					struct iommu_domain *old)
+{
+	if (old && old != domain && old->type != IOMMU_DOMAIN_BLOCKED)
+		samsung_sysmmu_remove_dev_pasid(dev, pasid, old);
+	return 0;
+}
+
+static struct iommu_domain samsung_sysmmu_blocked_domain = {
+	.type	= IOMMU_DOMAIN_BLOCKED,
+	.ops	= &(const struct iommu_domain_ops) {
+		.attach_dev = blocked_domain_attach_dev,
+		.set_dev_pasid = blocked_domain_set_dev_pasid,
+	}
+};
+
 static struct iommu_ops samsung_sysmmu_ops = {
+	.blocked_domain		= &samsung_sysmmu_blocked_domain,
 	.capable		= samsung_sysmmu_capable,
-	.domain_alloc		= samsung_sysmmu_domain_alloc,
+	.domain_alloc_paging	= samsung_sysmmu_domain_alloc_paging,
 	.probe_device		= samsung_sysmmu_probe_device,
 	.release_device		= samsung_sysmmu_release_device,
 	.device_group		= samsung_sysmmu_device_group,
 	.of_xlate		= samsung_sysmmu_of_xlate,
 	.get_resv_regions	= samsung_sysmmu_get_resv_regions,
-	.remove_dev_pasid	= samsung_sysmmu_remove_dev_pasid,
-	.pgsize_bitmap		= SECT_SIZE | LPAGE_SIZE | SPAGE_SIZE,
 	.owner						= THIS_MODULE,
 	.default_domain_ops	= &(const struct iommu_domain_ops) {
 		.attach_dev		= samsung_sysmmu_attach_dev,
@@ -1454,13 +1554,16 @@ static int samsung_sysmmu_device_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	mutex_lock(&sysmmu_global_init_lock);
 	if (!sysmmu_global_init_done) {
 		ret = samsung_sysmmu_init_global();
 		if (ret) {
+			mutex_unlock(&sysmmu_global_init_lock);
 			dev_err(dev, "failed to initialize global data\n");
 			return ret;
 		}
 	}
+	mutex_unlock(&sysmmu_global_init_lock);
 
 	ret = iommu_device_sysfs_add(&data->iommu, data->dev,
 				     NULL, dev_name(dev));
@@ -1487,6 +1590,7 @@ static int samsung_sysmmu_device_probe(struct platform_device *pdev)
 	return 0;
 
 out_sysfs_remove:
+	pm_runtime_disable(dev);
 	iommu_device_sysfs_remove(&data->iommu);
 	return ret;
 }
@@ -1564,4 +1668,5 @@ static struct platform_driver samsung_sysmmu_driver = {
 };
 module_platform_driver(samsung_sysmmu_driver);
 MODULE_SOFTDEP("pre: samsung-iommu-group");
+MODULE_DESCRIPTION("Samsung IOMMU driver");
 MODULE_LICENSE("GPL v2");

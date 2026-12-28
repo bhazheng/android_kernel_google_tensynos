@@ -165,7 +165,9 @@
 #define PCIE_PORT_LINK_CONTROL		0x710
 
 #define PCIE_MISC_CONTROL		0x8BC
+#ifndef DBI_RO_WR_EN
 #define DBI_RO_WR_EN			0x1
+#endif
 
 #define PCIE_COHERENCY_CONTROL_3_OFF	0x8E8
 
