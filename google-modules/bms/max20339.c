@@ -222,7 +222,7 @@ static int max20339_test_lsw1_state(struct max20339_ovp *ovp, int state)
 			break;
 		}
 
-		mdelay(poll_interval_ms);
+		msleep(poll_interval_ms);
 	}
 
 	if (!ret)
@@ -240,7 +240,7 @@ static bool max20339_is_vin_valid(struct max20339_ovp *ovp)
 	if (ret < 0)
 		return false;
 
-	return (val & MAX20339_STATUS_SWITCH_CLOSED) != 0;
+	return (val & MAX20339_STATUS1_VINVALID) != 0;
 }
 
 static int max20339_gpio_get(struct gpio_chip *chip, unsigned int offset)
@@ -294,11 +294,11 @@ static int max20339_gpio_get(struct gpio_chip *chip, unsigned int offset)
 		return max20339_is_vin_valid(ovp) ? 1 : 0;
 	}
 
-	return (val & mask) >> shift;
+	return !!((val & mask) >> shift);
 }
 
-static void max20339_gpio_set(struct gpio_chip *chip,
-			      unsigned int offset, int value)
+static int max20339_gpio_set(struct gpio_chip *chip,
+			     unsigned int offset, int value)
 {
 	int ret;
 	unsigned int tmp;
@@ -339,9 +339,9 @@ static void max20339_gpio_set(struct gpio_chip *chip,
 					 tmp);
 		if (ret < 0)
 			dev_err(&ovp->client->dev, "OVLOSEL update error: ret %d\n", ret);
-		return;
+		return ret;
 	default:
-		return;
+		return -EINVAL;
 	}
 
 	ret = regmap_update_bits_base(ovp->regmap, sw_cntl_reg, mask,  tmp,
@@ -352,11 +352,13 @@ static void max20339_gpio_set(struct gpio_chip *chip,
 	/* poll until update seen */
 	for (i = 0; i < MAX20339_POLL_ATTEMPTS; i++) {
 		ret = regmap_read(ovp->regmap, status_reg, &tmp);
-		if ((tmp & MAX20339_STATUS_SWITCH_CLOSED) == value)
+		if (ret == 0 &&
+		    !!(tmp & MAX20339_STATUS_SWITCH_CLOSED) == !!value)
 			break;
-		mdelay(20);
+		msleep(20);
 	}
 
+	return ret;
 }
 #endif
 
@@ -421,15 +423,21 @@ static int max20339_probe(struct i2c_client *client)
 	ovp->gpio.base = -1;
 	ovp->gpio.ngpio = MAX20339_NUM_GPIOS;
 	ovp->gpio.can_sleep = true;
-	ovp->gpio.fwnode = of_fwnode_handle(of_find_node_by_name(client->dev.of_node,
-								 ovp->gpio.label));
-	if (!ovp->gpio.fwnode)
-		dev_err(&client->dev, "Failed to find %s DT node\n",
-			ovp->gpio.label);
+	{
+		struct device_node *gpio_node;
 
-	ret = devm_gpiochip_add_data(&client->dev, &ovp->gpio, ovp);
-	if (ret)
-		dev_err(&client->dev, "Failed to initialize gpio chip\n");
+		gpio_node = of_find_node_by_name(of_node_get(client->dev.of_node),
+						 ovp->gpio.label);
+		ovp->gpio.fwnode = of_fwnode_handle(gpio_node);
+		if (!ovp->gpio.fwnode)
+			dev_err(&client->dev, "Failed to find %s DT node\n",
+				ovp->gpio.label);
+
+		ret = devm_gpiochip_add_data(&client->dev, &ovp->gpio, ovp);
+		of_node_put(gpio_node);
+		if (ret)
+			dev_err(&client->dev, "Failed to initialize gpio chip\n");
+	}
 #endif
 
 	rc = max20339_setup_irq(ovp);

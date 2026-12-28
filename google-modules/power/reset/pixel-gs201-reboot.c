@@ -57,7 +57,7 @@ enum reboot_cmd {
     CMD_UNKNOWN,
 };
 
-enum reboot_cmd parse_cmd(const char* cmd) {
+static enum reboot_cmd parse_cmd(const char* cmd) {
     if (!strcmp(cmd, "charge"))
         return CMD_CHARGE;
     if (!strcmp(cmd, "bootloader"))

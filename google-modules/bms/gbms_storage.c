@@ -112,6 +112,8 @@ static struct gbms_cache_entry *gbms_cache_lookup(gbms_tag_t tag, size_t *addr)
 
 	hash_for_each_possible(gbms_cache, ce, hnode, hash) {
 		if (ce->tag == tag) {
+			if (addr)
+				*addr = ce->addr;
 			spin_unlock_irqrestore(&providers_lock, flags);
 			return ce;
 		}
@@ -126,7 +128,7 @@ static struct gbms_cache_entry *gbms_cache_add(gbms_tag_t tag,
 					struct gbms_storage_provider *slot)
 {
 	unsigned long flags;
-	struct gbms_cache_entry *entry;
+	struct gbms_cache_entry *entry, *existing;
 
 	if (!gbms_cache_pool || !slot)
 		return 0;
@@ -155,6 +157,13 @@ static struct gbms_cache_entry *gbms_cache_add(gbms_tag_t tag,
 	}
 
 	spin_lock_irqsave(&providers_lock, flags);
+	hash_for_each_possible(gbms_cache, existing, hnode, gbms_cache_hash(tag)) {
+		if (existing->tag == tag) {
+			spin_unlock_irqrestore(&providers_lock, flags);
+			gen_pool_free(gbms_cache_pool, (unsigned long)entry, sizeof(*entry));
+			return existing;
+		}
+	}
 	hash_add(gbms_cache, &entry->hnode, gbms_cache_hash(tag));
 	spin_unlock_irqrestore(&providers_lock, flags);
 
@@ -187,7 +196,7 @@ static int gbms_storage_find_slot(const char *name)
 	for (index = 0; index < gbms_providers_count; index++) {
 		slot = &gbms_providers[index];
 
-		if (strncmp(slot->name, name, strlen(slot->name)) == 0) {
+		if (strcmp(slot->name, name) == 0) {
 			if (!slot->dsc)
 				break;
 
@@ -221,8 +230,8 @@ static int gbms_storage_register_internal(struct gbms_storage_desc *desc,
 
 	slot = &gbms_providers[index];
 	slot->name = name;
-	slot->dsc = desc;
 	slot->ptr = ptr;
+	smp_store_release(&slot->dsc, desc);
 
 	/* resolve refs and check dupes only on real providers */
 	if (slot->dsc && desc) {
@@ -531,12 +540,18 @@ int gbms_storage_offline(const char *name, bool flush)
 
 	if (!gbms_storage_init_done)
 		return -EPROBE_DEFER;
+	if (!name)
+		return -EINVAL;
 
 	spin_lock_irqsave(&providers_lock, flags);
-	index = gbms_storage_find_slot(name);
-	if (index < 0) {
+	for (index = 0; index < gbms_providers_count; index++) {
+		if (gbms_providers[index].name &&
+		    strcmp(gbms_providers[index].name, name) == 0)
+			break;
+	}
+	if (index == gbms_providers_count) {
 		spin_unlock_irqrestore(&providers_lock, flags);
-		return index;
+		return -ENOENT;
 	}
 
 	if (flush)
@@ -669,19 +684,17 @@ static ssize_t debug_set_offline(struct file *filp,
 				 const char __user *user_buf,
 				 size_t count, loff_t *ppos)
 {
-	char name[GBMS_PROVIDER_NAME_MAX];
+	char name[GBMS_PROVIDER_NAME_MAX] = { 0 };
 	int ret;
 
-	ret = simple_write_to_buffer(name, sizeof(name), ppos, user_buf, count);
-	if (!ret)
-		return -EFAULT;
+	ret = simple_write_to_buffer(name, sizeof(name) - 1, ppos, user_buf, count);
+	if (ret <= 0)
+		return ret ?: -EFAULT;
+
+	name[ret] = '\0';
 
 	ret = gbms_storage_offline(name, true);
-	if (ret == 0)
-		ret = count;
-
-	return 0;
-
+	return (ret < 0) ? ret : count;
 }
 
 GBMS_DEBUG_ATTRIBUTE(gbms_providers_offline_ops, NULL, debug_set_offline);
@@ -757,8 +770,8 @@ static ssize_t debug_write_tag_data(struct file *filp,
 	}
 
 	ret = simple_write_to_buffer(buf, ce->count, ppos, user_buf, count);
-	if (!ret) {
-		ret = -EFAULT;
+	if (ret <= 0) {
+		ret = ret ?: -EFAULT;
 		goto wtag_free_mem;
 	}
 
@@ -827,9 +840,10 @@ static ssize_t debug_export_tag(struct file *filp,
 	if (!rootdir)
 		return -ENODEV;
 
-	ret = simple_write_to_buffer(temp, sizeof(temp), ppos, user_buf, count);
-	if (!ret)
-		return -EFAULT;
+	ret = simple_write_to_buffer(temp, sizeof(temp) - 1, ppos, user_buf, count);
+	if (ret <= 0)
+		return ret ?: -EFAULT;
+	temp[ret] = '\0';
 
 	if (temp[0] == '-') {
 		/* remove tag */
@@ -847,7 +861,7 @@ static ssize_t debug_export_tag(struct file *filp,
 	}
 
 	de = debugfs_create_dir(name, rootdir);
-	if (!de) {
+	if (IS_ERR_OR_NULL(de)) {
 		pr_err("cannot create debufsentry for %s\n", name);
 		return -ENODEV;
 	}
@@ -881,6 +895,8 @@ struct gbms_storage_device {
 
 struct gbms_storage_device_seq {
 	struct gbms_storage_device *gbms_device;
+	loff_t index;
+	loff_t count;
 	u8 seq_show_buffer[];
 };
 
@@ -903,10 +919,10 @@ static void *ct_seq_start(struct seq_file *s, loff_t *pos)
 	if (*pos >= ret)
 		return NULL;
 
-	gdev->count = ret;
-	gdev->index = *pos;
+	gdev_seq->count = ret;
+	gdev_seq->index = *pos;
 
-	return &gdev->index;
+	return &gdev_seq->index;
 }
 
 static void *ct_seq_next(struct seq_file *s, void *v, loff_t *pos)
@@ -914,10 +930,9 @@ static void *ct_seq_next(struct seq_file *s, void *v, loff_t *pos)
 	loff_t *spos = (loff_t *)v;
 	struct gbms_storage_device_seq *gdev_seq =
 		(struct gbms_storage_device_seq *)s->private;
-	struct gbms_storage_device *gdev = gdev_seq->gbms_device;
 
 	*pos = ++*spos;
-	if (*pos >= gdev->count)
+	if (*pos >= gdev_seq->count)
 		 spos = NULL;
 
 	return spos;
@@ -979,8 +994,10 @@ static int gbms_storage_dev_open(struct inode *inode, struct file *file)
 
 		seq->private = kzalloc(sizeof(struct gbms_storage_device_seq) +
 				       gdev->entry.count, GFP_KERNEL);
-		if (!seq->private)
+		if (!seq->private) {
+			seq_release(inode, file);
 			return -ENOMEM;
+		}
 
 		gdev_seq = (struct gbms_storage_device_seq *)seq->private;
 		gdev_seq->gbms_device = gdev;
@@ -1011,7 +1028,7 @@ void gbms_storage_cleanup_device(struct gbms_storage_device *gdev)
 		cdev_del(&gdev->hcdev);
 	if (gdev->available)
 		device_destroy(gdev->hcclass, gdev->hcmajor);
-	if (gdev->hcclass)
+	if (!IS_ERR_OR_NULL(gdev->hcclass))
 		class_destroy(gdev->hcclass);
 	if (gdev->hcmajor != -1)
 		unregister_chrdev_region(gdev->hcmajor, 1);
@@ -1023,6 +1040,7 @@ static int gbms_storage_device_init(struct gbms_storage_device *gdev,
 				    const char *name)
 {
 	struct device *hcdev;
+	int ret = -ENODEV;
 
 	mutex_init(&gdev->gdev_lock);
 	gdev->hcmajor = -1;
@@ -1032,12 +1050,17 @@ static int gbms_storage_device_init(struct gbms_storage_device *gdev,
 		goto no_gdev;
 	/* ls /sys/class */
 	gdev->hcclass = class_create(name);
-	if (gdev->hcclass == NULL)
+	if (IS_ERR(gdev->hcclass)) {
+		ret = PTR_ERR(gdev->hcclass);
+		gdev->hcclass = NULL;
 		goto no_gdev;
+	}
 	/* ls /dev/ */
 	hcdev = device_create(gdev->hcclass, NULL, gdev->hcmajor, NULL, name);
-	if (hcdev == NULL)
+	if (IS_ERR(hcdev)) {
+		ret = PTR_ERR(hcdev);
 		goto no_gdev;
+	}
 
 	gdev->available = true;
 	cdev_init(&gdev->hcdev, &hdev_fops);
@@ -1049,7 +1072,7 @@ static int gbms_storage_device_init(struct gbms_storage_device *gdev,
 
 no_gdev:
 	gbms_storage_cleanup_device(gdev);
-	return -ENODEV;
+	return ret;
 }
 
 static void ct_dev_show(struct seq_file *s, const u8 *d, size_t count)
@@ -1322,6 +1345,8 @@ static int __init gbms_storage_init(void)
 static void __exit gbms_storage_exit(void)
 {
 	int ret;
+
+	cancel_delayed_work_sync(&bee_work);
 
 #ifdef CONFIG_DEBUG_FS
 	if (!IS_ERR_OR_NULL(rootdir))

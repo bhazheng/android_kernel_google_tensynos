@@ -267,7 +267,7 @@ int max77779_external_vimon_read_buffer(struct device *dev, uint16_t *buff, size
 	if (!data)
 		return -ENODEV;
 
-
+	mutex_lock(&data->vimon_lock);
 	copy_count = data->buf_len;
 
 	if (buff_max < data->buf_len)
@@ -275,6 +275,7 @@ int max77779_external_vimon_read_buffer(struct device *dev, uint16_t *buff, size
 
 	memcpy(buff, data->buf, copy_count);
 	*count = copy_count;
+	mutex_unlock(&data->vimon_lock);
 
 	return ret;
 }
@@ -298,7 +299,7 @@ int max77779_external_vimon_enable(struct device *dev, bool enable)
 
 	reg = _max77779_bvim_ctrl_bvimon_trig_set(reg, enable);
 	ret = max77779_vimon_reg_write(data, MAX77779_BVIM_CTRL, reg);
-	if (reg < 0) {
+	if (ret < 0) {
 		mutex_unlock(&data->vimon_lock);
 		return -EIO;
 	}
@@ -472,6 +473,12 @@ static void max77779_vimon_handle_data(struct work_struct *work)
 		rsc = MAX77779_VIMON_SMPL_CNT;
 
 	rd_bytes = rsc * MAX77779_VIMON_BYTES_PER_ENTRY * MAX77779_VIMON_ENTRIES_PER_VI_PAIR;
+	if (rd_bytes > data->buf_size) {
+		dev_err(data->dev, "rd_bytes (%d) exceeds buf_size (%zu)\n",
+			rd_bytes, data->buf_size);
+		ret = -EINVAL;
+		goto vimon_handle_data_exit;
+	}
 
 	rd_addr_cnt = rsc * MAX77779_VIMON_ENTRIES_PER_VI_PAIR;
 
@@ -698,6 +705,10 @@ static ssize_t max77779_vimon_show_buff_all(struct file *filp, char __user *buf,
 		return -ENOMEM;
 
 	vals = kcalloc(MAX77779_VIMON_PAGE_SIZE, sizeof(uint16_t), GFP_KERNEL);
+	if (!vals) {
+		kfree(tmp);
+		return -ENOMEM;
+	}
 
 	mutex_lock(&data->vimon_lock);
 	ret = regmap_write(data->regmap, MAX77779_BVIM_PAGE_CTRL, data->debug_buffer_page);
@@ -743,9 +754,10 @@ static ssize_t max77779_vimon_debug_monitor(struct file *filp, const char __user
 	char temp_buf[VIMON_DBG_TEMP_BUFFER_SZ];
 	int mask = 0, cnt = 0, ret;
 
-	ret = simple_write_to_buffer(temp_buf, VIMON_DBG_TEMP_BUFFER_SZ, ppos, buf, count);
-	if (ret < 0)
-		return ret;
+	ret = simple_write_to_buffer(temp_buf, sizeof(temp_buf) - 1, ppos, buf, count);
+	if (ret <= 0)
+		return ret < 0 ? ret : -EINVAL;
+	temp_buf[ret] = '\0';
 
 	if (sscanf(temp_buf, "%d %d", &mask, &cnt) != 2) {
 		dev_err(data->dev, "invalid argument: format should be mask counter\n");
@@ -805,8 +817,11 @@ static int max77779_vimon_init_fs(struct max77779_vimon_data *data)
 	}
 
 	data->de = debugfs_create_dir("max77779_vimon", 0);
-	if (IS_ERR_OR_NULL(data->de))
+	if (IS_ERR_OR_NULL(data->de)) {
+		data->de = NULL;
+		sysfs_remove_group(&data->dev->kobj, &max77779_vimon_attr_grp);
 		return -EINVAL;
+	}
 
 	debugfs_create_u32("address", 0600, data->de, &data->debug_reg_address);
 	debugfs_create_file("data", 0600, data->de, data, &debug_reg_rw_fops);
@@ -817,7 +832,7 @@ static int max77779_vimon_init_fs(struct max77779_vimon_data *data)
 	debugfs_create_file("buffer_page", 0600, data->de, data, &debug_buff_page_rw_fops);
 	debugfs_create_bool("run_in_offmode", 0644, data->de, &data->run_in_offmode);
 
-	debugfs_create_file("debug_monitor", 0444, data->de, data, &debug_monitor_fops);
+	debugfs_create_file("debug_monitor", 0200, data->de, data, &debug_monitor_fops);
 
 	return 0;
 }
@@ -891,7 +906,7 @@ vimon_rearm_interrupt:
 int max77779_vimon_init(struct max77779_vimon_data *data)
 {
 	struct device *dev = data->dev;
-	unsigned int running;
+	int running;
 	uint16_t cfg_mask = 0;
 	uint16_t cfg_mask_lower_bits = 0;
 	unsigned long min_alloc_order;
@@ -936,13 +951,13 @@ int max77779_vimon_init(struct max77779_vimon_data *data)
 	if (ret)
 		data->max_cnt = MAX77779_VIMON_DEFAULT_MAX_CNT;
 
-	ret = of_property_read_u32(dev->of_node, "max77779,max_triggers", &data->max_cnt);
+	ret = of_property_read_u32(dev->of_node, "max77779,max_triggers", &data->max_triggers);
 	if (ret)
 		data->max_triggers = MAX77779_VIMON_DEFAULT_MAX_TRIGGERS;
 
 	data->buf_size = sizeof(*data->buf) * data->max_cnt * data->max_triggers * 2;
 	if (!data->buf_size) {
-		dev_err(dev, "max_cnt=%d, max_cnt=%d invalid buf_size\n",
+		dev_err(dev, "max_cnt=%d, max_triggers=%d invalid buf_size\n",
 			data->max_cnt, data->max_triggers);
 		return -EINVAL;
 	}
@@ -1004,8 +1019,23 @@ EXPORT_SYMBOL_GPL(max77779_vimon_init);
 
 void max77779_vimon_remove(struct max77779_vimon_data *data)
 {
-	unsigned int running;
+	int running;
 	struct vimon_client_info *client, *temp_node;
+
+	unregister_reboot_notifier(&data->reboot_notifier);
+
+	if (data->irq > 0) {
+		disable_irq(data->irq);
+		synchronize_irq(data->irq);
+	}
+
+	sysfs_remove_group(&data->dev->kobj, &max77779_vimon_attr_grp);
+	if (data->de) {
+		debugfs_remove_recursive(data->de);
+		data->de = NULL;
+	}
+
+	cancel_delayed_work_sync(&data->read_data_work);
 
 	mutex_lock(&data->vimon_cb_lock);
 
@@ -1013,28 +1043,26 @@ void max77779_vimon_remove(struct max77779_vimon_data *data)
 		client->client_cb->on_removed(client->private_data);
 
 		list_del(&client->list);
-		gen_pool_free(vimon_cache_pool, (unsigned long)client,
-			      sizeof(struct vimon_client_info));
+		if (vimon_cache_pool)
+			gen_pool_free(vimon_cache_pool, (unsigned long)client,
+				      sizeof(struct vimon_client_info));
 	}
 
 	mutex_unlock(&data->vimon_cb_lock);
 
 	if (vimon_cache_pool) {
 		gen_pool_destroy(vimon_cache_pool);
-		kfree(vimon_cache_mem);
+		vimon_cache_pool = NULL;
 	}
+	kfree(vimon_cache_mem);
+	vimon_cache_mem = NULL;
 
 	running = max77779_vimon_is_running(data);
 	if (running < 0)
 		dev_err(data->dev, "cannot read VIMON HW state (%d)\n", running);
-	if (running || vimon_is_running(data))
+	else if (running || vimon_is_running(data))
 		dev_warn(data->dev, "vimon state HW=%d SW=%d\n",
 			 running, data->state);
-
-	if (data->de)
-		debugfs_remove(data->de);
-	if (data->irq)
-		free_irq(data->irq, data);
 }
 EXPORT_SYMBOL_GPL(max77779_vimon_remove);
 

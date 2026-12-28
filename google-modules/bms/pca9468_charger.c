@@ -552,7 +552,7 @@ static int pca9468_set_charging(struct pca9468_charger *pca9468, bool enable)
 
 
 		/* Wait 50ms, first to keep the start-up sequence */
-		mdelay(50);
+		msleep(50);
 		/* Wait 150ms */
 		msleep(150);
 

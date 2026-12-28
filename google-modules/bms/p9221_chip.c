@@ -1,3 +1,4 @@
+#include <linux/gpio/consumer.h>
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * P9221 Wireless Charger Driver chip revision specific functions.
@@ -113,7 +114,7 @@ static int p9412_chip_set_rx_ilim(struct p9221_charger_data *chgr, u32 ma)
 {
 	u8 val;
 
-	if (ma > P9412_RX_ILIM_MAX_MA)
+	if (ma < 100 || ma > P9412_RX_ILIM_MAX_MA)
 		return -EINVAL;
 
 	val = (ma / 100) - 1;
@@ -1145,7 +1146,7 @@ static int p9412_chip_tx_mode(struct p9221_charger_data *chgr, bool enable)
 		logbuffer_log(chgr->rtx_log, "fail to set RTxFOD threshold, ret=%d\n", ret);
 
 	if (chgr->pdata->apbst_en && !chgr->pdata->hw_ocp_det)
-		mod_delayed_work(system_wq, &chgr->chk_rtx_ocp_work, 0);
+		mod_delayed_work(system_percpu_wq, &chgr->chk_rtx_ocp_work, 0);
 
 	return 0;
 }
@@ -1227,7 +1228,7 @@ static int ra9530_chip_tx_mode(struct p9221_charger_data *chgr, bool enable)
 
 	/* TODO: b/289877860 check if this is needed in RA9530 */
 	//if (chgr->pdata->apbst_en && !chgr->pdata->hw_ocp_det)
-	//	mod_delayed_work(system_wq, &chgr->chk_rtx_ocp_work, 0);
+	//	mod_delayed_work(system_percpu_wq, &chgr->chk_rtx_ocp_work, 0);
 
 	logbuffer_log(chgr->rtx_log, "rtx mode=1");
 
@@ -1335,22 +1336,25 @@ static int p9412_send_ccreset(struct p9221_charger_data *chgr)
 	if (ret == 0)
 		ret = chgr->chip_set_cmd(chgr, P9412_COM_CCACTIVATE);
 
-	mutex_unlock(&chgr->cmd_lock);
-
 	if (ret < 0) {
 		chgr->cc_reset_pending = false;
+		mutex_unlock(&chgr->cmd_lock);
 		goto error_done;
 	}
+
+	mutex_unlock(&chgr->cmd_lock);
 
 	/* ccreset needs 100ms, so set the timeout to 500ms */
 	wait_event_timeout(chgr->ccreset_wq, chgr->cc_reset_pending == false,
 			   msecs_to_jiffies(500));
 
+	mutex_lock(&chgr->cmd_lock);
 	if (chgr->cc_reset_pending) {
 		/* TODO: offline or command failed? */
 		chgr->cc_reset_pending = false;
 		ret = -ETIMEDOUT;
 	}
+	mutex_unlock(&chgr->cmd_lock);
 
 error_done:
 	if (ret != 0)
@@ -1384,22 +1388,25 @@ static int ra9530_send_ccreset(struct p9221_charger_data *chgr)
 	if (ret == 0)
 		ret = chgr->chip_set_cmd(chgr, P9412_COM_CCACTIVATE);
 
-	mutex_unlock(&chgr->cmd_lock);
-
 	if (ret < 0) {
 		chgr->cc_reset_pending = false;
+		mutex_unlock(&chgr->cmd_lock);
 		goto error_done;
 	}
+
+	mutex_unlock(&chgr->cmd_lock);
 
 	/* ccreset needs 100ms, so set the timeout to 500ms */
 	wait_event_timeout(chgr->ccreset_wq, chgr->cc_reset_pending == false,
 			   msecs_to_jiffies(500));
 
+	mutex_lock(&chgr->cmd_lock);
 	if (chgr->cc_reset_pending) {
 		/* TODO: offline or command failed? */
 		chgr->cc_reset_pending = false;
 		ret = -ETIMEDOUT;
 	}
+	mutex_unlock(&chgr->cmd_lock);
 
 error_done:
 	if (ret != 0)
@@ -1427,7 +1434,7 @@ static int p9222_send_repeat_eop(struct p9221_charger_data *chgr, u8 reason)
 			dev_err(&chgr->client->dev, "fail send eop_%d (%d)\n", count, ret);
 			return ret;
 		}
-		mdelay(500);
+		msleep(500);
 
 		/* Check Tx is offline due to EPT command works */
 		ret = chgr->reg_read_8(chgr, P9221_STATUS_REG, &val);
@@ -1499,7 +1506,7 @@ static int p9412_send_3eop(struct p9221_charger_data *chgr, u8 reason)
 		} else
 			dev_info(&chgr->client->dev, "send eop command success\n");
 
-		mdelay(500);
+		msleep(500);
 
 		ret = chgr->reg_read_8(chgr, P9221_STATUS_REG, &val);
 		if (ret < 0)
@@ -1767,12 +1774,14 @@ static int p9412_chip_renegotiate_pwr(struct p9221_charger_data *chgr)
 		ret = chgr->reg_read_8(chgr,
 				       P9221R5_EPP_RENEGOTIATION_REG,
 				       &val8);
-		if (val8 & P9412_RN_STATUS_DONE) {
-			ret = 0;
-			break;
-		} else if (val8 & P9412_RN_STATUS_ERROR) {
-			ret = -EIO;
-			break;
+		if (ret == 0) {
+			if (val8 & P9412_RN_STATUS_DONE) {
+				ret = 0;
+				break;
+			} else if (val8 & P9412_RN_STATUS_ERROR) {
+				ret = -EIO;
+				break;
+			}
 		}
 	}
 	logbuffer_log(chgr->log, "%s: status = 0x%02x (tries = %d)",
@@ -1955,7 +1964,7 @@ error_exit:
 static int p9412_prop_mode_enable(struct p9221_charger_data *chgr, int req_pwr)
 {
 	const int req_pwr_val = req_pwr * 2 / 1000;
-	int ret = 0, loops, i, txpwr_mw;
+	int ret = 0, loops, i, txpwr_mw = 0;
 	u8 val8, cdmode, txpwr, pwr_stp, mode_sts, err_sts, prop_cur_pwr, prop_req_pwr;
 	u32 val = 0;
 
@@ -2167,7 +2176,7 @@ err_exit:
 					    P9XXX_CDMODE_ENABLE_ICL_UA, false);
 		if (rc <0)
 			dev_err(&chgr->client->dev, "%s: cannot remove HPP voter (%d)\n",
-				__func__, ret);
+				__func__, rc);
 	}
 
 	return chgr->prop_mode_en;
@@ -2176,7 +2185,7 @@ err_exit:
 static int ra9530_prop_mode_enable(struct p9221_charger_data *chgr, int req_pwr)
 {
 	const int req_pwr_val = req_pwr * 2 / 1000;
-	int ret, loops, i, max_wait_time, loop_cnt, txpwr_mw;
+	int ret, loops, i, max_wait_time, loop_cnt, txpwr_mw = 0;
 	u8 val8, cdmode, txpwr, pwr_stp, mode_sts, err_sts, prop_cur_pwr, prop_req_pwr;
 
 	ret = chgr->chip_get_sys_mode(chgr, &val8);
@@ -2380,7 +2389,7 @@ err_exit:
 					    P9XXX_PROPMODE_ENABLE_ICL_UA, false);
 		if (rc <0)
 			dev_err(&chgr->client->dev, "%s: cannot remove HPP voter (%d)\n",
-				__func__, ret);
+				__func__, rc);
 
 		if (chgr->chg_mode_votable) {
 			gvotable_cast_long_vote(chgr->chg_mode_votable,
@@ -3077,7 +3086,7 @@ int p9xxx_gpio_set_value(struct p9221_charger_data *chgr, int gpio, int value)
 		return -EINVAL;
 
 	logbuffer_log(chgr->log, "%s: set gpio %d to %d", __func__, gpio, value);
-	gpio_set_value_cansleep(gpio, value);
+	gpiod_set_raw_value_cansleep(gpio_to_desc(gpio), value);
 
 	return 0;
 }
@@ -3110,7 +3119,7 @@ static int p9xxx_gpio_get(struct gpio_chip *chip, unsigned int offset)
 
 #define P9412_BPP_VOUT_DFLT	5000
 #define P9412_BPP_WLC_OTG_VOUT	5200
-static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+static int p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
 {
 	struct p9221_charger_data *charger = gpiochip_get_data(chip);
 	int ret = 0, vout_mv;
@@ -3148,7 +3157,7 @@ static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int valu
 		if (charger->pdata->wlc_en < 0)
 			break;
 		value = (!!value) ^ charger->pdata->wlc_en_act_low;
-		gpio_direction_output(charger->pdata->wlc_en, value);
+		ret = gpio_direction_output(charger->pdata->wlc_en, value);
 		break;
 	case P9XXX_GPIO_DC_SW_EN:
 		ret = p9xxx_gpio_set_value(charger, charger->pdata->dc_switch_gpio, value);
@@ -3158,7 +3167,7 @@ static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int valu
 		if (charger->pdata->irq_det_gpio >= 0 &&
 		    value && charger->online && !charger->online_spoof) {
 			if (charger->pdata->ldo_en_gpio > 0) {
-				gpio_set_value_cansleep(charger->pdata->ldo_en_gpio, 1);
+				gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ldo_en_gpio), 1);
 				logbuffer_prlog(charger->log,
 					"online_spoof=1 ldo_en=1 online=%d", charger->online);
 			} else {
@@ -3172,13 +3181,13 @@ static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int valu
 			/* Prevent device removal while spoofing is enabled */
 			if (charger->det_status == 1) {
 				__pm_stay_awake(charger->det_status_ws);
-				mod_delayed_work(system_wq, &charger->change_det_status_work,
+				mod_delayed_work(system_percpu_wq, &charger->change_det_status_work,
 						 msecs_to_jiffies(DET_READY_DEBOUNCE_MS));
 			}
 		}
 		mutex_unlock(&charger->irq_det_lock);
 		if (!value && charger->pdata->ldo_en_gpio > 0) {
-			gpio_set_value_cansleep(charger->pdata->ldo_en_gpio, 0);
+			gpiod_set_raw_value_cansleep(gpio_to_desc(charger->pdata->ldo_en_gpio), 0);
 			logbuffer_prlog(charger->log, "pxxx_gpio online_spoof=0 ldo_en_gpio=0");
 		}
 		pr_debug("%s: GPIO offset=%d value=%d charger->det_status:%d online=%d",
@@ -3232,6 +3241,7 @@ static void p9xxx_gpio_set(struct gpio_chip *chip, unsigned int offset, int valu
 	if (ret < 0)
 		dev_err(&charger->client->dev, "GPIO%d: value=%d ret:%d\n",
 			offset, value, ret);
+	return ret;
 }
 
 void p9xxx_gpio_init(struct p9221_charger_data *charger)

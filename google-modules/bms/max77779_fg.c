@@ -22,7 +22,12 @@
 #include <linux/of.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
+#include <linux/xarray.h>
 #include "max77779_fg.h"
+
+#define MAX77779_FG_IRQ_REQUESTED	BIT(0)
+#define MAX77779_FG_IRQ_WAKE_EN		BIT(1)
+static DEFINE_XARRAY(max77779_fg_irq_state);
 
 /* sync from google/logbuffer.c */
 #define LOG_BUFFER_ENTRY_SIZE	256
@@ -339,13 +344,14 @@ int max77779_external_fg_reg_read(struct device *dev, uint16_t reg, uint16_t *va
 	unsigned int tmp = 0;
 	int ret;
 
+	if (!val)
+		return -EINVAL;
+
 	if (!chip || !chip->regmap.regmap)
 		return -ENODEV;
 
 	if (max77779_fg_resume_check(chip))
 		return -EAGAIN;
-
-	tmp = *val;
 
 	ret = regmap_read(chip->regmap.regmap, reg, &tmp);
 	if (ret < 0)
@@ -420,7 +426,7 @@ static int max77779_fg_model_reload(struct max77779_fg_chip *chip, bool force)
 	chip->model_reload = MAX77779_FG_LOAD_MODEL_REQUEST;
 	chip->model_ok = false;
 	chip->por = true;
-	mod_delayed_work(system_wq, &chip->model_work, 0);
+	mod_delayed_work(system_percpu_wq, &chip->model_work, 0);
 
 	return 0;
 }
@@ -1048,7 +1054,7 @@ static int max77779_fg_find_pmic(struct max77779_fg_chip *chip)
 static int max77779_fg_get_fw_ver(struct max77779_fg_chip *chip)
 {
 	uint8_t fw_rev, fw_sub_rev, pmic_revision;
-	u16 fg_ic_info;
+	u16 fg_ic_info = 0;
 	int ret;
 
 	ret = max77779_fg_find_pmic(chip);
@@ -1672,7 +1678,12 @@ static int max77779_fg_aafv_update(struct max77779_fg_chip *chip)
 			       MAX77779_FG_MiscCfg_FUS_CLEAR, MAX77779_FG_MiscCfg_FUS_SHIFT,
 			       &idx);
 	if (ret) {
+		int lock_ret;
+
 		dev_err(chip->dev, "failed to maxfg_aafv_apply (%d)\n", ret);
+		lock_ret = max77779_fg_usr_lock_section(&chip->regmap, MAX77779_FG_ALL_SECTION, true);
+		if (lock_ret)
+			dev_err(chip->dev, "failed to relock ret=%d\n", lock_ret);
 		return ret;
 	}
 
@@ -1811,7 +1822,7 @@ static int max77779_gbms_fg_set_property(struct power_supply *psy,
 		}
 		mutex_unlock(&ce->batt_ce_lock);
 
-		mod_delayed_work(system_wq, &chip->model_work, msecs_to_jiffies(351));
+		mod_delayed_work(system_percpu_wq, &chip->model_work, msecs_to_jiffies(351));
 
 		break;
 	case GBMS_PROP_HEALTH_ACT_IMPEDANCE:
@@ -2262,7 +2273,7 @@ static struct device_node *max77779_fg_find_batt_node(struct max77779_fg_chip *c
 	u32 batt_id_kohm;
 	int ret;
 
-	config_node = of_find_node_by_name(dev->of_node, "max77779,config");
+	config_node = of_find_node_by_name(of_node_get(dev->of_node), "max77779,config");
 	if (!config_node) {
 		dev_warn(dev, "Failed to find max77779,config setting\n");
 		return NULL;
@@ -2273,10 +2284,13 @@ static struct device_node *max77779_fg_find_batt_node(struct max77779_fg_chip *c
 		if (ret != 0)
 			continue;
 
-		if (batt_id == batt_id_kohm)
+		if (batt_id == batt_id_kohm) {
+			of_node_put(config_node);
 			return child_node;
+		}
 	}
 
+	of_node_put(config_node);
 	return NULL;
 }
 
@@ -2337,13 +2351,31 @@ int max77779_fg_enable_firmware_update(struct device *dev, bool enable) {
 
 	/* enable/disable irq for firmware update */
 	if (enable && !chip->irq_disabled) {
+		unsigned long irq_state = xa_to_value(xa_load(&max77779_fg_irq_state,
+							      (unsigned long)chip));
+
 		chip->irq_disabled = true;
-		disable_irq_wake(chip->irq);
-		disable_irq(chip->irq);
+		if (irq_state & MAX77779_FG_IRQ_WAKE_EN) {
+			disable_irq_wake(chip->irq);
+			irq_state &= ~MAX77779_FG_IRQ_WAKE_EN;
+			xa_store(&max77779_fg_irq_state, (unsigned long)chip,
+				 xa_mk_value(irq_state), GFP_KERNEL);
+		}
+		if (irq_state & MAX77779_FG_IRQ_REQUESTED)
+			disable_irq(chip->irq);
 	} else if (!enable && chip->irq_disabled) {
+		unsigned long irq_state = xa_to_value(xa_load(&max77779_fg_irq_state,
+							      (unsigned long)chip));
+
 		chip->irq_disabled = false;
-		enable_irq(chip->irq);
-		enable_irq_wake(chip->irq);
+		if (irq_state & MAX77779_FG_IRQ_REQUESTED) {
+			enable_irq(chip->irq);
+			if (enable_irq_wake(chip->irq) == 0) {
+				irq_state |= MAX77779_FG_IRQ_WAKE_EN;
+				xa_store(&max77779_fg_irq_state, (unsigned long)chip,
+					 xa_mk_value(irq_state), GFP_KERNEL);
+			}
+		}
 	}
 
 	chip->fw_update_mode = enable;
@@ -2388,6 +2420,8 @@ static int max77779_fg_init_model(struct max77779_fg_chip *chip)
 		return 0;
 
 	/* ->batt_id negative for no lookup */
+	of_node_put(chip->batt_node);
+	chip->batt_node = NULL;
 	if (chip->batt_id >= 0) {
 		chip->batt_node = max77779_fg_find_batt_node(chip);
 		pr_debug("node found=%d for ID=%d\n",
@@ -2424,8 +2458,10 @@ static int debug_batt_id_set(void *data, u64 val)
 	mutex_lock(&chip->model_lock);
 
 	/* reset state (if needed) */
-	if (chip->model_data)
+	if (chip->model_data) {
 		max77779_free_data(chip->model_data);
+		chip->model_data = NULL;
+	}
 	chip->batt_id = val;
 
 	/* re-init the model data (lookup in DT) */
@@ -2511,17 +2547,19 @@ static ssize_t debug_get_reglog_writes(struct file *filp, char __user *buf,
 				       size_t count, loff_t *ppos)
 {
 	char *buff;
+	size_t alloc_size;
 	ssize_t rc = 0;
 	struct maxfg_reglog *reglog = (struct maxfg_reglog *)filp->private_data;
 
-	if (*ppos)
+	if (*ppos || count == 0)
 		return 0;
 
-	buff = kmalloc(count, GFP_KERNEL);
+	alloc_size = min_t(size_t, count, PAGE_SIZE);
+	buff = kmalloc(alloc_size, GFP_KERNEL);
 	if (!buff)
 		return -ENOMEM;
 
-	max77779_fg_reglog_dump(reglog, count, buff);
+	max77779_fg_reglog_dump(reglog, alloc_size, buff);
 	rc = simple_read_from_buffer(buf, count, ppos, buff, strlen(buff));
 
 	kfree(buff);
@@ -2575,14 +2613,15 @@ static ssize_t max77779_fg_set_custom_model(struct file *filp, const char __user
 	if (!tmp)
 		return -ENOMEM;
 
-	ret = simple_write_to_buffer(tmp, PAGE_SIZE, ppos, user_buf, count);
-	if (!ret) {
+	ret = simple_write_to_buffer(tmp, PAGE_SIZE - 1, ppos, user_buf, count);
+	if (ret <= 0) {
 		kfree(tmp);
-		return -EFAULT;
+		return ret < 0 ? ret : -EFAULT;
 	}
+	tmp[ret] = '\0';
 
 	mutex_lock(&chip->model_lock);
-	ret = max77779_fg_model_sscan(chip->model_data, tmp, count);
+	ret = max77779_fg_model_sscan(chip->model_data, tmp, ret);
 	if (ret < 0)
 		count = ret;
 	mutex_unlock(&chip->model_lock);
@@ -2638,14 +2677,15 @@ static ssize_t max77779_fg_set_custom_param(struct file *filp, const char __user
 	if (!tmp)
 		return -ENOMEM;
 
-	ret = simple_write_to_buffer(tmp, PAGE_SIZE, ppos, user_buf, count);
-	if (!ret) {
+	ret = simple_write_to_buffer(tmp, PAGE_SIZE - 1, ppos, user_buf, count);
+	if (ret <= 0) {
 		kfree(tmp);
-		return -EFAULT;
+		return ret < 0 ? ret : -EFAULT;
 	}
+	tmp[ret] = '\0';
 
 	mutex_lock(&chip->model_lock);
-	ret = max77779_fg_param_sscan(chip->model_data, tmp, count);
+	ret = max77779_fg_param_sscan(chip->model_data, tmp, ret);
 	if (ret < 0)
 		count = ret;
 	mutex_unlock(&chip->model_lock);
@@ -2876,10 +2916,14 @@ static int debug_ini_reload(void *data, u64 val)
 	struct max77779_fg_chip *chip = data;
 	int ret;
 
-	if (chip->model_data)
+	mutex_lock(&chip->model_lock);
+	if (chip->model_data) {
 		max77779_free_data(chip->model_data);
+		chip->model_data = NULL;
+	}
 	/* re-init the model data (lookup in DT) */
 	ret = max77779_fg_init_model(chip);
+	mutex_unlock(&chip->model_lock);
 	dev_info(chip->dev, "ini_model (ret=%d)\n", ret);
 
 	return ret;
@@ -3357,7 +3401,7 @@ static void max77779_fg_model_work(struct work_struct *work)
 		power_supply_changed(chip->psy);
 	} else if (chip->model_reload >= MAX77779_FG_LOAD_MODEL_REQUEST) {
 		chip->model_reload += 1;
-		mod_delayed_work(system_wq, &chip->model_work, msecs_to_jiffies(1000));
+		mod_delayed_work(system_percpu_wq, &chip->model_work, msecs_to_jiffies(1000));
 	}
 
 	mutex_unlock(&chip->model_lock);
@@ -3501,9 +3545,16 @@ static int max77779_fg_init_chip(struct max77779_fg_chip *chip)
 	 * 1. The battery ID cannot be read.
 	 * 2. The battery ID is not in supported specifications.
 	 */
-	if (!chip->batt_id_defer_cnt || !max77779_fg_find_batt_node(chip)) {
-		chip->batt_id = DEFAULT_BATTERY_ID;
-		dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+	{
+		struct device_node *batt_node = chip->batt_id_defer_cnt ?
+			max77779_fg_find_batt_node(chip) : NULL;
+
+		if (!batt_node) {
+			chip->batt_id = DEFAULT_BATTERY_ID;
+			dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+		} else {
+			of_node_put(batt_node);
+		}
 	}
 
 	/* TODO: b/283489811 - fix this */
@@ -3613,8 +3664,9 @@ static void max77779_fg_read_serial_number(struct max77779_fg_chip *chip)
 	char buff[32] = {0};
 	int ret = gbms_storage_read(GBMS_TAG_MINF, buff, GBMS_MINF_LEN);
 
-	if (ret >= 0)
-		strncpy(chip->serial_number, buff, ret);
+	if (ret > 0)
+		strscpy_pad(chip->serial_number, buff,
+			    min_t(size_t, sizeof(chip->serial_number), sizeof(buff)));
 	else
 		chip->serial_number[0] = '\0';
 }
@@ -3636,6 +3688,10 @@ static void max77779_fg_init_work(struct work_struct *work)
 	if (ret == -EPROBE_DEFER) {
 		schedule_delayed_work(&chip->init_work,
 			msecs_to_jiffies(MAX77779_FG_DELAY_INIT_MS));
+		return;
+	}
+	if (ret < 0) {
+		dev_err(chip->dev, "max77779_fg_init_chip failed (%d)\n", ret);
 		return;
 	}
 
@@ -3660,23 +3716,33 @@ static void max77779_fg_init_work(struct work_struct *work)
 			chip->irq, ret);
 
 	if (ret == 0) {
+		unsigned long irq_state = MAX77779_FG_IRQ_REQUESTED;
+
 		device_init_wakeup(chip->dev, true);
 		ret = enable_irq_wake(chip->irq);
 		if (ret)
 			dev_err(chip->dev, "Error enabling irq wake ret:%d\n", ret);
+		else
+			irq_state |= MAX77779_FG_IRQ_WAKE_EN;
+		xa_store(&max77779_fg_irq_state, (unsigned long)chip,
+			 xa_mk_value(irq_state), GFP_KERNEL);
 	}
 
 
 	de = debugfs_create_dir(chip->max77779_fg_psy_desc.psy_dsc.name, 0);
-	if (IS_ERR_OR_NULL(de))
+	if (IS_ERR_OR_NULL(de)) {
 		dev_warn(chip->dev, "debugfs not available (%ld)\n", PTR_ERR(de));
-
-	max77779_fg_init_sysfs(chip, de);
+		de = NULL;
+	} else {
+		max77779_fg_init_sysfs(chip, de);
+	}
 
 	/* call after max77779_fg_init_chip */
-	chip->dynrel_state.relcfg_allow = max77779_get_relaxcfg(chip->model_data);
+	if (chip->model_data)
+		chip->dynrel_state.relcfg_allow = max77779_get_relaxcfg(chip->model_data);
 	maxfg_dynrel_init(&chip->dynrel_state, chip->dev->of_node);
-	max77779_dynrel_init_sysfs(chip, de);
+	if (de)
+		max77779_dynrel_init_sysfs(chip, de);
 
 	/* if POR, model work will do it after complete */
 	if (!chip->por)
@@ -3905,13 +3971,16 @@ int max77779_fg_init(struct max77779_fg_chip *chip)
 		dev_warn(chip->dev, "Unable to mask all interrupts (%d)\n", ret);
 
 	psy_cfg.drv_data = chip;
-	psy_cfg.of_node = chip->dev->of_node;
+	psy_cfg.fwnode = of_fwnode_handle(chip->dev->of_node);
 
 	ret = of_property_read_string(dev->of_node, "max77779,dual-battery", &psy_name);
-	if (ret == 0)
+	if (ret == 0) {
 		chip->max77779_fg_psy_desc.psy_dsc.name = devm_kstrdup(dev, psy_name, GFP_KERNEL);
-	else
+		if (!chip->max77779_fg_psy_desc.psy_dsc.name)
+			return -ENOMEM;
+	} else {
 		chip->max77779_fg_psy_desc.psy_dsc.name = "max77779fg";
+	}
 
 	dev_info(dev, "max77779_fg_psy_desc.name=%s\n", chip->max77779_fg_psy_desc.psy_dsc.name);
 
@@ -3920,7 +3989,7 @@ int max77779_fg_init(struct max77779_fg_chip *chip)
 		ret = PTR_ERR(chip->ce_log);
 		dev_err(dev, "failed to obtain logbuffer, ret=%d\n", ret);
 		chip->ce_log = NULL;
-		goto irq_unregister;
+		goto err_logs;
 	}
 
 	scnprintf(monitor_name, sizeof(monitor_name), "%s_%s",
@@ -3930,7 +3999,7 @@ int max77779_fg_init(struct max77779_fg_chip *chip)
 		ret = PTR_ERR(chip->monitor_log);
 		dev_err(dev, "failed to obtain logbuffer, ret=%d\n", ret);
 		chip->monitor_log = NULL;
-		goto irq_unregister;
+		goto err_logs;
 	}
 
 	/* POWER_SUPPLY_PROP_TEMP and model load need the version info */
@@ -3959,7 +4028,8 @@ int max77779_fg_init(struct max77779_fg_chip *chip)
 	if (IS_ERR(chip->psy)) {
 		dev_err(dev, "Couldn't register as power supply\n");
 		ret = PTR_ERR(chip->psy);
-		goto power_supply_unregister;
+		chip->psy = NULL;
+		goto err_logs;
 	}
 
 	ret = sysfs_create_group(&chip->psy->dev.kobj, &max77779_fg_attr_grp);
@@ -4004,10 +4074,15 @@ int max77779_fg_init(struct max77779_fg_chip *chip)
 
 	return 0;
 
-power_supply_unregister:
-	power_supply_unregister(chip->psy);
-irq_unregister:
-	free_irq(chip->irq, chip);
+err_logs:
+	if (chip->monitor_log) {
+		logbuffer_unregister(chip->monitor_log);
+		chip->monitor_log = NULL;
+	}
+	if (chip->ce_log) {
+		logbuffer_unregister(chip->ce_log);
+		chip->ce_log = NULL;
+	}
 
 	return ret;
 }
@@ -4015,30 +4090,53 @@ EXPORT_SYMBOL_GPL(max77779_fg_init);
 
 void max77779_fg_remove(struct max77779_fg_chip *chip)
 {
+	unsigned long irq_state;
+	struct dentry *de;
+
+	irq_state = xa_to_value(xa_erase(&max77779_fg_irq_state,
+					 (unsigned long)chip));
+	if (irq_state & MAX77779_FG_IRQ_WAKE_EN)
+		disable_irq_wake(chip->irq);
+	if (irq_state & MAX77779_FG_IRQ_REQUESTED)
+		disable_irq(chip->irq);
+	device_init_wakeup(chip->dev, false);
+
+	if (chip->psy)
+		sysfs_remove_group(&chip->psy->dev.kobj, &max77779_fg_attr_grp);
+	if (chip->max77779_fg_psy_desc.psy_dsc.name) {
+		de = debugfs_lookup(chip->max77779_fg_psy_desc.psy_dsc.name, NULL);
+		if (!IS_ERR_OR_NULL(de)) {
+			debugfs_remove_recursive(de);
+			dput(de);
+		}
+	}
+
+	cancel_delayed_work_sync(&chip->init_work);
+	cancel_delayed_work_sync(&chip->model_work);
+	cancel_delayed_work_sync(&chip->stuck_monitor_work);
+	cancel_delayed_work_sync(&chip->cap_estimate.settle_timer);
+
+	if (chip->monitor_log) {
+		logbuffer_unregister(chip->monitor_log);
+		chip->monitor_log = NULL;
+	}
 	if (chip->ce_log) {
 		logbuffer_unregister(chip->ce_log);
 		chip->ce_log = NULL;
 	}
-
 	if (chip->fg_wake_lock) {
 		wakeup_source_unregister(chip->fg_wake_lock);
 		chip->fg_wake_lock = NULL;
 	}
 
-	if (chip->model_data)
+	gbms_storage_offline("max77779fg", false);
+	of_node_put(chip->batt_node);
+	chip->batt_node = NULL;
+
+	if (chip->model_data) {
 		max77779_free_data(chip->model_data);
-	cancel_delayed_work(&chip->init_work);
-	cancel_delayed_work(&chip->model_work);
-	cancel_delayed_work(&chip->stuck_monitor_work);
-
-	disable_irq_wake(chip->irq);
-	device_init_wakeup(chip->dev, false);
-	if (chip->irq)
-		free_irq(chip->irq, chip);
-
-	if (chip->psy)
-		power_supply_unregister(chip->psy);
-
+		chip->model_data = NULL;
+	}
 	maxfg_free_capture_buf(&chip->cb_lh);
 }
 EXPORT_SYMBOL_GPL(max77779_fg_remove);

@@ -462,6 +462,7 @@ struct power_metrics_data {
 };
 
 struct power_metrics {
+	struct mutex lock;
 	unsigned int polling_rate;
 	unsigned int interval;
 	unsigned int idx;
@@ -1068,7 +1069,7 @@ static int psy_changed(struct notifier_block *nb,
 
 	if (action == PSY_EVENT_PROP_CHANGED &&
 	    (!strcmp(psy->desc->name, batt_drv->fg_psy_name))) {
-		mod_delayed_work(system_wq, &batt_drv->batt_work, 0);
+		mod_delayed_work(system_power_efficient_wq, &batt_drv->batt_work, 0);
 	}
 
 	return NOTIFY_OK;
@@ -5844,7 +5845,7 @@ static int batt_chg_logic(struct batt_drv *batt_drv)
 		/* released in battery_work() */
 		__pm_stay_awake(batt_drv->poll_ws);
 		batt_drv->batt_fast_update_cnt = BATT_WORK_FAST_RETRY_CNT;
-		mod_delayed_work(system_wq, &batt_drv->batt_work,
+		mod_delayed_work(system_power_efficient_wq, &batt_drv->batt_work,
 				 msecs_to_jiffies(BATT_WORK_FAST_RETRY_MS));
 
 		/* TODO: move earlier and include the change to the curve */
@@ -6458,9 +6459,11 @@ static ssize_t debug_set_ssoc_uicurve(struct file *filp,
 	int ret, curve_type;
 	char buf[8] = {0};
 
-	ret = simple_write_to_buffer(buf, sizeof(buf), ppos, user_buf, count);
-	if (!ret)
-		return -EFAULT;
+	ret = simple_write_to_buffer(buf, sizeof(buf) - 1, ppos, user_buf, count);
+	if (ret <= 0)
+		return ret ? ret : -EFAULT;
+
+	buf[ret] = '\0';
 
 	mutex_lock(&batt_drv->chg_lock);
 
@@ -6473,10 +6476,7 @@ static ssize_t debug_set_ssoc_uicurve(struct file *filp,
 
 	mutex_unlock(&batt_drv->chg_lock);
 
-	if (ret == 0)
-		ret = count;
-
-	return 0;
+	return ret < 0 ? ret : count;
 }
 
 BATTERY_DEBUG_ATTRIBUTE(debug_ssoc_uicurve_cstr_fops,
@@ -6642,11 +6642,15 @@ static ssize_t debug_get_chg_raw_profile(struct file *filp,
 
 		if (enabled) {
 			len = gbms_init_aact_profile(&profile, batt_drv->device->of_node);
-			if (len < 0)
+			if (len < 0) {
+				gbms_free_chg_profile(&profile);
 				goto exit_done;
+			}
 			len = gbms_update_chg_profile_from_aact(&profile);
-			if (len < 0)
+			if (len < 0) {
+				gbms_free_chg_profile(&profile);
 				goto exit_done;
+			}
 			profile.aact_idx = aact_get_index(batt_drv);
 		}
 
@@ -6681,9 +6685,9 @@ static ssize_t debug_set_chg_raw_profile(struct file *filp,
 	int ret = 0, val;
 	char buf[8];
 
-	ret = simple_write_to_buffer(buf, sizeof(buf), ppos, user_buf, count);
-	if (!ret)
-		return -EFAULT;
+	ret = simple_write_to_buffer(buf, sizeof(buf) - 1, ppos, user_buf, count);
+	if (ret <= 0)
+		return ret ? ret : -EFAULT;
 
 	buf[ret] = '\0';
 	ret = kstrtoint(buf, 0, &val);
@@ -6712,12 +6716,14 @@ static ssize_t debug_get_power_metrics(struct file *filp, char __user *buf,
 	if (!tmp)
 		return -ENOMEM;
 
+	mutex_lock(&batt_drv->power_metrics.lock);
 	for(idx = 0; idx < POWER_METRICS_MAX_DATA; idx++) {
 		len += scnprintf(&tmp[len], PAGE_SIZE - len, "%2d: %8ld/%8ld - %5lld\n", idx,
 				 batt_drv->power_metrics.data[idx].voltage,
 				 batt_drv->power_metrics.data[idx].charge_count,
 				 batt_drv->power_metrics.data[idx].time);
 	}
+	mutex_unlock(&batt_drv->power_metrics.lock);
 
 	len = simple_read_from_buffer(buf, count, ppos, tmp, strlen(tmp));
 	kfree(tmp);
@@ -6811,9 +6817,9 @@ static ssize_t debug_set_fake_temp(struct file *filp,
 	int ret = 0, val;
 	char buf[8];
 
-	ret = simple_write_to_buffer(buf, sizeof(buf), ppos, user_buf, count);
-	if (!ret)
-		return -EFAULT;
+	ret = simple_write_to_buffer(buf, sizeof(buf) - 1, ppos, user_buf, count);
+	if (ret <= 0)
+		return ret ? ret : -EFAULT;
 
 	buf[ret] = '\0';
 	ret = kstrtoint(buf, 0, &val);
@@ -6853,9 +6859,9 @@ static ssize_t debug_set_pairing_state(struct file *filp,
 	int ret = 0, val;
 	char buf[8];
 
-	ret = simple_write_to_buffer(buf, sizeof(buf), ppos, user_buf, count);
+	ret = simple_write_to_buffer(buf, sizeof(buf) - 1, ppos, user_buf, count);
 	if (ret <= 0)
-		return ret;
+		return ret ? ret : -EFAULT;
 
 	buf[ret] = '\0';
 	ret = kstrtoint(buf, 0, &val);
@@ -6866,7 +6872,7 @@ static ssize_t debug_set_pairing_state(struct file *filp,
 
 	if (val == BATT_PAIRING_ENABLED) {
 		batt_drv->pairing_state = BATT_PAIRING_ENABLED;
-		mod_delayed_work(system_wq, &batt_drv->batt_work, 0);
+		mod_delayed_work(system_power_efficient_wq, &batt_drv->batt_work, 0);
 	} else if (val == BATT_PAIRING_RESET) {
 
 		/* send a paring enable to re-pair OR reboot */
@@ -6943,9 +6949,9 @@ static ssize_t debug_set_first_usage_date(struct file *filp,
 	int ret = 0, val;
 	char buf[8];
 
-	ret = simple_write_to_buffer(buf, sizeof(buf), ppos, user_buf, count);
-	if (!ret)
-		return -EFAULT;
+	ret = simple_write_to_buffer(buf, sizeof(buf) - 1, ppos, user_buf, count);
+	if (ret <= 0)
+		return ret ? ret : -EFAULT;
 
 	buf[ret] = '\0';
 	ret = kstrtoint(buf, 0, &val);
@@ -7005,7 +7011,7 @@ static ssize_t chg_profile_switch_store(struct device *dev,
 		return count;
 
 	if (val)
-		node = of_find_node_by_name(batt_drv->device->of_node,
+		node = of_find_node_by_name(of_node_get(batt_drv->device->of_node),
 					    "google_debug_chg_profile");
 	else
 		node = batt_drv->device->of_node;
@@ -7015,6 +7021,8 @@ static ssize_t chg_profile_switch_store(struct device *dev,
 
 	batt_drv->chg_profile.cccm_limits = 0;
 	ret = batt_init_chg_profile(batt_drv, node);
+	if (val)
+		of_node_put(node);
 	if (ret < 0)
 		return ret;
 
@@ -9759,8 +9767,11 @@ static ssize_t csi_stats_store(struct device *dev, struct device_attribute *attr
 	if (count < 1)
 		return -ENODATA;
 
-	if (buf[0] == '0')
+	if (buf[0] == '0') {
+		mutex_lock(&batt_drv->stats_lock);
 		batt_init_csi_stat(batt_drv);
+		mutex_unlock(&batt_drv->stats_lock);
+	}
 
 	return count;
 }
@@ -9771,11 +9782,15 @@ static ssize_t csi_stats_show(struct device *dev, struct device_attribute *attr,
 	struct batt_drv *batt_drv = power_supply_get_drvdata(psy);
 	struct csi_stats *stats = &batt_drv->csi_stats;
 	int ver = 0;
+	ssize_t ret;
 
-	if (stats->time_stat_last_update == 0 || stats->time_sum == 0)
+	mutex_lock(&batt_drv->stats_lock);
+	if (stats->time_stat_last_update == 0 || stats->time_sum == 0) {
+		mutex_unlock(&batt_drv->stats_lock);
 		return 0;
+	}
 
-	return scnprintf(buf, PAGE_SIZE,
+	ret = scnprintf(buf, PAGE_SIZE,
 			"%d,%s,%d,%d,%d,%d,%lld,%d,%d,%lld,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n",
 			 ver, gbms_chg_ev_adapter_s(stats->ad_type), stats->ad_voltage * 100,
 			 stats->ad_amperage * 100, stats->ssoc_in, stats->ssoc_out,
@@ -9787,6 +9802,9 @@ static ssize_t csi_stats_show(struct device *dev, struct device_attribute *attr,
 			 (int)(stats->thermal_severity[2] * 100 / stats->time_sum),
 			 (int)(stats->thermal_severity[3] * 100 / stats->time_sum),
 			 (int)(stats->thermal_severity[4] * 100 / stats->time_sum));
+	mutex_unlock(&batt_drv->stats_lock);
+
+	return ret;
 }
 
 static DEVICE_ATTR_RW(csi_stats);
@@ -9805,7 +9823,9 @@ static ssize_t power_metrics_polling_rate_store(struct device *dev,
 	if (value <= 0)
 		return -EINVAL;
 
+	mutex_lock(&batt_drv->power_metrics.lock);
 	batt_drv->power_metrics.polling_rate = value;
+	mutex_unlock(&batt_drv->power_metrics.lock);
 	return count;
 }
 
@@ -9814,8 +9834,13 @@ static ssize_t power_metrics_polling_rate_show(struct device *dev,
 {
 	struct power_supply *psy = container_of(dev, struct power_supply, dev);
 	struct batt_drv *batt_drv = power_supply_get_drvdata(psy);
+	unsigned int polling_rate;
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n", batt_drv->power_metrics.polling_rate);
+	mutex_lock(&batt_drv->power_metrics.lock);
+	polling_rate = batt_drv->power_metrics.polling_rate;
+	mutex_unlock(&batt_drv->power_metrics.lock);
+
+	return scnprintf(buf, PAGE_SIZE, "%u\n", polling_rate);
 }
 
 static DEVICE_ATTR_RW(power_metrics_polling_rate);
@@ -9826,16 +9851,24 @@ static ssize_t power_metrics_interval_store(struct device *dev,
 {
 	struct power_supply *psy = container_of(dev, struct power_supply, dev);
 	struct batt_drv *batt_drv = power_supply_get_drvdata(psy);
-	unsigned int value, ret = 0;
-	const int polling_rate = batt_drv->power_metrics.polling_rate;
+	unsigned int value, polling_rate;
+	int ret;
 
 	ret = kstrtouint(buf, 0, &value);
 	if (ret < 0)
 		return ret;
-	if ((value >= polling_rate * POWER_METRICS_MAX_DATA) || value < polling_rate)
+
+	mutex_lock(&batt_drv->power_metrics.lock);
+	polling_rate = batt_drv->power_metrics.polling_rate;
+	if (polling_rate == 0 ||
+	    (value >= polling_rate * POWER_METRICS_MAX_DATA) ||
+	    value < polling_rate) {
+		mutex_unlock(&batt_drv->power_metrics.lock);
 		return -EINVAL;
+	}
 
 	batt_drv->power_metrics.interval = value;
+	mutex_unlock(&batt_drv->power_metrics.lock);
 	return count;
 }
 
@@ -9844,8 +9877,13 @@ static ssize_t power_metrics_interval_show(struct device *dev,
 {
 	struct power_supply *psy = container_of(dev, struct power_supply, dev);
 	struct batt_drv *batt_drv = power_supply_get_drvdata(psy);
+	unsigned int interval;
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n", batt_drv->power_metrics.interval);
+	mutex_lock(&batt_drv->power_metrics.lock);
+	interval = batt_drv->power_metrics.interval;
+	mutex_unlock(&batt_drv->power_metrics.lock);
+
+	return scnprintf(buf, PAGE_SIZE, "%u\n", interval);
 }
 
 static DEVICE_ATTR_RW(power_metrics_interval);
@@ -9875,16 +9913,27 @@ static ssize_t power_metrics_power_show(struct device *dev,
 {
 	struct power_supply *psy = container_of(dev, struct power_supply, dev);
 	struct batt_drv *batt_drv = power_supply_get_drvdata(psy);
-	const unsigned int polling_rate = batt_drv->power_metrics.polling_rate;
-	const unsigned int interval = batt_drv->power_metrics.interval;
-	const unsigned int pm_idx = batt_drv->power_metrics.idx;
+	unsigned int polling_rate, interval, pm_idx;
 	unsigned int step, idx, idx_prev, i;
 	long cc, vbat, time, time_prev;
 	long power_avg = 0;
+	ssize_t ret;
+
+	mutex_lock(&batt_drv->power_metrics.lock);
+	polling_rate = batt_drv->power_metrics.polling_rate;
+	interval = batt_drv->power_metrics.interval;
+	pm_idx = batt_drv->power_metrics.idx;
+
+	if (polling_rate == 0 || interval == 0) {
+		ret = scnprintf(buf, PAGE_SIZE, "Error interval.\n");
+		goto unlock;
+	}
 
 	step = interval / polling_rate;
-	if (step == 0)
-		return scnprintf(buf, PAGE_SIZE, "Error interval.\n");
+	if (step == 0) {
+		ret = scnprintf(buf, PAGE_SIZE, "Error interval.\n");
+		goto unlock;
+	}
 
 	idx_prev = pm_idx;
 	for (i = 1; i <= step; i++) {
@@ -9893,10 +9942,14 @@ static ssize_t power_metrics_power_show(struct device *dev,
 		else
 			idx = pm_idx - i;
 
-		if (batt_drv->power_metrics.data[idx].voltage == 0)
-			return scnprintf(buf, PAGE_SIZE, "Not enough data.\n");
-		if (power_metrics_delta_time(batt_drv, idx_prev, idx) <= 0)
-			return scnprintf(buf, PAGE_SIZE, "Time stamp error.\n");
+		if (batt_drv->power_metrics.data[idx].voltage == 0) {
+			ret = scnprintf(buf, PAGE_SIZE, "Not enough data.\n");
+			goto unlock;
+		}
+		if (power_metrics_delta_time(batt_drv, idx_prev, idx) <= 0) {
+			ret = scnprintf(buf, PAGE_SIZE, "Time stamp error.\n");
+			goto unlock;
+		}
 
 		time = power_metrics_delta_time(batt_drv, pm_idx, idx);
 		if (time < interval) {
@@ -9925,7 +9978,10 @@ static ssize_t power_metrics_power_show(struct device *dev,
 		break;
 	}
 
-	return scnprintf(buf, PAGE_SIZE, "%ld\n", power_avg / 1000000);
+	ret = scnprintf(buf, PAGE_SIZE, "%ld\n", power_avg / 1000000);
+unlock:
+	mutex_unlock(&batt_drv->power_metrics.lock);
+	return ret;
 }
 
 static DEVICE_ATTR_RO(power_metrics_power);
@@ -9935,16 +9991,27 @@ static ssize_t power_metrics_current_show(struct device *dev,
 {
 	struct power_supply *psy = container_of(dev, struct power_supply, dev);
 	struct batt_drv *batt_drv = power_supply_get_drvdata(psy);
-	const unsigned int polling_rate = batt_drv->power_metrics.polling_rate;
-	const unsigned int interval = batt_drv->power_metrics.interval;
-	const unsigned int pm_idx = batt_drv->power_metrics.idx;
+	unsigned int polling_rate, interval, pm_idx;
 	unsigned int step, idx, idx_prev, i;
 	long cc, time, time_prev;
 	long current_avg = 0;
+	ssize_t ret;
+
+	mutex_lock(&batt_drv->power_metrics.lock);
+	polling_rate = batt_drv->power_metrics.polling_rate;
+	interval = batt_drv->power_metrics.interval;
+	pm_idx = batt_drv->power_metrics.idx;
+
+	if (polling_rate == 0 || interval == 0) {
+		ret = scnprintf(buf, PAGE_SIZE, "Error interval.\n");
+		goto unlock;
+	}
 
 	step = interval / polling_rate;
-	if (step == 0)
-		return scnprintf(buf, PAGE_SIZE, "Error interval.\n");
+	if (step == 0) {
+		ret = scnprintf(buf, PAGE_SIZE, "Error interval.\n");
+		goto unlock;
+	}
 
 	idx_prev = pm_idx;
 	for (i = 1; i <= step; i++) {
@@ -9953,10 +10020,14 @@ static ssize_t power_metrics_current_show(struct device *dev,
 		else
 			idx = pm_idx - i;
 
-		if (batt_drv->power_metrics.data[idx].voltage == 0)
-			return scnprintf(buf, PAGE_SIZE, "Not enough data.\n");
-		if (power_metrics_delta_time(batt_drv, idx_prev, idx) <= 0)
-			return scnprintf(buf, PAGE_SIZE, "Time stamp error.\n");
+		if (batt_drv->power_metrics.data[idx].voltage == 0) {
+			ret = scnprintf(buf, PAGE_SIZE, "Not enough data.\n");
+			goto unlock;
+		}
+		if (power_metrics_delta_time(batt_drv, idx_prev, idx) <= 0) {
+			ret = scnprintf(buf, PAGE_SIZE, "Time stamp error.\n");
+			goto unlock;
+		}
 
 		time = power_metrics_delta_time(batt_drv, pm_idx, idx);
 		if (time < interval) {
@@ -9982,7 +10053,10 @@ static ssize_t power_metrics_current_show(struct device *dev,
 		break;
 	}
 
-	return scnprintf(buf, PAGE_SIZE, "%ld\n", current_avg);
+	ret = scnprintf(buf, PAGE_SIZE, "%ld\n", current_avg);
+unlock:
+	mutex_unlock(&batt_drv->power_metrics.lock);
+	return ret;
 }
 
 static DEVICE_ATTR_RO(power_metrics_current);
@@ -10031,7 +10105,7 @@ static ssize_t temp_filter_enable_store(struct device *dev,
 	if (temp_filter->enable != enable) {
 		temp_filter->enable = enable;
 		temp_filter->force_update = true;
-		mod_delayed_work(system_wq, &temp_filter->work, 0);
+		mod_delayed_work(system_power_efficient_wq, &temp_filter->work, 0);
 	}
 
 	return count;
@@ -10458,8 +10532,10 @@ static int batt_do_md5(const u8 *data, unsigned int len, u8 *result)
 
 	size = sizeof(struct shash_desc) + crypto_shash_descsize(tfm);
 	shash = kmalloc(size, GFP_KERNEL);
-	if (!shash)
+	if (!shash) {
+		crypto_free_shash(tfm);
 		return -ENOMEM;
+	}
 
 	shash->tfm = tfm;
 	ret = crypto_shash_digest(shash, data, len, result);
@@ -10757,7 +10833,7 @@ static void batt_init_temp_filter(struct batt_drv *batt_drv)
 
 	/* initial temperature value in first read data */
 	temp_filter->force_update = true;
-	mod_delayed_work(system_wq, &temp_filter->work, 0);
+	mod_delayed_work(system_power_efficient_wq, &temp_filter->work, 0);
 
 	pr_info("temperature filter: default:%ds, fast:%ds, resume:%dms\n",
 		temp_filter->default_interval / 1000, temp_filter->fast_interval / 1000,
@@ -10817,7 +10893,8 @@ done:
 	pr_debug("temperature filter: [%d, %d, %d, %d, %d] interval=%dms\n",
 		 temp_filter->sample[0], temp_filter->sample[1], temp_filter->sample[2],
 		 temp_filter->sample[3], temp_filter->sample[4], interval);
-	mod_delayed_work(system_wq, &temp_filter->work, msecs_to_jiffies(interval));
+	mod_delayed_work(system_power_efficient_wq, &temp_filter->work,
+			 msecs_to_jiffies(interval));
 }
 
 #define BOOT_TO_OS_ATTEMPTS 3
@@ -10955,7 +11032,8 @@ static void google_battery_work(struct work_struct *work)
 
 	pm_runtime_get_sync(batt_drv->device);
 	if (!batt_drv->resume_complete) {
-		schedule_delayed_work(&batt_drv->batt_work, msecs_to_jiffies(100));
+		queue_delayed_work(system_power_efficient_wq, &batt_drv->batt_work,
+				   msecs_to_jiffies(100));
 		pm_runtime_put_sync(batt_drv->device);
 		return;
 	}
@@ -11191,8 +11269,8 @@ reschedule:
 
 	if (update_interval) {
 		pr_debug("rerun battery work in %d ms\n", update_interval);
-		schedule_delayed_work(&batt_drv->batt_work,
-				      msecs_to_jiffies(update_interval));
+		queue_delayed_work(system_power_efficient_wq, &batt_drv->batt_work,
+				   msecs_to_jiffies(update_interval));
 	}
 
 
@@ -11203,10 +11281,13 @@ static void power_metrics_data_work(struct work_struct *work)
 {
 	struct batt_drv *batt_drv = container_of(work, struct batt_drv,
 						 power_metrics.work.work);
-	const unsigned int idx = batt_drv->power_metrics.idx;
+	unsigned int idx, next_work;
 	unsigned long cc, vbat;
-	unsigned int next_work = batt_drv->power_metrics.polling_rate * 1000;
 	ktime_t now = get_boot_sec();
+
+	mutex_lock(&batt_drv->power_metrics.lock);
+	next_work = batt_drv->power_metrics.polling_rate * 1000;
+	mutex_unlock(&batt_drv->power_metrics.lock);
 
 	if (!batt_drv->fg_psy)
 		goto error;
@@ -11228,6 +11309,8 @@ static void power_metrics_data_work(struct work_struct *work)
 		goto error;
 	}
 
+	mutex_lock(&batt_drv->power_metrics.lock);
+	idx = batt_drv->power_metrics.idx;
 	if ((idx == 0) && (batt_drv->power_metrics.data[idx].voltage == 0))
 		batt_drv->power_metrics.idx = 0;
 	else
@@ -11238,9 +11321,11 @@ static void power_metrics_data_work(struct work_struct *work)
 	batt_drv->power_metrics.data[batt_drv->power_metrics.idx].charge_count = cc;
 	batt_drv->power_metrics.data[batt_drv->power_metrics.idx].voltage = vbat;
 	batt_drv->power_metrics.data[batt_drv->power_metrics.idx].time = now;
+	mutex_unlock(&batt_drv->power_metrics.lock);
 
 error:
-	schedule_delayed_work(&batt_drv->power_metrics.work, msecs_to_jiffies(next_work));
+	queue_delayed_work(system_power_efficient_wq, &batt_drv->power_metrics.work,
+			   msecs_to_jiffies(next_work));
 }
 
 /* ------------------------------------------------------------------------- */
@@ -12191,14 +12276,6 @@ static void google_battery_init_work(struct work_struct *work)
 	batt_drv->charging_policy = CHARGING_POLICY_DEFAULT;
 	batt_reset_chg_drv_state(batt_drv);
 
-	mutex_init(&batt_drv->chg_lock);
-	mutex_init(&batt_drv->batt_lock);
-	mutex_init(&batt_drv->stats_lock);
-	mutex_init(&batt_drv->cc_data.lock);
-	mutex_init(&batt_drv->bpst_state.lock);
-	mutex_init(&batt_drv->hda_tz_lock);
-	mutex_init(&batt_drv->aacp_state_lock);
-
 	ret = of_property_read_u32(node, "google,batt-init-delay", &init_delay_ms);
 	if (ret < 0)
 		init_delay_ms = BATT_DELAY_INIT_MS;
@@ -12459,6 +12536,7 @@ static void google_battery_init_work(struct work_struct *work)
 	if (IS_ERR(batt_drv->batt_vs_hda_tz)) {
 		pr_err("batt_vs_hda_tz register failed. err: %ld\n",
 			PTR_ERR(batt_drv->batt_vs_hda_tz));
+		batt_drv->batt_vs_hda_tz = NULL;
 	} else {
 		thermal_zone_device_update(batt_drv->batt_vs_hda_tz, THERMAL_DEVICE_UP);
 	}
@@ -12556,8 +12634,8 @@ static void google_battery_init_work(struct work_struct *work)
 	}
 
 	/* power metrics */
-	schedule_delayed_work(&batt_drv->power_metrics.work,
-			      msecs_to_jiffies(batt_drv->power_metrics.polling_rate * 1000));
+	queue_delayed_work(system_power_efficient_wq, &batt_drv->power_metrics.work,
+			   msecs_to_jiffies(batt_drv->power_metrics.polling_rate * 1000));
 
 	/* configure force full charge when charge limit is enable */
 	ret = of_property_read_s32(node, "google,force-fcn-update-cycle",
@@ -12586,7 +12664,7 @@ static void google_battery_init_work(struct work_struct *work)
 	batt_drv->init_complete = true;
 	batt_drv->resume_complete = true;
 
-	schedule_delayed_work(&batt_drv->batt_work, 0);
+	queue_delayed_work(system_power_efficient_wq, &batt_drv->batt_work, 0);
 
 	return;
 
@@ -12676,6 +12754,17 @@ static int google_battery_probe(struct platform_device *pdev)
 		batt_drv->vbatt_crit_deadline_sec = VBATT_CRITICAL_DEADLINE_SEC;
 	}
 
+	mutex_init(&batt_drv->chg_lock);
+	mutex_init(&batt_drv->batt_lock);
+	mutex_init(&batt_drv->stats_lock);
+	mutex_init(&batt_drv->cc_data.lock);
+	mutex_init(&batt_drv->bpst_state.lock);
+	mutex_init(&batt_drv->hda_tz_lock);
+	mutex_init(&batt_drv->aacp_state_lock);
+	mutex_init(&batt_drv->power_metrics.lock);
+	batt_drv->power_metrics.polling_rate = 30;
+	batt_drv->power_metrics.interval = 120;
+
 	INIT_DELAYED_WORK(&batt_drv->init_work, google_battery_init_work);
 	INIT_DELAYED_WORK(&batt_drv->batt_work, google_battery_work);
 	INIT_DELAYED_WORK(&batt_drv->power_metrics.work, power_metrics_data_work);
@@ -12683,7 +12772,7 @@ static int google_battery_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, batt_drv);
 
 	psy_cfg.drv_data = batt_drv;
-	psy_cfg.of_node = pdev->dev.of_node;
+	psy_cfg.fwnode = of_fwnode_handle(pdev->dev.of_node);
 
 	batt_drv->psy = devm_power_supply_register(batt_drv->device,
 						   &gbatt_psy_desc.psy_dsc, &psy_cfg);
@@ -12692,9 +12781,10 @@ static int google_battery_probe(struct platform_device *pdev)
 		if (ret == -EPROBE_DEFER)
 			return -EPROBE_DEFER;
 
-		/* TODO: fail with -ENODEV */
 		dev_err(batt_drv->device,
 			"Couldn't register as power supply, ret=%d\n", ret);
+		batt_drv->psy = NULL;
+		return ret;
 	}
 
 	batt_drv->ssoc_log = logbuffer_register("ssoc");
@@ -12816,10 +12906,6 @@ static int google_battery_probe(struct platform_device *pdev)
 	schedule_delayed_work(&batt_drv->init_work,
 					msecs_to_jiffies(BATT_DELAY_INIT_MS));
 
-	/* power metrics */
-	batt_drv->power_metrics.polling_rate = 30;
-	batt_drv->power_metrics.interval = 120;
-
 	/* Date of manufacturing of the battery */
 	ret = batt_get_manufacture_date(&batt_drv->health_data.bhi_data);
 	if (ret < 0)
@@ -12842,7 +12928,24 @@ static void google_battery_remove(struct platform_device *pdev)
 	if (!batt_drv)
 		return;
 
+	cancel_delayed_work_sync(&batt_drv->init_work);
 	power_supply_unreg_notifier(&batt_drv->fg_nb);
+	cancel_delayed_work_sync(&batt_drv->batt_work);
+	cancel_delayed_work_sync(&batt_drv->power_metrics.work);
+	cancel_delayed_work_sync(&batt_drv->temp_filter.work);
+
+	if (!IS_ERR_OR_NULL(batt_drv->batt_vs_tz)) {
+		thermal_zone_device_unregister(batt_drv->batt_vs_tz);
+		batt_drv->batt_vs_tz = NULL;
+	}
+	if (!IS_ERR_OR_NULL(batt_drv->batt_vs_mp_tz)) {
+		thermal_zone_device_unregister(batt_drv->batt_vs_mp_tz);
+		batt_drv->batt_vs_mp_tz = NULL;
+	}
+	if (!IS_ERR_OR_NULL(batt_drv->batt_vs_hda_tz)) {
+		thermal_zone_device_unregister(batt_drv->batt_vs_hda_tz);
+		batt_drv->batt_vs_hda_tz = NULL;
+	}
 
 	if (batt_drv->ssoc_log)
 		logbuffer_unregister(batt_drv->ssoc_log);
@@ -12867,12 +12970,14 @@ static void google_battery_remove(struct platform_device *pdev)
 	gvotable_destroy_election(batt_drv->csi_status_votable);
 	gvotable_destroy_election(batt_drv->csi_type_votable);
 	gvotable_destroy_election(batt_drv->point_full_ui_soc_votable);
+	gvotable_destroy_election(batt_drv->hda_tz_votable);
 
 	batt_drv->fan_level_votable = NULL;
 	batt_drv->csi_status_votable = NULL;
 	batt_drv->csi_type_votable = NULL;
 	batt_drv->charging_policy_votable = NULL;
 	batt_drv->point_full_ui_soc_votable = NULL;
+	batt_drv->hda_tz_votable = NULL;
 }
 
 static void google_battery_shutdown(struct platform_device *pdev)
@@ -12882,7 +12987,11 @@ static void google_battery_shutdown(struct platform_device *pdev)
 	if (!batt_drv)
 		return;
 
+	cancel_delayed_work_sync(&batt_drv->init_work);
 	power_supply_unreg_notifier(&batt_drv->fg_nb);
+	cancel_delayed_work_sync(&batt_drv->batt_work);
+	cancel_delayed_work_sync(&batt_drv->power_metrics.work);
+	cancel_delayed_work_sync(&batt_drv->temp_filter.work);
 }
 
 #ifdef SUPPORT_PM_SLEEP
@@ -12908,7 +13017,7 @@ static int gbatt_pm_resume(struct device *dev)
 	batt_drv->temp_filter.resume_delay = true;
 	pm_runtime_put_sync(batt_drv->device);
 
-	mod_delayed_work(system_wq, &batt_drv->batt_work, 0);
+	mod_delayed_work(system_power_efficient_wq, &batt_drv->batt_work, 0);
 
 	return 0;
 }

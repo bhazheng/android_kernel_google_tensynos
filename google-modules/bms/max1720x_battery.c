@@ -201,6 +201,8 @@ struct max1720x_chip {
 	unsigned int debug_irq_none_cnt;
 	unsigned long icnt;
 	int zero_irq;
+	bool irq_registered;
+	bool irq_wake_enabled;
 
 	/* fix capacity drift */
 	struct max1720x_drift_data drift_data;
@@ -830,7 +832,7 @@ static int max1720x_model_reload(struct max1720x_chip *chip, bool force)
 
 	chip->model_reload = MAX_M5_LOAD_MODEL_REQUEST;
 	chip->model_ok = false;
-	mod_delayed_work(system_wq, &chip->model_work, 0);
+	mod_delayed_work(system_percpu_wq, &chip->model_work, 0);
 
 	return 0;
 }
@@ -937,7 +939,7 @@ static ssize_t rc_switch_enable_store(struct device *dev, struct device_attribut
 			 chip->rc_switch.rc2_learncfg, ret);
 	}
 
-	mod_delayed_work(system_wq, &chip->rc_switch.switch_work, 0);
+	mod_delayed_work(system_percpu_wq, &chip->rc_switch.switch_work, 0);
 
 	return count;
 }
@@ -2852,7 +2854,7 @@ static int max1720x_gbms_set_property(struct power_supply *psy,
 
 		/* check cycle count, save state, check drift if needed */
 		delay_ms = max1720x_check_drift_delay(&chip->drift_data);
-		mod_delayed_work(system_wq, &chip->model_work,
+		mod_delayed_work(system_percpu_wq, &chip->model_work,
 				 msecs_to_jiffies(delay_ms));
 
 		break;
@@ -3225,7 +3227,8 @@ static struct device_node *max1720x_find_batt_node(struct max1720x_chip *chip)
 	u32 batt_id_range = 20, batt_id_kohm;
 	int ret;
 
-	config_node = of_find_node_by_name(dev->of_node, "maxim,config");
+	config_node = of_find_node_by_name(of_node_get(dev->of_node),
+					  "maxim,config");
 	if (!config_node) {
 		dev_warn(dev, "Failed to find maxim,config setting\n");
 		return NULL;
@@ -3253,13 +3256,18 @@ static struct device_node *max1720x_find_batt_node(struct max1720x_chip *chip)
 				continue;
 		}
 
-		if (!batt_id_range && batt_id == batt_id_kohm)
+		if (!batt_id_range && batt_id == batt_id_kohm) {
+			of_node_put(config_node);
 			return child_node;
+		}
 		if ((batt_id < (batt_id_kohm * (100 + batt_id_range) / 100)) &&
-		    (batt_id > (batt_id_kohm * (100 - batt_id_range) / 100)))
+		    (batt_id > (batt_id_kohm * (100 - batt_id_range) / 100))) {
+			of_node_put(config_node);
 			return child_node;
+		}
 	}
 
+	of_node_put(config_node);
 	return NULL;
 }
 
@@ -4678,7 +4686,7 @@ static void max1720x_model_work(struct work_struct *work)
 		const unsigned long delay = msecs_to_jiffies(60 * 1000);
 
 		chip->model_reload += 1;
-		mod_delayed_work(system_wq, &chip->model_work, delay);
+		mod_delayed_work(system_percpu_wq, &chip->model_work, delay);
 	}
 
 	if (new_model) {
@@ -4828,7 +4836,7 @@ reschedule:
 				     "%s didn't finish. ret=%d", __func__, ret);
 	}
 
-	mod_delayed_work(system_wq, &chip->rc_switch.switch_work, msecs_to_jiffies(interval));
+	mod_delayed_work(system_percpu_wq, &chip->rc_switch.switch_work, msecs_to_jiffies(interval));
 }
 
 static int read_chip_property_u32(const struct max1720x_chip *chip,
@@ -5184,10 +5192,17 @@ static int max1720x_init_chip(struct max1720x_chip *chip)
 	 * 1. The battery ID cannot be read.
 	 * 2. The battery ID is not in supported specifications.
 	 */
-	if (!chip->batt_id_defer_cnt ||
-	   (chip->gauge_type == MAX_M5_GAUGE_TYPE && !max1720x_find_batt_node(chip))) {
+	if (!chip->batt_id_defer_cnt) {
 		chip->batt_id = DEFAULT_BATTERY_ID;
 		dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+	} else if (chip->gauge_type == MAX_M5_GAUGE_TYPE) {
+		struct device_node *batt_node = max1720x_find_batt_node(chip);
+
+		if (!batt_node) {
+			chip->batt_id = DEFAULT_BATTERY_ID;
+			dev_info(chip->dev, "default device battery ID = %d\n", chip->batt_id);
+		}
+		of_node_put(batt_node);
 	}
 
 	if (chip->batt_id == DEFAULT_BATTERY_ID || chip->batt_id == DUMMY_BATTERY_ID) {
@@ -5423,6 +5438,7 @@ static int history_dev_open(struct inode *inode, struct file *file)
 	history_count = max1720x_history_read(chip, hi);
 	if (history_count < 0) {
 		mutex_unlock(&chip->history_lock);
+		seq_release_private(inode, file);
 		return history_count;
 	} else if (history_count == 0) {
 		dev_info(chip->dev, "No battery history has been recorded\n");
@@ -5458,8 +5474,10 @@ static void max1720x_cleanup_history(struct max1720x_chip *chip)
 		cdev_del(&chip->hcdev);
 	if (chip->history_available)
 		device_destroy(chip->hcclass, chip->hcmajor);
-	if (chip->hcclass)
+	if (!IS_ERR_OR_NULL(chip->hcclass)) {
 		class_destroy(chip->hcclass);
+		chip->hcclass = NULL;
+	}
 	if (chip->hcmajor != -1)
 		unregister_chrdev_region(chip->hcmajor, 1);
 }
@@ -5477,17 +5495,19 @@ static int max1720x_init_history_device(struct max1720x_chip *chip)
 		goto no_history;
 	/* ls /sys/class */
 	chip->hcclass = class_create(HISTORY_DEVICENAME);
-	if (chip->hcclass == NULL)
+	if (IS_ERR(chip->hcclass)) {
+		chip->hcclass = NULL;
 		goto no_history;
+	}
 	/* ls /dev/ */
 	hcdev = device_create(chip->hcclass, NULL, chip->hcmajor, NULL,
 		HISTORY_DEVICENAME);
-	if (hcdev == NULL)
+	if (IS_ERR(hcdev))
 		goto no_history;
 
 	chip->history_available = true;
 	cdev_init(&chip->hcdev, &hdev_fops);
-	if (cdev_add(&chip->hcdev, chip->hcmajor, 1) == -1)
+	if (cdev_add(&chip->hcdev, chip->hcmajor, 1) < 0)
 		goto no_history;
 
 	chip->history_added = true;
@@ -5634,7 +5654,7 @@ static int max17x0x_storage_read(gbms_tag_t tag, void *buff, size_t size,
 	case GBMS_TAG_MXSN:
 		reg = maxfg_find_by_tag(&chip->regmap_nvram,
 					   MAXFG_TAG_SNUM);
-		if (reg && reg->size > size)
+		if (!reg || reg->size > size)
 			return -ERANGE;
 
 		ret = max17x0x_reg_load(&chip->regmap_nvram, reg, &data);
@@ -5649,7 +5669,7 @@ static int max17x0x_storage_read(gbms_tag_t tag, void *buff, size_t size,
 	case GBMS_TAG_MXCN:
 		reg = maxfg_find_by_tag(&chip->regmap_nvram,
 					   MAXFG_TAG_BCNT);
-		if (reg && reg->size != size)
+		if (!reg || reg->size != size)
 			return -ERANGE;
 		ret = max17x0x_reg_load(&chip->regmap_nvram, reg, buff);
 		if (ret == 0)
@@ -5817,8 +5837,9 @@ static void max17x0x_read_serial_number(struct max1720x_chip *chip)
 	else
 		ret = gbms_storage_read(GBMS_TAG_SNUM, buff, sizeof(chip->serial_number));
 
-	if (ret >= 0)
-		strncpy(chip->serial_number, buff, ret);
+	if (ret > 0)
+		strscpy_pad(chip->serial_number, buff,
+			    min_t(size_t, sizeof(chip->serial_number), sizeof(buff)));
 	else
 		chip->serial_number[0] = '\0';
 }
@@ -5856,10 +5877,13 @@ static int max1720x_init_irq(struct max1720x_chip *chip)
 			    chip->primary->irq, ret);
 
 	if (!ret) {
+		chip->irq_registered = true;
 		device_init_wakeup(chip->dev, true);
 		ret = enable_irq_wake(chip->primary->irq);
 		if (ret)
 			dev_err(chip->dev, "Error enabling irq wake ret:%d\n", ret);
+		else
+			chip->irq_wake_enabled = true;
 	}
 
 	return ret;
@@ -6001,8 +6025,8 @@ static int max17x0x_regmap_init(struct max1720x_chip *chip)
 
 		ret = max_m5_regmap_init(&chip->regmap, chip->primary);
 		if (ret < 0) {
-			dev_err(chip->dev, "Failed to re-initialize regmap (%ld)\n",
-				IS_ERR_VALUE(chip->regmap.regmap));
+			dev_err(chip->dev, "Failed to re-initialize regmap (%d)\n",
+				ret);
 			return -EINVAL;
 		}
 
@@ -6014,7 +6038,7 @@ static int max17x0x_regmap_init(struct max1720x_chip *chip)
 							&max1720x_regmap_cfg);
 		if (IS_ERR(chip->regmap.regmap)) {
 			dev_err(chip->dev, "Failed to initialize primary regmap (%ld)\n",
-				IS_ERR_VALUE(chip->regmap.regmap));
+				PTR_ERR(chip->regmap.regmap));
 			return -EINVAL;
 		}
 
@@ -6033,9 +6057,13 @@ static int max17x0x_regmap_init(struct max1720x_chip *chip)
 	chip->secondary = i2c_new_ancillary_device(chip->primary,
 						   "nvram",
 						   secondary_address);
-	if (chip->secondary == NULL) {
-		dev_err(dev, "Failed to initialize secondary i2c device\n");
-		return -ENODEV;
+	if (IS_ERR(chip->secondary)) {
+		int err = PTR_ERR(chip->secondary);
+
+		chip->secondary = NULL;
+		dev_err(dev, "Failed to initialize secondary i2c device (%d)\n",
+			err);
+		return err;
 	}
 
 	i2c_set_clientdata(chip->secondary, chip);
@@ -6043,9 +6071,13 @@ static int max17x0x_regmap_init(struct max1720x_chip *chip)
 	chip->regmap_nvram.regmap = devm_regmap_init_i2c(chip->secondary,
 							 &max1720x_regmap_nvram_cfg);
 	if (IS_ERR(chip->regmap_nvram.regmap)) {
-		dev_err(chip->dev, "Failed to initialize nvram regmap (%ld)\n",
-			PTR_ERR(chip->regmap_nvram.regmap));
-		return -EINVAL;
+		int err = PTR_ERR(chip->regmap_nvram.regmap);
+
+		dev_err(chip->dev, "Failed to initialize nvram regmap (%d)\n",
+			err);
+		i2c_unregister_device(chip->secondary);
+		chip->secondary = NULL;
+		return err;
 	}
 
 	chip->regmap_nvram.regtags.max = ARRAY_SIZE(max1720x);
@@ -6149,7 +6181,7 @@ static int max1720x_probe(struct i2c_client *client)
 						       "maxim,zero-irq");
 
 	psy_cfg.drv_data = chip;
-	psy_cfg.of_node = chip->dev->of_node;
+	psy_cfg.fwnode = of_fwnode_handle(chip->dev->of_node);
 
 	ret = of_property_read_string(dev->of_node,
 				      "maxim,dual-battery", &psy_name);
@@ -6186,13 +6218,13 @@ static int max1720x_probe(struct i2c_client *client)
 	if (IS_ERR(chip->psy)) {
 		dev_err(dev, "Couldn't register as power supply\n");
 		ret = PTR_ERR(chip->psy);
-		goto irq_unregister;
+		goto i2c_unregister;
 	}
 
 	ret = device_create_file(&chip->psy->dev, &dev_attr_offmode_charger);
 	if (ret) {
 		dev_err(dev, "Failed to create offmode_charger attribute\n");
-		goto psy_unregister;
+		goto i2c_unregister;
 	}
 
 	/* M5 battery model needs batt_id and is setup during init() */
@@ -6241,12 +6273,11 @@ static int max1720x_probe(struct i2c_client *client)
 
 	return 0;
 
-psy_unregister:
-	power_supply_unregister(chip->psy);
-irq_unregister:
-	free_irq(chip->primary->irq, chip);
 i2c_unregister:
-	i2c_unregister_device(chip->secondary);
+	if (chip->secondary) {
+		i2c_unregister_device(chip->secondary);
+		chip->secondary = NULL;
+	}
 
 	return ret;
 }
@@ -6255,22 +6286,32 @@ static void max1720x_remove(struct i2c_client *client)
 {
 	struct max1720x_chip *chip = i2c_get_clientdata(client);
 
-	if (chip->ce_log) {
-		logbuffer_unregister(chip->ce_log);
-		chip->ce_log = NULL;
+	cancel_delayed_work_sync(&chip->init_work);
+	cancel_delayed_work_sync(&chip->model_work);
+	cancel_delayed_work_sync(&chip->rc_switch.switch_work);
+	cancel_delayed_work_sync(&chip->cap_estimate.settle_timer);
+
+	if (chip->irq_wake_enabled) {
+		disable_irq_wake(chip->primary->irq);
+		chip->irq_wake_enabled = false;
+	}
+	device_init_wakeup(chip->dev, false);
+	if (chip->irq_registered) {
+		free_irq(chip->primary->irq, chip);
+		chip->irq_registered = false;
 	}
 
 	max1720x_cleanup_history(chip);
 	max_m5_free_data(chip->model_data);
-	cancel_delayed_work(&chip->init_work);
-	cancel_delayed_work(&chip->model_work);
-	cancel_delayed_work(&chip->rc_switch.switch_work);
 
-	disable_irq_wake(chip->primary->irq);
-	device_init_wakeup(chip->dev, false);
-	if (chip->primary->irq)
-		free_irq(chip->primary->irq, chip);
-	power_supply_unregister(chip->psy);
+	if (chip->monitor_log) {
+		logbuffer_unregister(chip->monitor_log);
+		chip->monitor_log = NULL;
+	}
+	if (chip->ce_log) {
+		logbuffer_unregister(chip->ce_log);
+		chip->ce_log = NULL;
+	}
 
 	if (chip->secondary)
 		i2c_unregister_device(chip->secondary);

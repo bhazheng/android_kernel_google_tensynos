@@ -501,7 +501,7 @@ static int max_m5_update_gauge_custom_parameters(struct max_m5_data *m5_data)
 	/* around 400ms for this usually */
 	for (retries = 20; retries > 0; retries--) {
 
-		mdelay(50);
+		msleep(50);
 
 		ret = REGMAP_READ(regmap, MAX_M5_CONFIG2, &data);
 		if (ret == 0 && !(data & MAX_M5_CONFIG2_LDMDL)) {
@@ -574,15 +574,16 @@ static int max_m5_check_model_parameters(struct max_m5_data *m5_data)
 /* 0 is ok , protected from mutex_lock(&chip->model_lock) in max7102x_battery.c */
 int max_m5_load_gauge_model(struct max_m5_data *m5_data)
 {
-	struct maxfg_regmap *regmap = m5_data->regmap;
+	struct maxfg_regmap *regmap;
 	int ret, retries;
-	u16 data;
-
-	if (!regmap)
-		return -EIO;
+	u16 data = 0;
 
 	if (!m5_data || !m5_data->custom_model || !m5_data->custom_model_size)
 		return -ENODATA;
+
+	regmap = m5_data->regmap;
+	if (!regmap)
+		return -EIO;
 
 	/* check FStat.DNR to wait it clear for data ready */
 	for (retries = 20; retries > 0; retries--) {
@@ -865,10 +866,12 @@ int max_m5_model_check_state(struct max_m5_data *m5_data)
 int max_m5_model_read_state(struct max_m5_data *m5_data)
 {
 	int rc;
-	struct maxfg_regmap *regmap = m5_data->regmap;
+	struct maxfg_regmap *regmap;
 
 	if (!m5_data)
 		return -EINVAL;
+
+	regmap = m5_data->regmap;
 
 	rc= REGMAP_READ(regmap, MAX_M5_RCOMP0, &m5_data->parameters.rcomp0);
 	if (rc == 0)
@@ -1124,12 +1127,13 @@ static int max_m5_read_taskperiod(int *cap_lsb, struct maxfg_regmap *regmap)
 
 int max_m5_model_get_cap_lsb(const struct max_m5_data *m5_data)
 {
-	struct maxfg_regmap *regmap = m5_data->regmap;
+	struct maxfg_regmap *regmap;
 	int cap_lsb;
 
 	if (!m5_data)
 		return -EINVAL;
 
+	regmap = m5_data->regmap;
 	return max_m5_read_taskperiod(&cap_lsb, regmap) < 0 ? -1 : cap_lsb;
 }
 
@@ -1223,6 +1227,9 @@ static u16 max_m5_recal_new_cap(struct max_m5_data *m5_data, u16 dqacc, u16 dpac
 	 *    ------------------------ * 100(%) / 2 (for write to fullcapnom/cap) = ------- x 51200
 	 *       dPacc * 0.0625                                                      dPacc
 	*/
+	if (!dpacc)
+		return m5_data->parameters.designcap;
+
 	if (m5_data->parameters.taskperiod == MAX_M5_TASKPERIOD_351MS)
 		return dqacc * 0xc800 / dpacc;
 
@@ -1676,7 +1683,7 @@ int max_m5_regmap_init(struct maxfg_regmap *regmap, struct i2c_client *clnt)
 
 	map = devm_regmap_init_i2c(clnt, &max_m5_regmap_cfg);
 	if (IS_ERR(map))
-		return IS_ERR_VALUE(map);
+		return PTR_ERR(map);
 
 	regmap->regtags.max = ARRAY_SIZE(max_m5);
 	regmap->regtags.map = max_m5;

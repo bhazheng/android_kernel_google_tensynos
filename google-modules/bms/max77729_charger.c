@@ -1023,8 +1023,10 @@ DEFINE_SIMPLE_ATTRIBUTE(max77729_debug_reset_charger_state_fops,
 static int dbg_init_fs(struct max77729_chgr_data *data)
 {
 	data->de = debugfs_create_dir("max77729_chg", 0);
-	if (!data->de)
+	if (IS_ERR_OR_NULL(data->de)) {
+		data->de = NULL;
 		return -EINVAL;
+	}
 
 	debugfs_create_u64("irq_count", 0444, data->de, &data->irq_count);
 	debugfs_create_u64("irq_seen", 0444, data->de, &data->irq_seen);
@@ -1047,7 +1049,7 @@ static inline int dbg_init_fs(struct max77729_chgr_data *data)
 {
 	return 0;
 }
-static inline void dbg_remove_fs(struct max77729_chgr_data *data) { }
+static inline void dbg_cleanup_fs(struct max77729_chgr_data *data) { }
 #define DBG_INC(count)
 #endif
 
@@ -1088,6 +1090,11 @@ static int max77729_init_irq(struct i2c_client *client)
 	}
 
 	client->irq = gpio_to_irq(data->irq_gpio);
+	if (client->irq < 0) {
+		dev_err(dev, "failed to map irq_gpio %d (%d)\n",
+			data->irq_gpio, client->irq);
+		return client->irq;
+	}
 	ret = devm_request_threaded_irq(data->dev, client->irq, NULL,
 					max77729_chgr_irq,
 					IRQF_TRIGGER_LOW |
@@ -1111,7 +1118,7 @@ static int max77729_setup_votables(struct max77729_chgr_data *data)
 					     data);
 	if (IS_ERR_OR_NULL(data->mode_votable)) {
 		dev_err(data->dev, "Failed to initialize mode votable\n");
-		ret = PTR_ERR(data->mode_votable);
+		ret = data->mode_votable ? PTR_ERR(data->mode_votable) : -ENOMEM;
 		data->mode_votable = NULL;
 		return ret;
 	}
@@ -1126,9 +1133,10 @@ static int max77729_setup_votables(struct max77729_chgr_data *data)
 					      max77729_dc_suspend_vote_callback,
 					      data);
 	if (IS_ERR_OR_NULL(data->dc_suspend_votable)) {
-		ret = PTR_ERR(data->dc_suspend_votable);
+		ret = data->dc_suspend_votable ? PTR_ERR(data->dc_suspend_votable) : -ENOMEM;
+		data->dc_suspend_votable = NULL;
 		dev_err(data->dev, "no dc_suspend votable (%d)\n", ret);
-		return ret;
+		goto err_mode;
 	}
 
 	gvotable_set_vote2str(data->dc_suspend_votable, gvotable_v2s_int);
@@ -1140,9 +1148,10 @@ static int max77729_setup_votables(struct max77729_chgr_data *data)
 					     max77729_dcicl_callback,
 					     data);
 	if (IS_ERR_OR_NULL(data->dc_icl_votable)) {
-		ret = PTR_ERR(data->dc_icl_votable);
+		ret = data->dc_icl_votable ? PTR_ERR(data->dc_icl_votable) : -ENOMEM;
+		data->dc_icl_votable = NULL;
 		dev_err(data->dev, "no dc_icl votable (%d)\n", ret);
-		return ret;
+		goto err_dc_suspend;
 	}
 
 	gvotable_set_vote2str(data->dc_icl_votable, gvotable_v2s_uint);
@@ -1151,6 +1160,14 @@ static int max77729_setup_votables(struct max77729_chgr_data *data)
 	gvotable_use_default(data->dc_icl_votable, true);
 
 	return 0;
+
+err_dc_suspend:
+	gvotable_destroy_election(data->dc_suspend_votable);
+	data->dc_suspend_votable = NULL;
+err_mode:
+	gvotable_destroy_election(data->mode_votable);
+	data->mode_votable = NULL;
+	return ret;
 }
 
 static int max77729_charger_probe(struct i2c_client *client)
@@ -1205,8 +1222,9 @@ static int max77729_charger_probe(struct i2c_client *client)
 	if (dbg_init_fs(data))
 		dev_err(dev, "Failed to initialize debug fs\n");
 
-	if (max77729_init_irq(client) < 0) {
-		dev_err(dev, "failed to initialize irq\n");
+	ret = max77729_init_irq(client);
+	if (ret < 0) {
+		dev_err(dev, "failed to initialize irq (%d)\n", ret);
 		goto exit;
 	}
 
@@ -1220,12 +1238,20 @@ static void max77729_charger_remove(struct i2c_client *client)
 {
 	struct max77729_chgr_data *data = i2c_get_clientdata(client);
 
-	gvotable_destroy_election(data->mode_votable);
-
-	if (data->psy)
-		power_supply_unregister(data->psy);
-
 	dbg_cleanup_fs(data);
+
+	if (data->dc_icl_votable) {
+		gvotable_destroy_election(data->dc_icl_votable);
+		data->dc_icl_votable = NULL;
+	}
+	if (data->dc_suspend_votable) {
+		gvotable_destroy_election(data->dc_suspend_votable);
+		data->dc_suspend_votable = NULL;
+	}
+	if (data->mode_votable) {
+		gvotable_destroy_election(data->mode_votable);
+		data->mode_votable = NULL;
+	}
 }
 
 static const struct of_device_id max77729_charger_of_match_table[] = {

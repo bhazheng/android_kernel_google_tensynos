@@ -290,6 +290,7 @@ struct chg_drv {
 	struct gvotable_election *msc_last_votable;
 	struct gvotable_election *chg_mdis;
 	struct gvotable_election *force_5v_votable;
+	struct gvotable_election *hda_tz_votable;
 
 	bool init_done;
 	bool batt_present;
@@ -371,11 +372,11 @@ struct chg_drv {
 
 static void reschedule_chg_work(struct chg_drv *chg_drv)
 {
-	mod_delayed_work(system_wq, &chg_drv->chg_work, 0);
+	mod_delayed_work(system_power_efficient_wq, &chg_drv->chg_work, 0);
 	pr_debug("%s: rescheduling\n", __func__);
 }
 
-static enum alarmtimer_restart
+static void
 google_chg_alarm_handler(struct alarm *alarm, ktime_t time)
 {
 	struct chg_drv *chg_drv =
@@ -385,7 +386,7 @@ google_chg_alarm_handler(struct alarm *alarm, ktime_t time)
 
 	reschedule_chg_work(chg_drv);
 
-	return ALARMTIMER_NORESTART;
+	return;
 }
 
 static void chg_psy_work(struct work_struct *work)
@@ -403,12 +404,12 @@ static int chg_psy_changed(struct notifier_block *nb,
 	struct power_supply *psy = data;
 	struct chg_drv *chg_drv = container_of(nb, struct chg_drv, psy_nb);
 
-	dev_info_ratelimited(chg_drv->device, "%s name=%s evt=%lu\n", __func__,
-			     psy->desc->name, action);
-
 	if ((action != PSY_EVENT_PROP_CHANGED) ||
 	    (psy == NULL) || (psy->desc == NULL) || (psy->desc->name == NULL))
 		return NOTIFY_OK;
+
+	dev_info_ratelimited(chg_drv->device, "%s name=%s evt=%lu\n", __func__,
+			     psy->desc->name, action);
 
 	if (action == PSY_EVENT_PROP_CHANGED &&
 	    (!strcmp(psy->desc->name, chg_drv->chg_psy_name) ||
@@ -669,14 +670,14 @@ static int info_usb_ad_type(int usb_type, int usbc_type)
 	}
 }
 
-static int chg_hda_tz_vote(int voltage_max, int amperage_max)
+static int chg_hda_tz_vote(struct chg_drv *chg_drv, int voltage_max, int amperage_max)
 {
-	struct gvotable_election *hda_tz_votable =
-				gvotable_election_get_handle(VOTABLE_HDA_TZ);
 	int power = (voltage_max * amperage_max) / 1000;
 	int vote = HDA_TZ_NONE;
 
-	if (!hda_tz_votable)
+	if (!chg_drv->hda_tz_votable)
+		chg_drv->hda_tz_votable = gvotable_election_get_handle(VOTABLE_HDA_TZ);
+	if (!chg_drv->hda_tz_votable)
 		return -1;
 
 	if (power < 5000)
@@ -695,7 +696,7 @@ static int chg_hda_tz_vote(int voltage_max, int amperage_max)
 	pr_debug("%s: voltage_max: %d, amp_max: %d, vote: %d\n",
 		__func__, voltage_max, amperage_max, vote);
 
-	gvotable_cast_int_vote(hda_tz_votable, MSC_HDA_VOTER, vote, true);
+	gvotable_cast_int_vote(chg_drv->hda_tz_votable, MSC_HDA_VOTER, vote, true);
 	return 0;
 }
 
@@ -736,18 +737,20 @@ static int info_usb_state(union gbms_ce_adapter_details *ad,
 		current_now = PSY_GET_PROP(usb_psy,
 					   POWER_SUPPLY_PROP_CURRENT_NOW);
 
-		if (usb_type < ARRAY_SIZE(psy_usb_type_str))
+		if (usb_type >= 0 && usb_type < ARRAY_SIZE(psy_usb_type_str))
 			usb_type_str = psy_usb_type_str[usb_type];
 
 		pr_info("usbchg=%s typec=%s usbv=%d usbc=%d usbMv=%d usbMc=%d\n",
 			usb_type_str,
-			tcpm_psy ? psy_usbc_type_str[usbc_type] : "null",
+			tcpm_psy ? (usbc_type >= 0 && usbc_type < ARRAY_SIZE(psy_usbc_type_str) ?
+				    psy_usbc_type_str[usbc_type] : "Unknown") : "null",
 			voltage_now < 0 ? voltage_now : voltage_now / 1000,
 			current_now / 1000,
 			voltage_max < 0 ? voltage_max : voltage_max / 1000,
 			amperage_max < 0 ? amperage_max : amperage_max / 1000);
 
-		chg_hda_tz_vote(voltage_max/1000, amperage_max/1000);
+		if (voltage_max >= 0 && amperage_max >= 0)
+			chg_hda_tz_vote(chg_drv, voltage_max / 1000, amperage_max / 1000);
 	}
 
 	if (!ad)
@@ -1062,8 +1065,8 @@ static void chg_termination_work(struct work_struct *work)
 			pr_info("Get CHARGE_COUNTER fail, try_cnt=%d, rc=%d\n",
 				chg_term->retry_cnt, rc);
 			/* try again and keep the pm_stay_awake */
-			alarm_start_relative(&chg_term->alarm,
-					     ms_to_ktime(CHG_TERM_RETRY_MS));
+			alarm_start_timer(&chg_term->alarm,
+					     ms_to_ktime(CHG_TERM_RETRY_MS), true);
 			return;
 		} else {
 			goto error;
@@ -1095,7 +1098,7 @@ static void chg_termination_work(struct work_struct *work)
 	pr_info("Prevent overcharge data: cc: %d, cc_full_ref: %d, delay: %d\n",
 		cc, chg_term->cc_full_ref, delay);
 
-	alarm_start_relative(&chg_term->alarm, ms_to_ktime(delay));
+	alarm_start_timer(&chg_term->alarm, ms_to_ktime(delay), true);
 
 	pm_relax(chg_drv->device);
 	return;
@@ -1105,7 +1108,7 @@ error:
 	chg_reset_termination_data(chg_drv);
 }
 
-static enum alarmtimer_restart chg_termination_alarm_cb(struct alarm *alarm,
+static void chg_termination_alarm_cb(struct alarm *alarm,
 							ktime_t now)
 {
 	struct chg_termination *chg_term =
@@ -1119,7 +1122,7 @@ static enum alarmtimer_restart chg_termination_alarm_cb(struct alarm *alarm,
 	pm_stay_awake(chg_drv->device);
 	schedule_work(&chg_term->work);
 
-	return ALARMTIMER_NORESTART;
+	return;
 }
 
 static void chg_reset_termination_data(struct chg_drv *chg_drv)
@@ -1148,8 +1151,8 @@ static void chg_eval_chg_termination(struct chg_termination *chg_term)
 	 * battery. Trigger the function once charging is completed
 	 * to prevent overcharing.
 	 */
-	alarm_start_relative(&chg_term->alarm,
-			     ms_to_ktime(CHG_TERM_LONG_DELAY_MS));
+	alarm_start_timer(&chg_term->alarm,
+			     ms_to_ktime(CHG_TERM_LONG_DELAY_MS), true);
 	chg_term->alarm_start = true;
 	chg_term->cc_full_ref = 0;
 	chg_term->retry_cnt = 0;
@@ -1999,7 +2002,7 @@ static void bd_work(struct work_struct *work)
 		soc,
 		delta_time, bd_state->bd_resume_time,
 		bd_state->last_temp, bd_state->bd_resume_abs_temp,
-		div64_s64(bd_state->temp_sum, bd_state->time_sum));
+		bd_state->time_sum ? div64_s64(bd_state->temp_sum, bd_state->time_sum) : 0);
 
 bd_rerun:
 	if (!bd_state->triggered) {
@@ -2007,8 +2010,8 @@ bd_rerun:
 		bd_batt_set_overheat(chg_drv, false);
 		chg_update_charging_state(chg_drv, false, false);
 	} else {
-		schedule_delayed_work(&chg_drv->bd_work,
-				      msecs_to_jiffies(interval_ms));
+		queue_delayed_work(system_power_efficient_wq, &chg_drv->bd_work,
+				   msecs_to_jiffies(interval_ms));
 	}
 
 bd_done:
@@ -2053,7 +2056,7 @@ static int chg_start_bd_work(struct chg_drv *chg_drv)
 	}
 
 	/* bd_work will keep track of time */
-	mod_delayed_work(system_wq, &chg_drv->bd_work, 0);
+	mod_delayed_work(system_power_efficient_wq, &chg_drv->bd_work, 0);
 	mutex_unlock(&chg_drv->bd_lock);
 
 	return 0;
@@ -2169,8 +2172,10 @@ static void bd_dd_run_defender(struct chg_drv *chg_drv, int soc, int *disable_ch
 		struct power_supply *dc_psy;
 
 		dc_psy = power_supply_get_by_name("dc");
-		if (dc_psy)
+		if (dc_psy) {
 			power_supply_changed(dc_psy);
+			power_supply_put(dc_psy);
+		}
 	}
 
 	if (bd_state->dd_triggered != was_triggered)
@@ -2536,6 +2541,12 @@ static void chg_work(struct work_struct *work)
 		online_changed = true;
 	}
 
+	if (usb_online == -EAGAIN || wlc_online == -EAGAIN || ext_online == -EAGAIN) {
+		/* Power supply is in a transient state (for example suspend). */
+		rc = -EAGAIN;
+		goto rerun_error;
+	}
+
 	if (usb_online  < 0 || wlc_online < 0 || ext_online < 0) {
 		pr_err("MSC_CHG error reading usb=%d wlc=%d ext=%d\n",
 		       usb_online, wlc_online, ext_online);
@@ -2569,8 +2580,10 @@ static void chg_work(struct work_struct *work)
 
 		if (stop_charging || online_changed) {
 			int ret;
-			struct gvotable_election *hda_tz_votable =
-						gvotable_election_get_handle(VOTABLE_HDA_TZ);
+
+			if (!chg_drv->hda_tz_votable)
+				chg_drv->hda_tz_votable =
+					gvotable_election_get_handle(VOTABLE_HDA_TZ);
 
 			ad.v = 0;
 			pr_info("MSC_CHG no power source, disabling charging\n");
@@ -2587,8 +2600,8 @@ static void chg_work(struct work_struct *work)
 
 			gvotable_cast_int_vote(chg_drv->msc_last_votable, "BATT", 0, 1);
 
-			if (hda_tz_votable)
-				gvotable_cast_int_vote(hda_tz_votable,
+			if (chg_drv->hda_tz_votable)
+				gvotable_cast_int_vote(chg_drv->hda_tz_votable,
 						       MSC_HDA_VOTER, HDA_TZ_NONE, false);
 
 			if (!chg_drv->bd_state.triggered) {
@@ -2600,8 +2613,8 @@ static void chg_work(struct work_struct *work)
 
 			rc = chg_reset_state(chg_drv);
 			if (rc == -EAGAIN)
-				schedule_delayed_work(&chg_drv->chg_work,
-						      msecs_to_jiffies(100));
+				queue_delayed_work(system_power_efficient_wq, &chg_drv->chg_work,
+						   msecs_to_jiffies(100));
 			else
 				chg_drv->stop_charging = 1;
 		}
@@ -2746,14 +2759,14 @@ update_charger:
 		unsigned long jif = msecs_to_jiffies(CHG_WORK_BD_TRIGGERED_MS);
 
 		pr_debug("MSC_BD reschedule in %d ms\n", CHG_WORK_BD_TRIGGERED_MS);
-		schedule_delayed_work(&chg_drv->chg_work, jif);
+		queue_delayed_work(system_power_efficient_wq, &chg_drv->chg_work, jif);
 	}
 
 	goto exit_chg_work;
 
 rerun_error:
-	success = schedule_delayed_work(&chg_drv->chg_work,
-				msecs_to_jiffies(CHG_WORK_ERROR_RETRY_MS));
+	success = queue_delayed_work(system_power_efficient_wq, &chg_drv->chg_work,
+				     msecs_to_jiffies(CHG_WORK_ERROR_RETRY_MS));
 
 	/*
 	 * no need to reschedule the pending after an error
@@ -4425,8 +4438,8 @@ static int msc_update_charger_cb(struct gvotable_election *el,
 
 msc_reschedule:
 	alarm_try_to_cancel(&chg_drv->chg_wakeup_alarm);
-	alarm_start_relative(&chg_drv->chg_wakeup_alarm,
-			     ms_to_ktime(update_interval));
+	alarm_start_timer(&chg_drv->chg_wakeup_alarm,
+			     ms_to_ktime(update_interval), true);
 
 	pr_debug("MSC_CHG fv_uv=%d, cc_max=%d, rerun in %d ms (%d)\n",
 		 fv_uv, cc_max, update_interval, rc);
@@ -5425,9 +5438,11 @@ chg_thermal_device_register(const char *of_name,
 	}
 
 	ctdev->tcd = thermal_of_cooling_device_register(cooling_node,
+							0,
 							tcd_name,
 							ctdev,
 							ops);
+	of_node_put(cooling_node);
 
 	if (IS_ERR_OR_NULL(ctdev->tcd)) {
 		pr_err("error registering %s cooling device (%ld)\n",
@@ -5587,7 +5602,7 @@ static struct power_supply *get_tcpm_psy(struct chg_drv *chg_drv)
 	int i, ret;
 	struct power_supply *tcpm_psy = NULL;
 
-	ret = power_supply_get_by_phandle_array(chg_drv->device->of_node,
+	ret = power_supply_get_by_reference_array(of_fwnode_handle(chg_drv->device->of_node),
 						"google,tcpm-power-supply", psy,
 						ARRAY_SIZE(psy));
 	if (ret < 0 && !chg_drv->usb_skip_probe) {
@@ -5758,8 +5773,8 @@ static void google_charger_init_work(struct work_struct *work)
 		!!chg_drv->usb_psy, !!chg_drv->ext_psy, !!chg_drv->tcpm_psy);
 
 	/* catch state changes that happened before registering the notifier */
-	schedule_delayed_work(&chg_drv->chg_work,
-		msecs_to_jiffies(CHG_DELAY_INIT_DETECT_MS));
+	queue_delayed_work(system_power_efficient_wq, &chg_drv->chg_work,
+			   msecs_to_jiffies(CHG_DELAY_INIT_DETECT_MS));
 	return;
 
 retry_init_work:
@@ -5947,13 +5962,27 @@ static int google_charger_probe(struct platform_device *pdev)
 static void google_charger_remove(struct platform_device *pdev)
 {
 	struct chg_drv *chg_drv = (struct chg_drv *)platform_get_drvdata(pdev);
+	int i;
 
 	if (chg_drv) {
+		cancel_delayed_work_sync(&chg_drv->init_work);
 		power_supply_unreg_notifier(&chg_drv->psy_nb);
+
+		alarm_cancel(&chg_drv->chg_wakeup_alarm);
+		cancel_delayed_work_sync(&chg_drv->chg_work);
+		cancel_work_sync(&chg_drv->chg_psy_work);
+		cancel_delayed_work_sync(&chg_drv->bd_work);
 
 		if (chg_drv->chg_term.enable) {
 			alarm_cancel(&chg_drv->chg_term.alarm);
 			cancel_work_sync(&chg_drv->chg_term.work);
+		}
+
+		for (i = 0; i < CHG_TERMAL_DEVICES_COUNT; i++) {
+			if (!IS_ERR_OR_NULL(chg_drv->thermal_devices[i].tcd)) {
+				thermal_cooling_device_unregister(chg_drv->thermal_devices[i].tcd);
+				chg_drv->thermal_devices[i].tcd = NULL;
+			}
 		}
 
 		chg_destroy_votables(chg_drv);
@@ -5966,14 +5995,14 @@ static void google_charger_remove(struct platform_device *pdev)
 			power_supply_put(chg_drv->usb_psy);
 		if (chg_drv->wlc_psy)
 			power_supply_put(chg_drv->wlc_psy);
+		if (chg_drv->ext_psy)
+			power_supply_put(chg_drv->ext_psy);
 		if (chg_drv->tcpm_psy)
 			power_supply_put(chg_drv->tcpm_psy);
 
 		wakeup_source_unregister(chg_drv->bd_ws);
 		wakeup_source_unregister(chg_drv->chg_ws);
 		wakeup_source_unregister(chg_drv->pps_data.pps_ws);
-
-		alarm_try_to_cancel(&chg_drv->chg_wakeup_alarm);
 
 		if (chg_drv->pps_data.log)
 			logbuffer_unregister(chg_drv->pps_data.log);
@@ -5987,8 +6016,18 @@ static void google_charger_shutdown(struct platform_device *pdev)
 {
 	struct chg_drv *chg_drv = (struct chg_drv *)platform_get_drvdata(pdev);
 
-	if (chg_drv)
+	if (chg_drv) {
+		cancel_delayed_work_sync(&chg_drv->init_work);
 		power_supply_unreg_notifier(&chg_drv->psy_nb);
+		alarm_cancel(&chg_drv->chg_wakeup_alarm);
+		cancel_delayed_work_sync(&chg_drv->chg_work);
+		cancel_work_sync(&chg_drv->chg_psy_work);
+		cancel_delayed_work_sync(&chg_drv->bd_work);
+		if (chg_drv->chg_term.enable) {
+			alarm_cancel(&chg_drv->chg_term.alarm);
+			cancel_work_sync(&chg_drv->chg_term.work);
+		}
+	}
 }
 
 #ifdef SUPPORT_PM_SLEEP

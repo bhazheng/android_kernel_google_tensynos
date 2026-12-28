@@ -41,7 +41,7 @@ static irqreturn_t max777x9_i2cm_irq(int irq, void *ptr)
 				err);
 		return IRQ_NONE;
 	}
-	if (DONEI_GET(val))
+	if (DONEI_GET(val) || ERRI_GET(val))
 		complete(&info->xfer_done);
 
 	/* clear interrupt */
@@ -118,6 +118,8 @@ static int max77779_i2cm_xfer(struct i2c_adapter *adap,
 	}
 
 	set_regval(info, MAX77779_I2CM_TXDATA_CNT, txdata_cnt);
+
+	reinit_completion(&info->xfer_done);
 
 	err = regmap_raw_write(regmap, MAX77779_I2CM_INTERRUPT,
 			&info->reg_vals[MAX77779_I2CM_INTERRUPT],
@@ -210,7 +212,7 @@ static u32 max77779_i2cm_func(struct i2c_adapter *adap)
 }
 
 static const struct i2c_algorithm max77779_i2cm_algorithm = {
-	.master_xfer		= max77779_i2cm_xfer,
+	.xfer			= max77779_i2cm_xfer,
 	.functionality		= max77779_i2cm_func,
 };
 
@@ -257,7 +259,7 @@ int max77779_i2cm_init(struct max77779_i2cm_info *info)
 
 	init_completion(&info->xfer_done);
 
-	if (info->irq) {
+	if (info->irq > 0) {
 		err = devm_request_threaded_irq(info->dev, info->irq, NULL,
 				max777x9_i2cm_irq,
 				IRQF_TRIGGER_LOW | IRQF_SHARED | IRQF_ONESHOT,
@@ -266,11 +268,13 @@ int max77779_i2cm_init(struct max77779_i2cm_info *info)
 			dev_err(dev, "Failed to get irq thread.\n");
 		} else {
 			/*
-			* write I2CM_MASK to disable interrupts, they
-			* will be enabled during xfer.
-			*/
+			 * Clear pending interrupts and mask them until xfer.
+			 */
 			err = regmap_write(info->regmap, MAX77779_I2CM_INTERRUPT,
 					DONEI_SET(1) | ERRI_SET(1));
+			if (!err)
+				err = regmap_write(info->regmap, MAX77779_I2CM_INTMASK,
+						ERRIM_SET(1) | DONEIM_SET(1));
 			if (err) {
 				dev_err(dev, "Failed to setup interrupts.\n");
 				return -EIO;
@@ -300,6 +304,9 @@ EXPORT_SYMBOL_GPL(max77779_i2cm_init);
 
 void max77779_i2cm_remove(struct max77779_i2cm_info *info)
 {
+	i2c_del_adapter(&info->adap);
+	if (info->irq > 0)
+		devm_free_irq(info->dev, info->irq, info);
 	devm_kfree(info->dev, info);
 }
 EXPORT_SYMBOL_GPL(max77779_i2cm_remove);

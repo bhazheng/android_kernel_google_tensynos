@@ -501,6 +501,8 @@ gvotable_create_election(const char *name, int vote_size,
 	if (slot->el->use_alloc) {
 		slot->el->result = kzalloc(vote_size, GFP_KERNEL);
 		if (!slot->el->result) {
+			lockdep_unregister_key(&slot->el->re_lock_key);
+			lockdep_unregister_key(&slot->el->cb_lock_key);
 			kfree(slot->el);
 			kfree(slot);
 			goto done_exit;
@@ -540,9 +542,11 @@ gvotable_create_int_election(const char *name,
 	if (name) {
 		struct election_slot *slot;
 
+		mutex_lock(&gvotable_lock);
 		slot = gvotable_find_internal(name);
 		if (slot)
 			gvotable_debugfs_create_el_int(slot);
+		mutex_unlock(&gvotable_lock);
 	}
 
 	return el;
@@ -588,10 +592,12 @@ int gvotable_destroy_election(struct gvotable_election *el)
 	if (!el)
 		return -EINVAL;
 
-	gvotable_lock_result(el);
+	/* Lock cb_lock before re_lock to match gvotable_lock_election(). */
+	gvotable_lock_election(el);
 
 	/* TODO: mark el as pending deletion and fail all operations */
 	list_for_each_entry_safe(ballot, tmp, &el->votes, list) {
+		list_del(&ballot->list);
 		if (ballot->vote_size) {
 			int i;
 
@@ -604,7 +610,7 @@ int gvotable_destroy_election(struct gvotable_election *el)
 		kfree(ballot);
 	}
 
-	gvotable_unlock_result(el);
+	gvotable_unlock_election(el);
 
 	/* Find slots associated with this handle and remove them */
 	mutex_lock(&gvotable_lock);
@@ -616,6 +622,8 @@ int gvotable_destroy_election(struct gvotable_election *el)
 	}
 	mutex_unlock(&gvotable_lock);
 
+	lockdep_unregister_key(&el->re_lock_key);
+	lockdep_unregister_key(&el->cb_lock_key);
 	if (el->use_alloc)
 		kfree(el->result);
 	kfree(el);
@@ -721,6 +729,7 @@ int gvotable_set_default(struct gvotable_election *el, void *default_val)
 
 	changed = el->has_default_vote == 1 && el->default_vote != default_val;
 	el->default_vote = default_val;
+	el->has_default_vote = 1;
 
 	if (changed && gvotable_internal_run_election(el)) {
 		gvotable_unlock_result(el);
@@ -729,7 +738,6 @@ int gvotable_set_default(struct gvotable_election *el, void *default_val)
 		gvotable_unlock_result(el);
 	}
 
-	el->has_default_vote = 1;
 	gvotable_unlock_callback(el);
 	return ret;
 }
@@ -1267,9 +1275,11 @@ static int gvotable_list_ballots(char *buf, size_t len,
 	struct ballot *ballot;
 	int count = 0;
 
+	if (!el)
+		return -EINVAL;
 	if (!vote2str)
 		vote2str = el->vote2str;
-	if (!el || !vote2str)
+	if (!vote2str)
 		return -EINVAL;
 
 	list_for_each_entry(ballot, &el->votes, list) {
@@ -1389,11 +1399,12 @@ DEFINE_SIMPLE_ATTRIBUTE(debugfs_cast_int_vote_fops, NULL,
 static int debugfs_force_int_value(void *data, u64 val)
 {
 	struct election_slot *slot = data;
-	u64 pre_val = (u64)slot->el->force_result;
+	u64 pre_val;
 	int ret = 0;
 
 	gvotable_lock_election(slot->el);
 
+	pre_val = (u64)slot->el->force_result;
 	slot->el->force_result = (void *)val;
 	gvotable_unlock_result(slot->el);
 
@@ -1471,7 +1482,8 @@ static void gvotable_debugfs_create_el(struct election_slot *slot)
 
 	if (!debugfs_root) {
 		debugfs_root = debugfs_create_dir("gvotables", 0);
-		if (!debugfs_root) {
+		if (IS_ERR_OR_NULL(debugfs_root)) {
+			debugfs_root = NULL;
 			pr_err("cannot create gvotables debug directory\n");
 			return;
 		}
@@ -1484,7 +1496,8 @@ static void gvotable_debugfs_create_el(struct election_slot *slot)
 	}
 
 	slot->de = debugfs_create_dir(slot->el->name, debugfs_root);
-	if (!slot->de) {
+	if (IS_ERR_OR_NULL(slot->de)) {
+		slot->de = NULL;
 		pr_err("cannot create debugfs entry for slot=%p\n", slot);
 		return;
 	}

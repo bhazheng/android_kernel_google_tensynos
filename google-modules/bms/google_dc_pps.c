@@ -882,7 +882,7 @@ struct power_supply *pps_get_tcpm_psy(struct device_node *node, size_t size)
 	if (!node)
 		return ERR_PTR(-EINVAL);
 
-	ret = power_supply_get_by_phandle_array(node, propname, psy,
+	ret = power_supply_get_by_reference_array(of_fwnode_handle(node), propname, psy,
 						ARRAY_SIZE(psy));
 	if (ret < 0)
 		return ERR_PTR(-EAGAIN);
@@ -1012,6 +1012,8 @@ int pps_get_max_power(struct pd_pps_data *pps_data, unsigned int *ta_max_pwr, bo
 		} else if (!pd && pdo_type(pdo) == PDO_TYPE_APDO) {
 			max_voltage = pdo_pps_apdo_max_voltage(pdo); /* mV */
 			max_current = pdo_pps_apdo_max_current(pdo); /* mA */
+		} else {
+			continue;
 		}
 
 		max_power = max_voltage * max_current / 1000;
