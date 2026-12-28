@@ -8261,6 +8261,7 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 
 	if (flags & ENQUEUE_DELAYED) {
 		requeue_delayed_task(cfs_rq, se);
+		trace_android_rvh_enqueue_task_fair(rq, p, flags);
 		return;
 	}
 
@@ -8298,7 +8299,8 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	/* At this point se is NULL and we are at root level*/
 	add_nr_running(rq, 1);
 
-	trace_android_rvh_enqueue_task_fair(rq, p, flags);
+	if (!se->sched_delayed)
+		trace_android_rvh_enqueue_task_fair(rq, p, flags);
 
 	/*
 	 * Since new tasks are assigned an initial util_avg equal to
@@ -8402,6 +8404,7 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)
 		    !entity_eligible(cfs_rq, se)) {
 			update_load_avg(cfs_rq_of(se), se, UPDATE_UTIL_EST);
 			set_delayed(se);
+			trace_android_rvh_dequeue_task_fair(rq, p, flags);
 			return false;
 		}
 	}
@@ -8439,7 +8442,8 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)
 	}
 
 	/* Run after clear_delayed(se) and before __block_task() releases @p. */
-	trace_android_rvh_dequeue_task_fair(rq, p, flags);
+	if (!se->sched_delayed && !task_delayed)
+		trace_android_rvh_dequeue_task_fair(rq, p, flags);
 
 	if (task_delayed) {
 		/*
@@ -9507,6 +9511,7 @@ unsigned long cpu_util_cfs(int cpu)
 {
 	return cpu_util(cpu, NULL, -1, 0);
 }
+EXPORT_SYMBOL_GPL(cpu_util_cfs);
 
 unsigned long cpu_util_cfs_boost(int cpu)
 {

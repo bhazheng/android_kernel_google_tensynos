@@ -236,6 +236,7 @@ static bool sched_energy_update;
 static bool sched_is_eas_possible(const struct cpumask *cpu_mask)
 {
 	bool any_asym_capacity = false;
+	bool eas_check = false;
 	int i;
 
 	/* EAS is enabled for asymmetric CPU capacity topologies. */
@@ -270,7 +271,8 @@ static bool sched_is_eas_possible(const struct cpumask *cpu_mask)
 		return false;
 	}
 
-	if (!cpufreq_ready_for_eas(cpu_mask)) {
+	trace_android_rvh_build_perf_domains(&eas_check);
+	if (!eas_check && !cpufreq_ready_for_eas(cpu_mask)) {
 		if (sched_debug()) {
 			pr_info("rd %*pbl: Checking EAS: cpufreq is not ready\n",
 				cpumask_pr_args(cpu_mask));
@@ -433,12 +435,10 @@ static bool build_perf_domains(const struct cpumask *cpu_map)
 	struct perf_domain *pd = NULL, *tmp;
 	int cpu = cpumask_first(cpu_map);
 	struct root_domain *rd = cpu_rq(cpu)->rd;
-	bool eas_check = false;
 
 	if (!sysctl_sched_energy_aware)
 		goto free;
-	trace_android_rvh_build_perf_domains(&eas_check);
-	if (!sched_is_eas_possible(cpu_map) && !eas_check)
+	if (!sched_is_eas_possible(cpu_map))
 		goto free;
 
 	for_each_cpu(i, cpu_map) {
