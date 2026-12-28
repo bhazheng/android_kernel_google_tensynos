@@ -828,7 +828,7 @@ int tipc_chan_connect(struct tipc_chan *chan, const char *name)
 	msg->type = TIPC_CTRL_MSGTYPE_CONN_REQ;
 	msg->body_len  = sizeof(*body);
 
-	strncpy(body->name, name, sizeof(body->name));
+	strscpy_pad(body->name, name, sizeof(body->name));
 	body->name[sizeof(body->name)-1] = '\0';
 
 	mutex_lock(&chan->lock);
@@ -1350,6 +1350,7 @@ static long filp_send_ioctl(struct file *filp,
 	struct device *dev = &vds->vdev->dev;
 	long timeout = TXBUF_TIMEOUT;
 	struct tipc_msg_buf *txbuf = NULL;
+	bool txbuf_traced = false;
 	long ret = 0;
 	ssize_t data_len = 0;
 	ssize_t shm_len = 0;
@@ -1393,6 +1394,7 @@ static long filp_send_ioctl(struct file *filp,
 		default:
 			dev_err(dev, "Unknown transfer type: 0x%x\n",
 				shm[shm_idx].transfer);
+			ret = -EINVAL;
 			goto shm_share_failed;
 		}
 		ret = dn_share_fd(dn, shm[shm_idx].fd, shm[shm_idx].transfer,
@@ -1450,17 +1452,20 @@ iov_import_failed:
 load_shm_args_failed:
 	kfree(shm_handles);
 shm_handles_alloc_failed:
+	if (ret && !txbuf_traced)
+		trace_trusty_ipc_write(dn->chan, ret, NULL, shm);
 	kfree(shm);
 
-	if (ret)
-		trace_trusty_ipc_write(dn->chan, ret, txbuf, shm);
 	return ret;
 
 queue_failed:
+	mutex_lock(&vds->shared_handles_lock);
 	for (release_idx = 0; release_idx < req.shm_cnt; release_idx++)
-		tipc_shared_handle_take(vds,
-					shm_handles[release_idx]->tipc.obj_id);
+		rb_erase(&shm_handles[release_idx]->node, &vds->shared_handles);
+	mutex_unlock(&vds->shared_handles_lock);
 txbuf_write_failed:
+	trace_trusty_ipc_write(dn->chan, ret, txbuf, shm);
+	txbuf_traced = true;
 	tipc_chan_put_txbuf(dn->chan, txbuf);
 get_txbuf_failed:
 shm_share_failed:
@@ -2180,7 +2185,7 @@ static int tipc_virtio_probe(struct virtio_device *vdev)
 	vdev->config->get(vdev, 0, &config, sizeof(config));
 
 	/* copy dev name */
-	strncpy(vds->cdev_name, config.dev_name, sizeof(vds->cdev_name));
+	strscpy_pad(vds->cdev_name, config.dev_name, sizeof(vds->cdev_name));
 	vds->cdev_name[sizeof(vds->cdev_name)-1] = '\0';
 
 	/* find tx virtqueues (rx and tx and in this order) */
@@ -2244,7 +2249,7 @@ static void tipc_virtio_remove(struct virtio_device *vdev)
 	_cleanup_vq(vds, vds->txvq);
 	vds_free_msg_buf_list(vds, &vds->free_buf_list);
 
-	vdev->config->del_vqs(vds->vdev);
+	vdev->config->del_vqs(vdev);
 
 	kref_put(&vds->refcount, _free_vds);
 }
@@ -2331,5 +2336,5 @@ module_exit(tipc_exit);
 
 MODULE_DEVICE_TABLE(tipc, tipc_virtio_id_table);
 MODULE_DESCRIPTION("Trusty IPC driver");
-MODULE_IMPORT_NS(DMA_BUF);
+MODULE_IMPORT_NS("DMA_BUF");
 MODULE_LICENSE("GPL v2");

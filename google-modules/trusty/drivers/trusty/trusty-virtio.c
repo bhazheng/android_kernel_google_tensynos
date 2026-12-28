@@ -255,7 +255,10 @@ static void trusty_virtio_get_config(struct virtio_device *vdev,
 		__func__, len, offset);
 
 	if (tvdev->config) {
-		if (offset + len <= tvdev->config_len)
+		unsigned int end;
+
+		if (!check_add_overflow(offset, len, &end) &&
+		    end <= tvdev->config_len)
 			memcpy(buf, tvdev->config + offset, len);
 	}
 }
@@ -528,10 +531,17 @@ static int trusty_parse_device_descr(struct trusty_ctx *tctx,
 		return -ENODEV;
 	}
 
-	if (descr_sz < (sizeof(*descr) + descr->num * sizeof(u32))) {
-		dev_err(tctx->dev, "descr table is too small (0x%x)\n",
-			(int)descr->ver);
-		return -ENODEV;
+	{
+		size_t offsets_sz, total_sz;
+
+		if (check_mul_overflow((size_t)descr->num, sizeof(u32),
+				       &offsets_sz) ||
+		    check_add_overflow(sizeof(*descr), offsets_sz, &total_sz) ||
+		    descr_sz < total_sz) {
+			dev_err(tctx->dev, "descr table is too small (0x%x)\n",
+				(int)descr->ver);
+			return -ENODEV;
+		}
 	}
 
 	for (i = 0; i < descr->num; i++) {
@@ -574,9 +584,21 @@ static int trusty_parse_device_descr(struct trusty_ctx *tctx,
 		vd = (struct fw_rsc_vdev *)((u8 *)descr + offset);
 
 		/* check space for vrings and config area */
-		vd_sz = sizeof(struct fw_rsc_vdev) +
-			vd->num_of_vrings * sizeof(struct fw_rsc_vdev_vring) +
-			vd->config_len;
+		{
+			size_t vrings_sz, tmp_sz;
+
+			if (check_mul_overflow((size_t)vd->num_of_vrings,
+					       sizeof(struct fw_rsc_vdev_vring),
+					       &vrings_sz) ||
+			    check_add_overflow(sizeof(struct fw_rsc_vdev),
+					       vrings_sz, &tmp_sz) ||
+			    check_add_overflow(tmp_sz, (size_t)vd->config_len,
+					       &vd_sz)) {
+				dev_err(tctx->dev, "vdev size overflow (%u)\n",
+					offset);
+				return -ENODEV;
+			}
+		}
 
 		if ((descr_sz - offset) < vd_sz) {
 			dev_err(tctx->dev, "no space for vdev (%u)\n", offset);
@@ -692,7 +714,7 @@ err_load_descr:
 					&tctx->shared_sg, 1);
 	if (WARN_ON(ret_tmp)) {
 		dev_err(tctx->dev, "trusty_revoke_memory failed: %d 0x%llx\n",
-			ret_tmp, tctx->shared_id);
+			ret_tmp, descr_id);
 		/*
 		 * It is not safe to free this memory if trusty_revoke_memory
 		 * fails. Leak it in that case.
@@ -704,13 +726,16 @@ err_share_memory:
 	return ret;
 }
 
-static dma_addr_t trusty_virtio_dma_map_page(struct device *dev,
-					     struct page *page,
-					     unsigned long offset, size_t size,
+static dma_addr_t trusty_virtio_dma_map_phys(struct device *dev,
+					     phys_addr_t phys, size_t size,
 					     enum dma_data_direction dir,
 					     unsigned long attrs)
 {
-	struct tipc_msg_buf *buf = page_to_virt(page) + offset;
+	struct tipc_msg_buf *buf;
+
+	if (attrs & DMA_ATTR_MMIO)
+		return DMA_MAPPING_ERROR;
+	buf = phys_to_virt(phys);
 
 	return buf->buf_id;
 }
@@ -725,8 +750,8 @@ static void trusty_virtio_dma_unmap_page(struct device *dev,
 }
 
 static const struct dma_map_ops trusty_virtio_dma_map_ops = {
-	.map_page = trusty_virtio_dma_map_page,
-	.unmap_page = trusty_virtio_dma_unmap_page,
+	.map_phys = trusty_virtio_dma_map_phys,
+	.unmap_phys = trusty_virtio_dma_unmap_page,
 };
 
 static int trusty_virtio_probe(struct platform_device *pdev)

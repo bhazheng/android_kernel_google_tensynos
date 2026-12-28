@@ -1202,7 +1202,7 @@ void gxp_debug_dump_exit(struct gxp_dev *gxp)
 		return;
 	}
 
-	debugfs_remove(debugfs_lookup(DEBUGFS_COREDUMP, gxp->d_entry));
+	debugfs_lookup_and_remove(DEBUGFS_COREDUMP, gxp->d_entry);
 	mutex_destroy(&mgr->debug_dump_lock);
 
 #if GXP_HAS_MCU

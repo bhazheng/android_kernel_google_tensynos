@@ -25,6 +25,10 @@
 #include "edgetpu-thermal.h"
 #include "mobile-pm.h"
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0) && IS_ENABLED(CONFIG_THERMAL)
+void thermal_cdev_update(struct thermal_cooling_device *cdev);
+#endif
+
 #define MAX_NUM_TPU_STATES 10
 #define OF_DATA_NUM_MAX (MAX_NUM_TPU_STATES * 2)
 static struct edgetpu_state_pwr state_pwr_map[MAX_NUM_TPU_STATES] = {0};
@@ -327,10 +331,8 @@ static ssize_t user_vote_store(struct device *dev, struct device_attribute *attr
 	cdev->updated = false;
 	mutex_unlock(&cdev->lock);
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0)
+#if IS_ENABLED(CONFIG_THERMAL)
 	thermal_cdev_update(cdev);
-#elif IS_ENABLED(CONFIG_THERMAL)
-	dev_err(dev, "Thermal update not implemented");
 #endif
 
 	return count;
@@ -371,7 +373,7 @@ static int tpu_thermal_cooling_register(struct edgetpu_thermal *thermal, char *t
 		dev_warn(thermal->dev, "failed to find cooling node\n");
 	/* Initialize the cooling state as 0, means "no cooling" */
 	thermal->cooling_state = 0;
-	thermal->cdev = thermal_of_cooling_device_register(cooling_node, type, thermal,
+	thermal->cdev = thermal_of_cooling_device_register(cooling_node, 0, type, thermal,
 							   &edgetpu_cooling_ops);
 	if (IS_ERR(thermal->cdev))
 		return PTR_ERR(thermal->cdev);

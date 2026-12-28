@@ -129,6 +129,8 @@ struct edgetpu_device_group {
 	/* Mask of errors set for this group. */
 	uint fatal_errors;
 
+	/* Protects @dma_fence_list (used from dma_fence_release RCU context). */
+	spinlock_t dma_fence_list_lock;
 	/* List of DMA fences owned by this group */
 	struct list_head dma_fence_list;
 

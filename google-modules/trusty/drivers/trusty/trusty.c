@@ -9,6 +9,7 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/stat.h>
 #include <linux/string.h>
@@ -733,8 +734,16 @@ static void trusty_init_version(struct trusty_state *s, struct device *dev)
 		goto err_get_size;
 
 	version_str_len = ret;
+	if (version_str_len > SZ_4K) {
+		ret = -EINVAL;
+		goto err_get_size;
+	}
 
 	s->version_str = kmalloc(version_str_len + 1, GFP_KERNEL);
+	if (!s->version_str) {
+		ret = -ENOMEM;
+		goto err_get_size;
+	}
 	for (i = 0; i < version_str_len; i++) {
 		ret = trusty_fast_call32(dev, SMC_FC_GET_VERSION_STR, i, 0, 0);
 		if (ret < 0)
@@ -1185,7 +1194,8 @@ err_thread_create:
 	}
 	free_percpu(s->nop_works);
 err_alloc_works:
-	trusty_free_msg_buf(s, &pdev->dev);
+	if (s->api_version >= TRUSTY_API_VERSION_MEM_OBJ)
+		trusty_free_msg_buf(s, &pdev->dev);
 err_init_msg_buf:
 err_api_version:
 	s->dev->dma_parms = NULL;
@@ -1220,7 +1230,8 @@ static void trusty_remove(struct platform_device *pdev)
 
 	mutex_destroy(&s->share_memory_msg_lock);
 	mutex_destroy(&s->smc_lock);
-	trusty_free_msg_buf(s, &pdev->dev);
+	if (s->api_version >= TRUSTY_API_VERSION_MEM_OBJ)
+		trusty_free_msg_buf(s, &pdev->dev);
 	s->dev->dma_parms = NULL;
 	kfree(s->version_str);
 	kfree(s);

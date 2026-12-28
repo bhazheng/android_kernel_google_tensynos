@@ -421,14 +421,15 @@ static inline bool is_finalized_or_errored(struct edgetpu_device_group *group)
 int edgetpu_group_set_eventfd(struct edgetpu_device_group *group, uint event_id,
 			      int eventfd)
 {
-	struct eventfd_ctx *ctx = eventfd_ctx_fdget(eventfd);
+	struct eventfd_ctx *ctx;
 	ulong flags;
-
-	if (IS_ERR(ctx))
-		return PTR_ERR(ctx);
 
 	if (event_id >= EDGETPU_EVENT_COUNT)
 		return -EINVAL;
+
+	ctx = eventfd_ctx_fdget(eventfd);
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 
 	write_lock_irqsave(&group->events.lock, flags);
 	if (group->events.eventfds[event_id])
@@ -696,7 +697,7 @@ struct edgetpu_device_group *
 edgetpu_device_group_alloc(struct edgetpu_client *client,
 			   const struct edgetpu_mailbox_attr *attr)
 {
-	static uint cur_workload_id;
+	static atomic_t cur_workload_id = ATOMIC_INIT(0);
 	int ret;
 	struct edgetpu_device_group *group;
 	struct edgetpu_iommu_domain *etdomain;
@@ -721,7 +722,7 @@ edgetpu_device_group_alloc(struct edgetpu_client *client,
 	}
 
 	refcount_set(&group->ref_count, 1);
-	group->workload_id = cur_workload_id++;
+	group->workload_id = atomic_inc_return(&cur_workload_id) - 1;
 	INIT_LIST_HEAD(&group->clients);
 	group->n_clients = 0;
 	group->status = EDGETPU_DEVICE_GROUP_WAITING;
@@ -729,6 +730,7 @@ edgetpu_device_group_alloc(struct edgetpu_client *client,
 	group->vii.etdev = client->etdev;
 	mutex_init(&group->lock);
 	rwlock_init(&group->events.lock);
+	spin_lock_init(&group->dma_fence_list_lock);
 	INIT_LIST_HEAD(&group->dma_fence_list);
 	edgetpu_mapping_init(&group->host_mappings);
 	edgetpu_mapping_init(&group->dmabuf_mappings);
@@ -1109,7 +1111,7 @@ static void edgetpu_unmap_node(struct edgetpu_mapping *map)
 
 		if (map->dir == DMA_FROM_DEVICE ||
 		    map->dir == DMA_BIDIRECTIONAL)
-			set_page_dirty(page);
+			set_page_dirty_lock(page);
 
 		unpin_user_page(page);
 		num_pages++;
@@ -1237,6 +1239,11 @@ static struct page **edgetpu_pin_user_pages(struct edgetpu_device_group *group,
 		*preadonly = true;
 		ret = pin_user_pages_fast(host_addr & PAGE_MASK, num_pages,
 					  foll_flags, pages);
+		if (ret == num_pages) {
+			*pnum_pages = num_pages;
+			atomic64_add(num_pages, &current->mm->pinned_vm);
+			return pages;
+		}
 	}
 	if (ret < 0) {
 		etdev_dbg(etdev, "pin_user_pages failed %u:%pK-%u: %d",
@@ -1420,22 +1427,28 @@ static void find_sg_to_sync(const struct sg_table *sgt, u64 start, u64 end,
 	sglist->last_sg = NULL;
 	if (unlikely(end == 0))
 		return;
-	for_each_sg(sgt->sgl, sg, sgt->orig_nents, i) {
-		if (cur_offset <= start && start < cur_offset + sg->length)
+	for_each_sg(sgt->sgl, sg, sgt->nents, i) {
+		unsigned int dma_len = sg_dma_len(sg);
+
+		if (cur_offset <= start && start < cur_offset + dma_len)
 			sglist->sg = sg;
 		if (sglist->sg)
 			++sglist->nelems;
-		cur_offset += sg->length;
+		cur_offset += dma_len;
 		if (end <= cur_offset) {
 			sglist->last_sg = sg;
-			sglist->orig_length = sg->length;
+			sglist->orig_length = dma_len;
 			/*
 			 * To let the returned SG list have exact length as
 			 * [start, end).
 			 */
-			sg->length -= cur_offset - end;
+			sg_dma_len(sg) -= cur_offset - end;
 			break;
 		}
+	}
+	if (!sglist->last_sg) {
+		sglist->sg = NULL;
+		sglist->nelems = 0;
 	}
 }
 
@@ -1443,7 +1456,7 @@ static void restore_sg_after_sync(struct sglist_to_sync *sglist)
 {
 	if (!sglist->last_sg)
 		return;
-	sglist->last_sg->length = sglist->orig_length;
+	sg_dma_len(sglist->last_sg) = sglist->orig_length;
 }
 
 /*
@@ -1649,6 +1662,11 @@ int edgetpu_device_group_sync_buffer(struct edgetpu_device_group *group,
 		map = edgetpu_mapping_find_locked(&group->host_mappings,
 						  arg->die_index, tpu_addr);
 	if (!map) {
+		ret = -EINVAL;
+		goto unlock_mapping;
+	}
+
+	if (arg->offset >= map->map_size || arg->size > map->map_size - arg->offset) {
 		ret = -EINVAL;
 		goto unlock_mapping;
 	}

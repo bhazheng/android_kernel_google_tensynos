@@ -514,7 +514,13 @@ static int trusty_log_seq_show(struct seq_file *sfile, void *v)
 
 	s = container_of(lb, struct trusty_log_state, log_sfile);
 
-	trusty_log_show(s, log_sfile_sink);
+	{
+		unsigned long flags;
+
+		spin_lock_irqsave(&s->lock, flags);
+		trusty_log_show(s, log_sfile_sink);
+		spin_unlock_irqrestore(&s->lock, flags);
+	}
 	return 0;
 }
 
@@ -650,7 +656,7 @@ static unsigned int trusty_log_sfile_dev_poll(struct file *filp,
 
 	if (!s->registered) {
 		dev_err(s->dev, "invalid poll fd\n");
-		return -EINVAL;
+		return EPOLLERR | EPOLLHUP;
 	}
 
 	poll_wait(filp, &s->poll_waiters, wait);
