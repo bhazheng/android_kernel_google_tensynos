@@ -123,9 +123,9 @@ static int pixel_ufs_keyslot_program(struct blk_crypto_profile *profile,
 	struct exynos_ufs *ufs = to_exynos_ufs(hba);
 	int err;
 
-	dev_info(ufs->dev,
-		 "kdn: programming keyslot %u with %u-byte wrapped key\n",
-		 slot, key->size);
+	dev_dbg(ufs->dev,
+		"kdn: programming keyslot %u with %u-byte wrapped key\n",
+		slot, key->size);
 
 	/*
 	 * This hardware doesn't allow any encrypted I/O at all while a keyslot

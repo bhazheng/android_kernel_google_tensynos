@@ -234,7 +234,7 @@ static void hardlockup_watchdog_enable(unsigned int cpu)
 	/* Initialize timestamp */
 	__touch_hardlockup_watchdog();
 
-	pr_info("%s: cpu%x: enabled - interval: %llu sec\n", __func__, cpu,
+	pr_debug("%s: cpu%x: enabled - interval: %llu sec\n", __func__, cpu,
 			hardlockup_watchdog.sample_period / NSEC_PER_SEC);
 }
 

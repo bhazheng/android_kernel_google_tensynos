@@ -3388,8 +3388,8 @@ static int gs_tmu_resume(struct device *dev)
 
 	exynos_acpm_tmu_set_read_temp(data->id, &temp, &stat);
 
-	pr_info("%s: thermal zone %d temp %d stat %d\n",
-		__func__, data->tzd->id, temp, stat);
+	pr_debug("%s: thermal zone %d temp %d stat %d\n",
+		 __func__, data->tzd->id, temp, stat);
 
 	enable_irq(data->irq);
 	suspended_count--;
@@ -3398,7 +3398,7 @@ static int gs_tmu_resume(struct device *dev)
 	set_cpus_allowed_ptr(data->thermal_worker.task, &mask);
 
 	if (!suspended_count)
-		pr_info("%s: TMU resume complete\n", __func__);
+		pr_debug("%s: TMU resume complete\n", __func__);
 #endif
 
 	return 0;

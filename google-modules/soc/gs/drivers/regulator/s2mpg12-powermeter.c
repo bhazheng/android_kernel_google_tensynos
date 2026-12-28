@@ -249,7 +249,7 @@ int s2mpg12_meter_set_muxsel(struct s2mpg12_meter *s2mpg12, int channel,
 		return ret;
 	}
 
-	dev_info(s2mpg12->dev, "CH%d, %s\n", channel, muxsel_to_str(m));
+	dev_dbg(s2mpg12->dev, "CH%d, %s\n", channel, muxsel_to_str(m));
 
 	reg += channel;
 

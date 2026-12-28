@@ -132,11 +132,11 @@ static int s2m_rtc_read_time(struct device *dev, struct rtc_time *tm)
 		goto out;
 	}
 
-	dev_info(info->dev, "%s: %d-%02d-%02d %02d:%02d:%02d(0x%02x)%s\n",
-		 __func__, data[RTC_YEAR] + 2000, data[RTC_MONTH],
-		 data[RTC_DATE], data[RTC_HOUR] & 0x1f, data[RTC_MIN],
-		 data[RTC_SEC], data[RTC_WEEKDAY],
-		 data[RTC_HOUR] & BIT(HOUR_PM_SHIFT) ? "PM" : "AM");
+	dev_dbg(info->dev, "%s: %d-%02d-%02d %02d:%02d:%02d(0x%02x)%s\n",
+		__func__, data[RTC_YEAR] + 2000, data[RTC_MONTH],
+		data[RTC_DATE], data[RTC_HOUR] & 0x1f, data[RTC_MIN],
+		data[RTC_SEC], data[RTC_WEEKDAY],
+		data[RTC_HOUR] & BIT(HOUR_PM_SHIFT) ? "PM" : "AM");
 
 	s2m_data_to_tm(data, tm);
 	ret = rtc_valid_tm(tm);
@@ -155,11 +155,11 @@ static int s2m_rtc_set_time(struct device *dev, struct rtc_time *tm)
 	if (ret < 0)
 		return ret;
 
-	dev_info(info->dev, "%s: %d-%02d-%02d %02d:%02d:%02d(0x%02x)%s\n",
-		 __func__, data[RTC_YEAR] + 2000, data[RTC_MONTH],
-		 data[RTC_DATE], data[RTC_HOUR] & 0x1f, data[RTC_MIN],
-		 data[RTC_SEC], data[RTC_WEEKDAY],
-		 data[RTC_HOUR] & BIT(HOUR_PM_SHIFT) ? "PM" : "AM");
+	dev_dbg(info->dev, "%s: %d-%02d-%02d %02d:%02d:%02d(0x%02x)%s\n",
+		__func__, data[RTC_YEAR] + 2000, data[RTC_MONTH],
+		data[RTC_DATE], data[RTC_HOUR] & 0x1f, data[RTC_MIN],
+		data[RTC_SEC], data[RTC_WEEKDAY],
+		data[RTC_HOUR] & BIT(HOUR_PM_SHIFT) ? "PM" : "AM");
 
 	mutex_lock(&info->lock);
 	ret = s2mpg12_bulk_write(info->i2c, S2MPG12_RTC_SEC, NR_RTC_CNT_REGS,
@@ -316,11 +316,11 @@ static int s2m_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alrm)
 	if (ret < 0)
 		goto out;
 
-	dev_info(info->dev, "%s: %d-%02d-%02d %02d:%02d:%02d(0x%02x)%s\n",
-		 __func__, data[RTC_YEAR] + 2000, data[RTC_MONTH],
-		 data[RTC_DATE], data[RTC_HOUR] & 0x1f, data[RTC_MIN],
-		 data[RTC_SEC], data[RTC_WEEKDAY],
-		 data[RTC_HOUR] & BIT(HOUR_PM_SHIFT) ? "PM" : "AM");
+	dev_dbg(info->dev, "%s: %d-%02d-%02d %02d:%02d:%02d(0x%02x)%s\n",
+		__func__, data[RTC_YEAR] + 2000, data[RTC_MONTH],
+		data[RTC_DATE], data[RTC_HOUR] & 0x1f, data[RTC_MIN],
+		data[RTC_SEC], data[RTC_WEEKDAY],
+		data[RTC_HOUR] & BIT(HOUR_PM_SHIFT) ? "PM" : "AM");
 
 	if (info->alarm_check) {
 		for (i = 0; i < NR_RTC_CNT_REGS; i++)
