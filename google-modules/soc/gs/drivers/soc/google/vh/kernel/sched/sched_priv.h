@@ -400,10 +400,10 @@ extern bool vendor_sched_reduce_prefer_idle;
 extern bool vendor_sched_auto_prefer_idle;
 extern struct vendor_group_property vg[VG_MAX];
 
-DECLARE_STATIC_KEY_FALSE(uclamp_min_filter_enable);
-DECLARE_STATIC_KEY_FALSE(uclamp_max_filter_enable);
+DECLARE_STATIC_KEY_TRUE(uclamp_min_filter_enable);
+DECLARE_STATIC_KEY_TRUE(uclamp_max_filter_enable);
 
-DECLARE_STATIC_KEY_FALSE(tapered_dvfs_headroom_enable);
+DECLARE_STATIC_KEY_TRUE(tapered_dvfs_headroom_enable);
 
 DECLARE_STATIC_KEY_FALSE(enqueue_dequeue_ready);
 

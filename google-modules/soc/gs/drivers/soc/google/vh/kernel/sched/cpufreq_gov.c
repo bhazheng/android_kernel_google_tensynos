@@ -283,7 +283,7 @@ apply_dvfs_headroom(unsigned long util, int cpu, bool tapered)
 		return approximate_util_avg(util, limit);
 	}
 
-	if (tapered && static_branch_unlikely(&tapered_dvfs_headroom_enable)) {
+	if (tapered && static_branch_likely(&tapered_dvfs_headroom_enable)) {
 		unsigned long capacity = capacity_orig_of(cpu);
 		unsigned long headroom;
 
