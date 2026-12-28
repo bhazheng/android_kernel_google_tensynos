@@ -274,6 +274,8 @@ static void rcu_end_inkernel_boot_locked(void)
 	cancel_delayed_work(&rcu_boot_end_work);
 	rcu_unexpedite_gp();
 	rcu_async_relax();
+	if (READ_ONCE(rcu_expedited))
+		WRITE_ONCE(rcu_expedited, 0);
 	if (rcu_normal_after_boot)
 		WRITE_ONCE(rcu_normal, 1);
 	rcu_boot_ended = true;
