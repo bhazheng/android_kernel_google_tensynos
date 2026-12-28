@@ -12,13 +12,20 @@ struct fwnode_handle;
 
 #if IS_ENABLED(CONFIG_GPIO_SHARED)
 
+bool gpio_shared_dev_is_proxy(struct device *dev);
 int gpiochip_setup_shared(struct gpio_chip *gc);
 void gpio_device_teardown_shared(struct gpio_device *gdev);
 int gpio_shared_add_proxy_lookup(struct device *consumer,
 				 struct fwnode_handle *fwnode,
-				 const char *con_id, unsigned long lflags);
+				 const char *con_id, unsigned int idx,
+				 unsigned long lflags);
 
 #else
+
+static inline bool gpio_shared_dev_is_proxy(struct device *dev)
+{
+	return false;
+}
 
 static inline int gpiochip_setup_shared(struct gpio_chip *gc)
 {
@@ -30,6 +37,7 @@ static inline void gpio_device_teardown_shared(struct gpio_device *gdev) { }
 static inline int gpio_shared_add_proxy_lookup(struct device *consumer,
 					       struct fwnode_handle *fwnode,
 					       const char *con_id,
+					       unsigned int idx,
 					       unsigned long lflags)
 {
 	return 0;
