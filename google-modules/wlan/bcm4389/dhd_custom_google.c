@@ -574,6 +574,11 @@ dhd_wifi_init_gpio(void)
 		WIFI_WLAN_HOST_WAKE_PROPNAME, 0);
 	DHD_INFO(("%s: gpio_wlan_host_wake : %d\n", __FUNCTION__, wlan_host_wake_up));
 
+	if (!gpio_is_valid(wlan_host_wake_up)) {
+		DHD_ERROR(("%s: Invalid gpio pin : %d\n", __FUNCTION__, wlan_host_wake_up));
+		return -ENODEV;
+	}
+
 	if (gpio_request_one(wlan_host_wake_up, GPIOF_IN, "WLAN_HOST_WAKE")) {
 		DHD_ERROR(("%s: Failed to request gpio %d for WLAN_HOST_WAKE\n",
 			__FUNCTION__, wlan_host_wake_up));
@@ -657,7 +662,7 @@ dhd_wlan_set_carddetect(int val)
 #endif /* EXYNOS_PCIE_RC_ONOFF */
 
 	if (val) {
-		exynos_pcie_pm_resume(pcie_ch_num);
+		return exynos_pcie_pm_resume(pcie_ch_num);
 	} else {
 		printk(KERN_INFO "%s Ignore carddetect: %d\n", __FUNCTION__, val);
 	}

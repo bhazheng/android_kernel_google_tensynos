@@ -9787,7 +9787,7 @@ wl_cfgnan_add_ndi_data(struct bcm_cfg80211 *cfg, s32 idx, char const *name,
 
 	/* Ensure ifname string size <= IFNAMSIZ including null termination */
 	len = MIN(strlen(name), (IFNAMSIZ - 1));
-	strncpy(nancfg->ndi[idx].ifname, name, len);
+	memcpy(nancfg->ndi[idx].ifname, name, len);
 	nancfg->ndi[idx].ifname[len] = '\0';
 	nancfg->ndi[idx].in_use = true;
 	nancfg->ndi[idx].created = true;
@@ -10113,7 +10113,7 @@ wl_cfgnan_nmi_if_dummy_do_ioctl(struct net_device *net, struct ifreq *ifr, int c
 static const struct net_device_ops wl_cfgnan_nmi_if_ops = {
 	.ndo_open       = wl_cfgnan_nmi_if_dummy_open,
 	.ndo_stop       = wl_cfgnan_nmi_if_dummy_close,
-	.ndo_do_ioctl   = wl_cfgnan_nmi_if_dummy_do_ioctl,
+	.ndo_eth_ioctl  = wl_cfgnan_nmi_if_dummy_do_ioctl,
 	.ndo_start_xmit = wl_cfgnan_nmi_start_xmit,
 };
 

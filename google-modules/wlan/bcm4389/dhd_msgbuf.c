@@ -4111,9 +4111,9 @@ dhd_msgbuf_agg_h2d_db_timer_init(dhd_pub_t *dhd)
 	agg_h2d_db_info_t *agg_db_info = &prot->agg_h2d_db_info;
 
 	agg_db_info->dhd = dhd;
-	hrtimer_init(&agg_db_info->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	/* The timer function will run from ISR context, ensure no spin_lock_bh are used */
-	agg_db_info->timer.function = &dhd_msgbuf_agg_h2d_db_timer_fn;
+	hrtimer_setup(&agg_db_info->timer, dhd_msgbuf_agg_h2d_db_timer_fn,
+		CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	agg_db_info->init = TRUE;
 	agg_db_info->timer_db_cnt = 0;
 	agg_db_info->direct_db_cnt = 0;
@@ -4126,10 +4126,11 @@ dhd_msgbuf_agg_h2d_db_timer_reset(dhd_pub_t *dhd)
 	dhd_prot_t *prot = dhd->prot;
 	agg_h2d_db_info_t *agg_db_info = &prot->agg_h2d_db_info;
 	if (agg_db_info->init) {
+		hrtimer_cancel(&agg_db_info->timer);
 		if (agg_db_info->inflight_histo) {
 			MFREE(dhd->osh, agg_db_info->inflight_histo, DHD_INFLIGHT_HISTO_SIZE);
+			agg_db_info->inflight_histo = NULL;
 		}
-		hrtimer_try_to_cancel(&agg_db_info->timer);
 		agg_db_info->init = FALSE;
 	}
 }
@@ -4908,9 +4909,11 @@ dhd_check_create_info_rings(dhd_pub_t *dhd)
 	return ret;
 err:
 	MFREE(prot->osh, prot->h2dring_info_subn, sizeof(msgbuf_ring_t));
+	prot->h2dring_info_subn = NULL;
 
 	if (prot->d2hring_info_cpln) {
 		MFREE(prot->osh, prot->d2hring_info_cpln, sizeof(msgbuf_ring_t));
+		prot->d2hring_info_cpln = NULL;
 	}
 	return ret;
 } /* dhd_check_create_info_rings */
@@ -4964,10 +4967,12 @@ dhd_prot_detach_info_rings(dhd_pub_t *dhd)
 	if (dhd->prot->h2dring_info_subn) {
 		dhd_prot_ring_detach(dhd, dhd->prot->h2dring_info_subn);
 		MFREE(dhd->prot->osh, dhd->prot->h2dring_info_subn, sizeof(msgbuf_ring_t));
+		dhd->prot->h2dring_info_subn = NULL;
 	}
 	if (dhd->prot->d2hring_info_cpln) {
 		dhd_prot_ring_detach(dhd, dhd->prot->d2hring_info_cpln);
 		MFREE(dhd->prot->osh, dhd->prot->d2hring_info_cpln, sizeof(msgbuf_ring_t));
+		dhd->prot->d2hring_info_cpln = NULL;
 	}
 }
 
@@ -5904,7 +5909,8 @@ cleanup:
 		p = pktbuf[i];
 		pa = pktbuf_pa[i];
 
-		DMA_UNMAP(dhd->osh, pa, pktlen[i], DMA_RX, 0, DHD_DMAH_NULL);
+		DMA_UNMAP(dhd->osh, pa, pktlen[i] + prot->rx_metadata_offset,
+			DMA_RX, 0, DHD_DMAH_NULL);
 		PKTFREE(dhd->osh, p, FALSE);
 	}
 
@@ -8064,7 +8070,9 @@ BCMFASTPATH(dhd_prot_txstatus_process)(dhd_pub_t *dhd, void *msg)
 	if (DHD_PKTID_AVAIL(dhd->prot->pktid_tx_map) == DHD_PKTID_MIN_AVAIL_COUNT) {
 		DHD_ERROR_RLMT(("%s: start tx queue as min pktids are available\n",
 			__FUNCTION__));
-		prot->pktid_txq_stop_cnt--;
+		if (prot->pktid_txq_stop_cnt > 0) {
+			prot->pktid_txq_stop_cnt--;
+		}
 		dhd->prot->no_tx_resource = FALSE;
 		dhd_bus_start_queue(dhd->bus);
 	}
@@ -10022,8 +10030,7 @@ dhd_msgbuf_dump_iovar_name(dhd_pub_t *dhd)
 		int dump_size = 128;
 		uint8 *ioctl_buf = (uint8 *)prot->ioctbuf.va;
 		memset(iovbuf, 0, sizeof(iovbuf));
-		strncpy(iovbuf, ioctl_buf, sizeof(iovbuf) - 1);
-		iovbuf[sizeof(iovbuf) - 1] = '\0';
+		strscpy_pad(iovbuf, ioctl_buf, sizeof(iovbuf));
 		DHD_ERROR(("Current IOVAR (%s): %s\n",
 			prot->curr_ioctl_cmd == WLC_SET_VAR ?
 			"WLC_SET_VAR" : "WLC_GET_VAR", iovbuf));
@@ -10850,6 +10857,23 @@ dhd_fillup_ioct_reqst(dhd_pub_t *dhd, uint16 len, uint cmd, void* buf, int ifidx
 		if (ret) {
 			DHD_ERROR(("ioct_buf memcopy failed:%d, destsz:%d, n:%d\n",
 				ret, ioct_buf_len, len));
+			ring->seqnum--;
+			if (ring->wr == 0) {
+				ring->wr = ring->max_items - 1;
+			} else {
+				ring->wr--;
+			}
+			if (ring->wr == 0) {
+				ring->current_phase = ring->current_phase ?
+					0 : BCMPCIE_CMNHDR_PHASE_BIT_INIT;
+			}
+			prot->ioctl_state = 0;
+			prot->curr_ioctl_cmd = 0;
+			prot->ioctl_received = IOCTL_WAIT;
+			DHD_RING_UNLOCK(ring->ring_lock, flags);
+#ifdef PCIE_INB_DW
+			dhd_prot_dec_hostactive_ack_pending_dsreq(dhd->bus);
+#endif
 			return BCME_ERROR;
 		}
 	}
@@ -11286,6 +11310,7 @@ dhd_prot_flowrings_pool_detach(dhd_pub_t *dhd)
 
 	MFREE(prot->osh, prot->h2d_flowrings_pool,
 		(h2d_flowrings_total * sizeof(msgbuf_ring_t)));
+	prot->h2d_flowrings_pool = NULL;
 
 	prot->h2d_rings_total = 0;
 
@@ -12167,7 +12192,7 @@ dhd_prot_get_read_addr(dhd_pub_t *dhd, msgbuf_ring_t *ring, uint32 *available_le
 	void  *md_read_addr = NULL; /* address of next msg to be read in ring */
 	int i;
 	uint8 *ptr = NULL;
-	uint32 total_md_len = 0;
+	uint32 total_md_len __maybe_unused = 0;
 
 	DHD_TRACE(("%s: d2h_dma_indx_rd_buf %p, d2h_dma_indx_wr_buf %p\n",
 		__FUNCTION__, (uint32 *)(dhd->prot->d2h_dma_indx_rd_buf.va),
@@ -12266,7 +12291,6 @@ dhd_prot_get_read_addr(dhd_pub_t *dhd, msgbuf_ring_t *ring, uint32 *available_le
 		if (dhd->mdring_info) {
 			ptr = (uint8 *)md_read_addr;
 			for (i = 0; i < items; i ++) {
-				ptr += ring->linked_ring->item_len;
 				DHD_INFO(("md:0x%x:0x%x:0x%x:0x%x   0x%x:0x%x:0x%x:0x%x\n",
 					ptr[0], ptr[1], ptr[2], ptr[3],
 					ptr[4], ptr[5], ptr[6], ptr[7]));
@@ -12281,6 +12305,7 @@ dhd_prot_get_read_addr(dhd_pub_t *dhd, msgbuf_ring_t *ring, uint32 *available_le
 				}
 				dhd->md_item_count =
 					(dhd->md_item_count + 1) % MAX_MDRING_ITEM_DUMP;
+				ptr += ring->linked_ring->item_len;
 			}
 		}
 	}
@@ -12399,8 +12424,10 @@ dhd_prot_flow_ring_create(dhd_pub_t *dhd, flow_ring_node_t *flow_ring_node)
 	}
 
 #ifdef PCIE_INB_DW
-	if (dhd_prot_inc_hostactive_devwake_assert(dhd->bus) != BCME_OK)
+	if (dhd_prot_inc_hostactive_devwake_assert(dhd->bus) != BCME_OK) {
+		dhd_prot_flowrings_pool_release(dhd, flow_ring_node->flowid, flow_ring);
 		return BCME_ERROR;
+	}
 #endif /* PCIE_INB_DW */
 	DHD_RING_LOCK(ctrl_ring->ring_lock, flags);
 
@@ -12438,14 +12465,14 @@ dhd_prot_flow_ring_create(dhd_pub_t *dhd, flow_ring_node_t *flow_ring_node)
 	if (ret) {
 		DHD_ERROR(("flow message sa memcpy failed:%d, destsz:%lu, n:%lu\n",
 			ret, sizeof(flow_create_rqst->sa), sizeof(flow_ring_node->flow_info.sa)));
-		return BCME_ERROR;
+		goto fail_unwind;
 	}
 	ret = memcpy_s(flow_create_rqst->da, sizeof(flow_create_rqst->da),
 		flow_ring_node->flow_info.da, sizeof(flow_ring_node->flow_info.da));
 	if (ret) {
 		DHD_ERROR(("flow message da memcpy failed:%d, destsz:%lu, n:%lu\n",
 			ret, sizeof(flow_create_rqst->da), sizeof(flow_ring_node->flow_info.da)));
-		return BCME_ERROR;
+		goto fail_unwind;
 	}
 	/* CAUTION: ring::base_addr already in Little Endian */
 	flow_create_rqst->flow_ring_ptr.low_addr = flow_ring->base_addr.low_addr;
@@ -12486,6 +12513,25 @@ dhd_prot_flow_ring_create(dhd_pub_t *dhd, flow_ring_node_t *flow_ring_node)
 	dhd_prot_dec_hostactive_ack_pending_dsreq(dhd->bus);
 #endif
 	return BCME_OK;
+
+fail_unwind:
+	ctrl_ring->seqnum--;
+	if (ctrl_ring->wr == 0) {
+		ctrl_ring->wr = ctrl_ring->max_items - 1;
+	} else {
+		ctrl_ring->wr--;
+	}
+	if (ctrl_ring->wr == 0) {
+		ctrl_ring->current_phase = ctrl_ring->current_phase ?
+			0 : BCMPCIE_CMNHDR_PHASE_BIT_INIT;
+	}
+	flow_ring_node->prot_info = NULL;
+	dhd_prot_flowrings_pool_release(dhd, flow_ring_node->flowid, flow_ring);
+	DHD_RING_UNLOCK(ctrl_ring->ring_lock, flags);
+#ifdef PCIE_INB_DW
+	dhd_prot_dec_hostactive_ack_pending_dsreq(dhd->bus);
+#endif
+	return BCME_ERROR;
 } /* dhd_prot_flow_ring_create */
 
 /** called on receiving MSG_TYPE_FLOW_RING_CREATE_CMPLT message from dongle */
@@ -14164,8 +14210,10 @@ dhd_prot_flow_ring_resume(dhd_pub_t *dhd, flow_ring_node_t *flow_ring_node)
 	}
 
 #ifdef PCIE_INB_DW
-	if (dhd_prot_inc_hostactive_devwake_assert(dhd->bus) != BCME_OK)
+	if (dhd_prot_inc_hostactive_devwake_assert(dhd->bus) != BCME_OK) {
+		dhd_prot_flowrings_pool_release(dhd, flow_ring_node->flowid, flow_ring);
 		return BCME_ERROR;
+	}
 #endif /* PCIE_INB_DW */
 
 	DHD_RING_LOCK(ctrl_ring->ring_lock, flags);
@@ -14900,6 +14948,21 @@ dhd_prot_send_host_timestamp(dhd_pub_t *dhdp, uchar *tlvs, uint16 tlv_len,
 	if (ret) {
 		DHD_ERROR(("copy ioct payload failed:%d, destsz:%d, n:%d\n",
 			ret, prot->hostts_req_buf.len, tlv_len));
+		prot->hostts_req_buf_inuse = FALSE;
+		ctrl_ring->seqnum--;
+		if (ctrl_ring->wr == 0) {
+			ctrl_ring->wr = ctrl_ring->max_items - 1;
+		} else {
+			ctrl_ring->wr--;
+		}
+		if (ctrl_ring->wr == 0) {
+			ctrl_ring->current_phase = ctrl_ring->current_phase ?
+				0 : BCMPCIE_CMNHDR_PHASE_BIT_INIT;
+		}
+		DHD_RING_UNLOCK(ctrl_ring->ring_lock, flags);
+#ifdef PCIE_INB_DW
+		dhd_prot_dec_hostactive_ack_pending_dsreq(dhdp->bus);
+#endif
 		return BCME_ERROR;
 	}
 

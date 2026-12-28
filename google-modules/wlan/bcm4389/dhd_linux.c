@@ -3970,7 +3970,7 @@ dhd_schedule_delayed_dpc_on_dpc_cpu(dhd_pub_t *dhdp, ulong delay)
 
 	if (dhd->thr_dpc_ctl.thr_pid >= 0) {
 		if (delay)
-			queue_delayed_work(system_unbound_wq, &dhd->dhd_dpc_dispatcher_work, delay);
+			queue_delayed_work(system_dfl_wq, &dhd->dhd_dpc_dispatcher_work, delay);
 		else
 			dhd_dpc_tasklet_dispatcher_work(&dhd->dhd_dpc_dispatcher_work.work);
 	} else {
@@ -4115,6 +4115,11 @@ dhd_event_logtrace_process_items(dhd_info_t *dhd)
 			 * Primary interface n/w device
 			 */
 			if (ifid == DHD_DUMMY_INFO_IF) {
+				if (!dhd->iflist[0] || !dhd->iflist[0]->net) {
+					DHD_ERROR(("primary interface unavailable. dropping logtrace pkt.\n"));
+					PKTFREE_CTRLBUF(dhdp->osh, skb, FALSE);
+					continue;
+				}
 				skb = PKTTONATIVE(dhdp->osh, skb);
 				skb->dev = dhd->iflist[0]->net;
 			}
@@ -4263,7 +4268,8 @@ dhd_cancel_logtrace_process_sync(dhd_info_t *dhd)
 			__FUNCTION__, tsk->thr_pid));
 	}
 #else
-	cancel_delayed_work_sync(&dhd->event_log_dispatcher_work);
+	if (dhd->event_log_dispatcher_work.work.func)
+		cancel_delayed_work_sync(&dhd->event_log_dispatcher_work);
 #endif /* DHD_USE_KTHREAD_FOR_LOGTRACE */
 }
 
@@ -4355,6 +4361,9 @@ dhd_event_logtrace_flush_queue(dhd_pub_t *dhdp)
 	dhd_info_t *dhd = (dhd_info_t *)dhdp->info;
 	struct sk_buff *skb;
 
+	if (!dhd->evt_trace_queue.next)
+		return;
+
 	while ((skb = skb_dequeue(&dhd->evt_trace_queue)) != NULL) {
 		PKTFREE_CTRLBUF(dhdp->osh, skb, FALSE);
 	}
@@ -4371,11 +4380,17 @@ dhd_sendup_info_buf(dhd_pub_t *dhdp, uint8 *msg)
 	dhd_info_t *dhd = dhdp->info;
 	uint8 *pktdata = NULL;
 
-	if (!msg)
+	if (!msg || !dhd || !dhd->iflist[0] || !dhd->iflist[0]->net)
 		return;
 
 	/* msg = |infobuf_ver(u32)|info_buf_payload_hdr_t|msgtrace_hdr_t|<var len data>| */
 	infobuf = (info_buf_payload_hdr_t *)(msg + sizeof(uint32));
+	if (ltoh16(infobuf->length) >
+		(D2HRING_EDL_ITEMSIZE - sizeof(info_buf_payload_hdr_t) - sizeof(uint32))) {
+		DHD_ERROR(("%s: invalid infobuf length %u\n",
+			__FUNCTION__, ltoh16(infobuf->length)));
+		return;
+	}
 	pktsize = (uint32)(ltoh16(infobuf->length) + sizeof(info_buf_payload_hdr_t) +
 			sizeof(uint32));
 	pkt = PKTGET(dhdp->osh, pktsize, FALSE);
@@ -4917,8 +4932,19 @@ dhd_dpc_thread(void *data)
 	tsk_ctl_t *tsk = (tsk_ctl_t *)data;
 	dhd_info_t *dhd = (dhd_info_t *)tsk->parent;
 
+#ifdef CUSTOM_DPC_CPUMASK
+	const cpumask_t mask = { .bits = { CUSTOM_DPC_CPUMASK } };
+	int ret = set_cpus_allowed_ptr(current, &mask);
+
+	if (ret)
+		DHD_ERROR(("%s: DPC CPU mask failed: %d\n", __func__, ret));
+#endif
 #ifdef CUSTOM_DPC_CPUCORE
-	set_cpus_allowed_ptr(current, cpumask_of(CUSTOM_DPC_CPUCORE));
+#ifdef CUSTOM_DPC_CPUMASK
+	if (ret)
+#endif
+		if (set_cpus_allowed_ptr(current, cpumask_of(CUSTOM_DPC_CPUCORE)))
+			DHD_ERROR(("%s: DPC CPU fallback failed\n", __func__));
 #endif
 #ifdef CUSTOM_SET_CPUCORE
 	dhd->pub.current_dpc = current;
@@ -5753,7 +5779,7 @@ static const struct net_device_ops netdev_monitor_ops =
 	.ndo_open = dhd_monitor_open,
 	.ndo_stop = dhd_monitor_stop,
 #endif /* WL_CFG80211_MONITOR */
-	.ndo_do_ioctl = dhd_monitor_ioctl
+	.ndo_eth_ioctl = dhd_monitor_ioctl
 };
 
 static void
@@ -6907,7 +6933,7 @@ dhd_open(struct net_device *net)
 
 	DHD_ERROR(("%s: ENTER\n", __FUNCTION__));
 
-	if (OSL_ATOMIC_READ(dhdp->osh, &reboot_in_progress) >= 0) {
+	if (OSL_ATOMIC_READ(dhd->pub.osh, &reboot_in_progress) >= 0) {
 		DHD_ERROR(("%s: failed to open. reboot in progress", __FUNCTION__));
 		return BCME_ERROR;
 	}
@@ -7793,9 +7819,9 @@ dhd_update_iflist_info(dhd_pub_t *dhdp, struct net_device *ndev, int ifidx,
 		dhd_dev_priv_save(ndev, dhdinfo, ifp, ifidx);
 		/* initialize the dongle provided if name */
 		if (dngl_name) {
-			strncpy(ifp->dngl_name, dngl_name, IFNAMSIZ);
+			strscpy_pad(ifp->dngl_name, dngl_name, IFNAMSIZ);
 		} else if (ndev->name[0] != '\0') {
-			strncpy(ifp->dngl_name, ndev->name, IFNAMSIZ);
+			strscpy_pad(ifp->dngl_name, ndev->name, IFNAMSIZ);
 		}
 		if (mac != NULL) {
 			/* To and fro locations have same size - ETHER_ADDR_LEN */
@@ -8438,8 +8464,8 @@ dhd_lookup_map(osl_t *osh, char *fname, uint32 pc, char *pc_fn,
 			if (!(count & PC_FOUND_BIT) &&
 				(pc >= addr1 && pc < addr2)) {
 				if ((cptr = strchr(func1, '$')) != NULL) {
-					(void)strncpy(func, cptr + 1,
-						DHD_FUNC_STR_LEN - 1);
+					(void)strscpy_pad(func, cptr + 1,
+						DHD_FUNC_STR_LEN);
 				} else {
 					(void)memcpy_s(func, DHD_FUNC_STR_LEN,
 						func1, DHD_FUNC_STR_LEN);
@@ -8463,8 +8489,8 @@ dhd_lookup_map(osl_t *osh, char *fname, uint32 pc, char *pc_fn,
 			if (!(count & LR_FOUND_BIT) &&
 				(lr >= addr1 && lr < addr2)) {
 				if ((cptr = strchr(func1, '$')) != NULL) {
-					(void)strncpy(func, cptr + 1,
-						DHD_FUNC_STR_LEN - 1);
+					(void)strscpy_pad(func, cptr + 1,
+						DHD_FUNC_STR_LEN);
 				} else {
 					(void)memcpy_s(func, DHD_FUNC_STR_LEN,
 						func1, DHD_FUNC_STR_LEN);
@@ -10130,7 +10156,7 @@ dhd_bus_start(dhd_pub_t *dhdp)
 		DHD_GENERAL_LOCK(&dhd->pub, flags);
 		dhd->wd_timer_valid = FALSE;
 		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
-		del_timer_sync(&dhd->timer);
+		timer_delete_sync(&dhd->timer);
 
 #endif /* !BCMPCIE_OOB_HOST_WAKE */
 		DHD_STOP_RPM_TIMER(&dhd->pub);
@@ -10185,7 +10211,7 @@ dhd_bus_start(dhd_pub_t *dhdp)
 		DHD_GENERAL_LOCK(&dhd->pub, flags);
 		dhd->wd_timer_valid = FALSE;
 		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
-		del_timer_sync(&dhd->timer);
+		timer_delete_sync(&dhd->timer);
 		DHD_ERROR(("%s failed bus is not ready\n", __FUNCTION__));
 		DHD_STOP_RPM_TIMER(&dhd->pub);
 #ifdef BCMSDIO
@@ -10208,7 +10234,7 @@ dhd_bus_start(dhd_pub_t *dhdp)
 		DHD_GENERAL_LOCK(&dhd->pub, flags);
 		dhd->wd_timer_valid = FALSE;
 		DHD_GENERAL_UNLOCK(&dhd->pub, flags);
-		del_timer_sync(&dhd->timer);
+		timer_delete_sync(&dhd->timer);
 		DHD_ERROR(("%s failed to sync with dongle\n", __FUNCTION__));
 		DHD_OS_WD_WAKE_UNLOCK(&dhd->pub);
 		return ret;
@@ -10970,7 +10996,7 @@ dhd_optimised_preinit_ioctls(dhd_pub_t * dhd)
 		bcmstrtok(&ptr, "\n", 0);
 		/* Print fw version info */
 		DHD_ERROR(("Firmware version = %s\n", buf));
-		strncpy(fw_version, buf, FW_VER_STR_LEN);
+		strscpy_pad(fw_version, buf, FW_VER_STR_LEN);
 		fw_version[FW_VER_STR_LEN-1] = '\0';
 #if defined(BCMSDIO) || defined(BCMPCIE)
 		dhd_set_version_info(dhd, buf);
@@ -11453,7 +11479,7 @@ dhd_optimised_preinit_ioctls(dhd_pub_t * dhd)
 		} else {
 			char tokenlim;
 			char clm_ver_temp[CLM_VER_STR_LEN] = "\0";
-			strncpy(clm_ver_temp, clm_version, strlen(clm_version));
+			strscpy(clm_ver_temp, clm_version, sizeof(clm_ver_temp));
 			ptr = (ver_temp_buf + strlen("Customization:"));
 			if ((ver_temp_buf = bcmstrtok(&ptr, "(\n", &tokenlim)) == NULL) {
 				DHD_ERROR(("Couldn't find project blob version"
@@ -11933,7 +11959,7 @@ dhd_legacy_preinit_ioctls(dhd_pub_t *dhd)
 		bcmstrtok(&ptr, "\n", 0);
 		/* Print fw version info */
 		DHD_ERROR(("Firmware version = %s\n", buf));
-		strncpy(fw_version, buf, FW_VER_STR_LEN);
+		strscpy_pad(fw_version, buf, FW_VER_STR_LEN);
 		fw_version[FW_VER_STR_LEN-1] = '\0';
 #if defined(BCMSDIO) || defined(BCMPCIE)
 		dhd_set_version_info(dhd, buf);
@@ -14205,6 +14231,15 @@ void dhd_detach(dhd_pub_t *dhdp)
 		dhd_os_dbg_detach(dhdp);
 	}
 
+	/* Clear the watchdog timer before freeing primary interface. */
+	DHD_GENERAL_LOCK(&dhd->pub, flags);
+	timer_valid = dhd->wd_timer_valid;
+	dhd->wd_timer_valid = FALSE;
+	DHD_GENERAL_UNLOCK(&dhd->pub, flags);
+	if (timer_valid)
+		timer_delete_sync(&dhd->timer);
+	DHD_STOP_RPM_TIMER(&dhd->pub);
+
 	/* delete all interfaces, start with virtual  */
 	if (dhd->dhd_state & DHD_ATTACH_STATE_ADD_IF) {
 		int i = 1;
@@ -14261,6 +14296,7 @@ void dhd_detach(dhd_pub_t *dhdp)
 			dhd_if_del_sta_list(ifp);
 
 			MFREE(dhd->pub.osh, dhd->iflist[0], sizeof(*ifp));
+			dhd->iflist[0] = NULL;
 			ifp = NULL;
 #ifdef WL_CFG80211
 			if (cfg && cfg->wdev) {
@@ -14269,15 +14305,6 @@ void dhd_detach(dhd_pub_t *dhdp)
 #endif
 		}
 	}
-
-	/* Clear the watchdog timer */
-	DHD_GENERAL_LOCK(&dhd->pub, flags);
-	timer_valid = dhd->wd_timer_valid;
-	dhd->wd_timer_valid = FALSE;
-	DHD_GENERAL_UNLOCK(&dhd->pub, flags);
-	if (timer_valid)
-		del_timer_sync(&dhd->timer);
-	DHD_STOP_RPM_TIMER(&dhd->pub);
 
 #ifdef BCMDBUS
 	tasklet_kill(&dhd->tasklet);
@@ -14311,7 +14338,8 @@ void dhd_detach(dhd_pub_t *dhdp)
 	}
 #endif /* WL_NATOE */
 
-	cancel_delayed_work_sync(&dhd->dhd_dpc_dispatcher_work);
+	if (dhd->dhd_dpc_dispatcher_work.work.func)
+		cancel_delayed_work_sync(&dhd->dhd_dpc_dispatcher_work);
 #ifdef DHD_LB
 	if (dhd->dhd_state & DHD_ATTACH_STATE_LB_ATTACH_DONE) {
 		/* Clear the flag first to avoid calling the cpu notifier */
@@ -14338,7 +14366,8 @@ void dhd_detach(dhd_pub_t *dhdp)
 #endif /* DHD_LB */
 
 #if defined(DNGL_AXI_ERROR_LOGGING) && defined(DHD_USE_WQ_FOR_DNGL_AXI_ERROR)
-	cancel_work_sync(&dhd->axi_error_dispatcher_work);
+	if (dhd->axi_error_dispatcher_work.func)
+		cancel_work_sync(&dhd->axi_error_dispatcher_work);
 #endif /* DNGL_AXI_ERROR_LOGGING && DHD_USE_WQ_FOR_DNGL_AXI_ERROR */
 
 	DHD_SSSR_REG_INFO_DEINIT(&dhd->pub);
@@ -14366,10 +14395,14 @@ void dhd_detach(dhd_pub_t *dhdp)
 #endif
 
 #ifdef DHD_PCIE_NATIVE_RUNTIMEPM
-	destroy_workqueue(dhd->tx_wq);
-	dhd->tx_wq = NULL;
-	destroy_workqueue(dhd->rx_wq);
-	dhd->rx_wq = NULL;
+	if (dhd->tx_wq) {
+		destroy_workqueue(dhd->tx_wq);
+		dhd->tx_wq = NULL;
+	}
+	if (dhd->rx_wq) {
+		destroy_workqueue(dhd->rx_wq);
+		dhd->rx_wq = NULL;
+	}
 #endif /* DHD_PCIE_NATIVE_RUNTIMEPM */
 #ifdef BCMDBUS
 	if (dhdp->dbus) {
@@ -14427,7 +14460,8 @@ void dhd_detach(dhd_pub_t *dhdp)
 	}
 #endif /* SHOW_LOGTRACE */
 #ifdef BTLOG
-	skb_queue_purge(&dhd->bt_log_queue);
+	if (dhd->bt_log_queue.next)
+		skb_queue_purge(&dhd->bt_log_queue);
 #endif	/* BTLOG */
 #ifdef PNO_SUPPORT
 	if (dhdp->pno_state)
@@ -14516,7 +14550,8 @@ void dhd_detach(dhd_pub_t *dhdp)
 	}
 #endif /* DHD_ERPOM */
 
-	cancel_work_sync(&dhd->dhd_hang_process_work);
+	if (dhd->dhd_hang_process_work.func)
+		cancel_work_sync(&dhd->dhd_hang_process_work);
 
 	/* Prefer adding de-init code above this comment unless necessary.
 	 * The idea is to cancel work queue, sysfs and flags at the end.
@@ -14545,11 +14580,13 @@ void dhd_detach(dhd_pub_t *dhdp)
 
 #ifdef BTLOG
 	/* Wait till bt_log_dispatcher_work finishes */
-	cancel_work_sync(&dhd->bt_log_dispatcher_work);
+	if (dhd->bt_log_dispatcher_work.func)
+		cancel_work_sync(&dhd->bt_log_dispatcher_work);
 #endif /* BTLOG */
 
 #ifdef EWP_EDL
-	cancel_delayed_work_sync(&dhd->edl_dispatcher_work);
+	if (dhd->edl_dispatcher_work.work.func)
+		cancel_delayed_work_sync(&dhd->edl_dispatcher_work);
 #endif
 
 	(void)dhd_deinit_sock_flows_buf(dhd);
@@ -14572,10 +14609,12 @@ void dhd_detach(dhd_pub_t *dhdp)
 	(void)dhd_tx_profile_detach(dhdp);
 #endif /* defined(DHD_TX_PROFILE) */
 #ifdef WL_CFGVENDOR_SEND_ALERT_EVENT
-	cancel_work_sync(&dhd->dhd_alert_process_work);
+	if (dhd->dhd_alert_process_work.func)
+		cancel_work_sync(&dhd->dhd_alert_process_work);
 #endif /* WL_CFGVENDOR_SEND_ALERT_EVENT */
 #if defined(DHD_FILE_DUMP_EVENT) && defined(DHD_FW_COREDUMP)
-	cancel_work_sync(&dhd->dhd_dump_proc_work);
+	if (dhd->dhd_dump_proc_work.func)
+		cancel_work_sync(&dhd->dhd_dump_proc_work);
 #endif /* DHD_FILE_DUMP_EVENT && DHD_FW_COREDUMP */
 } /* dhd_detach */
 
@@ -14599,6 +14638,7 @@ dhd_free(dhd_pub_t *dhdp)
 					i, ptr->max_idx, buf_size));
 
 				MFREE(dhdp->osh, dhdp->reorder_bufs[i], buf_size);
+				dhdp->reorder_bufs[i] = NULL;
 			}
 		}
 
@@ -14672,6 +14712,7 @@ dhd_clear(dhd_pub_t *dhdp)
 					i, ptr->max_idx, buf_size));
 
 				MFREE(dhdp->osh, dhdp->reorder_bufs[i], buf_size);
+				dhdp->reorder_bufs[i] = NULL;
 			}
 		}
 
@@ -15316,7 +15357,7 @@ dhd_os_wd_timer(void *bus, uint wdtick)
 	if (!wdtick && dhd->wd_timer_valid == TRUE) {
 		dhd->wd_timer_valid = FALSE;
 		DHD_GENERAL_UNLOCK(pub, flags);
-		del_timer_sync(&dhd->timer);
+		timer_delete_sync(&dhd->timer);
 #ifdef BCMSDIO
 		DHD_OS_WD_WAKE_UNLOCK(pub);
 #endif /* BCMSDIO */
@@ -15404,7 +15445,7 @@ dhd_os_runtimepm_timer(void *bus, uint tick)
 		if (dhd->rpm_timer_valid == TRUE) {
 			dhd->rpm_timer_valid = FALSE;
 			DHD_GENERAL_UNLOCK(pub, flags);
-			del_timer_sync(&dhd->rpm_timer);
+			timer_delete_sync(&dhd->rpm_timer);
 			DHD_ERROR(("DHD Runtime PM Timer OFF \n"));
 			/* we have already released the lock, so just go to exit */
 			goto exit;
@@ -15854,12 +15895,6 @@ dhd_net_bus_devreset(struct net_device *dev, uint8 flag)
 	}
 
 	dhd->pub.p2p_disc_busy_cnt = 0;
-
-	if (ret == BCME_NOMEM) {
-		DHD_ERROR(("%s: skip collect dump in case of BCME_NOMEM\n",
-				__FUNCTION__));
-		return BCME_ERROR;
-	}
 
 	if ((ret == BCME_NOMEM) || (ret == BCME_NOTFOUND)) {
 		DHD_ERROR(("%s: skip collect dump in case of BCME_NOMEM or BCME_NOTFOUND\n",
@@ -16751,6 +16786,7 @@ dhd_dev_set_whitelist_ssid(struct net_device *dev, wl_ssid_whitelist_t *ssid_whi
 		if (flush) {
 			ssid_whitelist = &whitelist_ssid_flush;
 			ssid_whitelist->ssid_count = 0;
+			len = sizeof(whitelist_ssid_flush);
 		} else {
 			DHD_ERROR(("%s : Nothing to do here\n", __FUNCTION__));
 			return BCME_BADARG;
@@ -17138,11 +17174,19 @@ _dhd_apf_read_filter_data(struct net_device *ndev, uint32 filter_id, u8* buf, ui
 
 	/* Get APF filter data from the dongle */
 	cmd_len = sizeof(cmd);
+	if (buf_len < (cmd_len + sizeof(filter_id))) {
+		DHD_ERROR(("%s: buf_len=%d too small for command and filter_id\n",
+			__FUNCTION__, buf_len));
+		return -EINVAL;
+	}
 	ret = memcpy_s(buf, buf_len, cmd, cmd_len);
 	if (unlikely(ret)) {
 		return ret;
 	}
-	*(buf + cmd_len) = htod32(filter_id);
+	{
+		uint32 id = htod32(filter_id);
+		memcpy(buf + cmd_len, &id, sizeof(id));
+	}
 	ret = dhd_wl_ioctl_cmd(dhdp, WLC_GET_VAR, buf, buf_len, FALSE, ifidx);
 	if (unlikely(ret)) {
 		DHD_ERROR(("%s: failed to read APF filter data, id=%d, ret=%d\n", __FUNCTION__,
@@ -17476,6 +17520,9 @@ extern dhd_pub_t *link_recovery;
 void dhd_host_recover_link(void)
 {
 	DHD_ERROR(("****** %s ******\n", __FUNCTION__));
+	if (!link_recovery) {
+		return;
+	}
 	link_recovery->hang_reason = HANG_REASON_PCIE_LINK_DOWN_RC_DETECT;
 	dhd_bus_set_linkdown(link_recovery, TRUE);
 	dhd_os_send_hang_message(link_recovery);
@@ -22338,6 +22385,10 @@ dhd_ring_init(dhd_pub_t *dhdp, uint8 *buf, uint32 buf_size, uint32 elem_size,
 	ret_ring = (dhd_ring_info_t *)buf;
 	ret_ring->type = type;
 	ret_ring->ring_sync = (void *)DHD_RING_SYNC_LOCK_INIT(dhdp->osh);
+	if (!ret_ring->ring_sync) {
+		DHD_RING_ERR(("RING SYNC LOCK INIT FAILED\n"));
+		return NULL;
+	}
 	ret_ring->magic = DHD_RING_MAGIC;
 
 	if (type == DHD_RING_TYPE_FIXED) {
@@ -22395,7 +22446,7 @@ dhd_ring_deinit(dhd_pub_t *dhdp, void *_ring)
 static inline uint32
 __dhd_ring_ptr2idx(void *ring, void *ptr, char *sig, uint32 type)
 {
-	uint32 diff;
+	ptrdiff_t byte_diff;
 	uint32 ret_idx = (uint32)DHD_RING_IDX_INVALID;
 	uint32 elem_size, elem_cnt;
 	void *elem;
@@ -22415,16 +22466,17 @@ __dhd_ring_ptr2idx(void *ring, void *ptr, char *sig, uint32 type)
 		return ret_idx;
 	}
 
-	if (ptr < elem) {
+	if (ptr < elem || elem_size == 0) {
 		DHD_RING_ERR(("INVALID POINTER %s:%p, ring->elem:%p\n", sig, ptr, elem));
 		return ret_idx;
 	}
-	diff = (uint32)((uint8 *)ptr - (uint8 *)elem);
-	if (diff % elem_size != 0) {
+	byte_diff = (const uint8 *)ptr - (const uint8 *)elem;
+	if ((uintptr_t)byte_diff >= (uintptr_t)elem_cnt * elem_size ||
+	    (uintptr_t)byte_diff % elem_size != 0) {
 		DHD_RING_ERR(("INVALID POINTER %s:%p, ring->elem:%p\n", sig, ptr, elem));
 		return ret_idx;
 	}
-	ret_idx = diff / elem_size;
+	ret_idx = (uint32)((uintptr_t)byte_diff / elem_size);
 	if (ret_idx >= elem_cnt) {
 		DHD_RING_ERR(("INVALID POINTER max:%d cur:%d\n", elem_cnt, ret_idx));
 	}
@@ -23291,7 +23343,7 @@ dhd_dump_file_manage_idx(dhd_dump_file_manage_t *fm_ptr, char *fname)
 	}
 
 	if (strlen(fm_ptr->elems[fm_idx].type_name) == 0) {
-		strncpy(fm_ptr->elems[fm_idx].type_name, fname, DHD_DUMP_TYPE_NAME_SIZE);
+		strscpy_pad(fm_ptr->elems[fm_idx].type_name, fname, DHD_DUMP_TYPE_NAME_SIZE);
 		fm_ptr->elems[fm_idx].type_name[DHD_DUMP_TYPE_NAME_SIZE - 1] = '\0';
 		fm_ptr->elems[fm_idx].file_idx = 0;
 	}
@@ -23344,7 +23396,7 @@ dhd_dump_file_manage_enqueue(dhd_pub_t *dhd, char *dump_path, char *fname)
 	}
 
 	/* save dump file path */
-	strncpy(elem->file_path[fp_idx], dump_path, DHD_DUMP_FILE_PATH_SIZE);
+	strscpy_pad(elem->file_path[fp_idx], dump_path, DHD_DUMP_FILE_PATH_SIZE);
 	elem->file_path[fp_idx][DHD_DUMP_FILE_PATH_SIZE - 1] = '\0';
 
 	/* change file index to next file index */

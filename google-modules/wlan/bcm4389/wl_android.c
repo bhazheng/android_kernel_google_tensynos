@@ -1397,7 +1397,7 @@ int wl_android_get_chanspec(struct net_device *dev, char *command, int total_len
 	int error = 0;
 	int bytes_written = 0;
 	int chsp = {0};
-	uint16 band = 0;
+	uint16 band __maybe_unused = 0;
 	uint16 bw = 0;
 	uint16 channel = 0;
 	u32 sb = 0;
@@ -3886,12 +3886,12 @@ wl_android_roam_rssi_limit(struct net_device *dev, char *command, int total_len)
 {
 	int ret = BCME_OK;
 	int argc, bytes_written = 0;
-	int lmt2g, lmt5g;
+	int lmt2g = 0, lmt5g = 0;
 	dhd_pub_t *dhdp = wl_cfg80211_get_dhdp(dev);
 
 	argc = sscanf(command, CMD_ROAM_RSSI_LMT " %d %d\n", &lmt2g, &lmt5g);
 
-	if (!argc) {
+	if (argc == 0 || argc == EOF) {
 		ret = dhd_roam_rssi_limit_get(dhdp, &lmt2g, &lmt5g);
 		if (ret) {
 			WL_ERR(("Failed to Get roam_rssi_limit (%d)\n", ret));
@@ -3900,13 +3900,16 @@ wl_android_roam_rssi_limit(struct net_device *dev, char *command, int total_len)
 		bytes_written = snprintf(command, total_len, "%d, %d\n", lmt2g, lmt5g);
 		/* Get roam rssi limit */
 		return bytes_written;
-	} else {
+	} else if (argc == 2) {
 		/* Set roam rssi limit */
 		ret = dhd_roam_rssi_limit_set(dhdp, lmt2g, lmt5g);
 		if (ret) {
 			WL_ERR(("Failed to Set roam_rssi_limit (%d)\n", ret));
 			return ret;
 		}
+	} else {
+		WL_ERR(("Invalid roam_rssi_limit args (argc=%d)\n", argc));
+		return -EINVAL;
 	}
 
 	return ret;
@@ -3925,7 +3928,7 @@ wl_android_roam_min_delta(struct net_device *dev, char *command, int total_len)
 	/* Requirement Range is 0 ~ 100. IOVAR Range is 0 ~ 10000 */
 	argc = sscanf(command, CMD_ROAM_MIN_DELTA " %d\n", &delta);
 
-	if (!argc) {
+	if (argc == 0 || argc == EOF) {
 		/* Get Minimum ROAM score delta */
 		ret = dhd_roam_min_delta_get(dhdp, &delta2g, &delta5g);
 		if (ret) {
@@ -3935,7 +3938,7 @@ wl_android_roam_min_delta(struct net_device *dev, char *command, int total_len)
 		bytes_written = snprintf(command, total_len, "%d/%d\n",
 			(delta2g/100), (delta5g/100));
 		return bytes_written;
-	} else {
+	} else if (argc == 1) {
 		/* Set Minimum ROAM score delta
 		 * Framework set one parameter # wpa_cli driver ROAMMINSCOREDELTA <value>
 		 */
@@ -3944,6 +3947,9 @@ wl_android_roam_min_delta(struct net_device *dev, char *command, int total_len)
 			WL_ERR(("Failed to Set roam_min_delta (%d)\n", ret));
 			return ret;
 		}
+	} else {
+		WL_ERR(("Invalid roam_min_delta args (argc=%d)\n", argc));
+		return -EINVAL;
 	}
 
 	return ret;
@@ -7593,7 +7599,7 @@ wl_android_set_ssid(struct net_device *dev, const char* hapd_ssid)
 		ssid.SSID_len = DOT11_MAX_SSID_LEN;
 		WL_ERR(("wl_android_set_ssid : Too long SSID Length %zu\n", strlen(hapd_ssid)));
 	}
-	bcm_strncpy_s(ssid.SSID, sizeof(ssid.SSID), hapd_ssid, ssid.SSID_len);
+	memcpy(ssid.SSID, hapd_ssid, ssid.SSID_len);
 	DHD_INFO(("wl_android_set_ssid: HAPD_SSID = %s\n", ssid.SSID));
 	ret = wldev_ioctl_set(dev, WLC_SET_SSID, &ssid, sizeof(wlc_ssid_t));
 	if (ret < 0) {
@@ -10384,7 +10390,7 @@ int wl_android_priv_cmd(struct net_device *net, struct ifreq *ifr)
 	}
 
 #ifdef CONFIG_COMPAT
-	if (is_compat_task()) {
+	if (in_compat_syscall()) {
 		compat_android_wifi_priv_cmd compat_priv_cmd;
 		if (copy_from_user(&compat_priv_cmd, ifr->ifr_data,
 			sizeof(compat_android_wifi_priv_cmd))) {
@@ -12065,7 +12071,7 @@ wl_android_twt_status_query(struct net_device *dev, char *command, int total_len
 	if (dtoh16(result.version) == WL_TWT_CMD_STATUS_VERSION_1) {
 		DHD_ERROR(("status query ver %d, \n", dtoh16(result.version)));
 		ret = wl_android_twt_status_display_v1(&result, command, total_len);
-		return ret;
+		goto exit;
 	} else {
 		ret = BCME_UNSUPPORTED;
 		DHD_ERROR(("Version 1 unsupported. ver %d, \n", dtoh16(result.version)));
@@ -13497,7 +13503,7 @@ int wl_android_init(void)
 #endif /* ENABLE_INSMOD_NO_FW_LOAD */
 	if (!iface_name[0]) {
 		bzero(iface_name, IFNAMSIZ);
-		bcm_strncpy_s(iface_name, IFNAMSIZ, "wlan", IFNAMSIZ);
+		strscpy(iface_name, "wlan", IFNAMSIZ);
 	}
 
 #ifdef CUSTOMER_HW4_DEBUG
@@ -14591,6 +14597,10 @@ int wl_cfg80211_wbtext_table_config(struct net_device *ndev, char *data,
 	char *start_addr = NULL;
 	u8 ioctl_buf[WLC_IOCTL_SMLEN];
 
+	if (slen == 0) {
+		WL_ERR(("%s: Empty command data\n", __func__));
+		return -EINVAL;
+	}
 	data[slen] = '\0';
 	btcfg = (wnm_bss_select_factor_cfg_t *)MALLOCZ(cfg->osh,
 		(sizeof(*btcfg) + sizeof(*btcfg) * WL_FACTOR_TABLE_MAX_LIMIT));
@@ -14632,17 +14642,32 @@ int wl_cfg80211_wbtext_table_config(struct net_device *ndev, char *data,
 			goto exit;
 		}
 		memcpy(btcfg, ioctl_buf, sizeof(*btcfg));
+		if (btcfg->count > WL_FACTOR_TABLE_MAX_LIMIT ||
+			((btcfg->count + 1) * sizeof(*btcfg) > sizeof(ioctl_buf))) {
+			WL_ERR(("Invalid wnm_bss_select_table count=%u\n", btcfg->count));
+			err = -EINVAL;
+			goto exit;
+		}
 		memcpy(btcfg, ioctl_buf, (btcfg->count+1) * sizeof(*btcfg));
 
-		bytes_written += snprintf(command + bytes_written, total_len - bytes_written,
-					"No of entries in table: %d\n", btcfg->count);
-		bytes_written += snprintf(command + bytes_written, total_len - bytes_written,
+		if (total_len > 0) {
+			bytes_written += scnprintf(command + bytes_written,
+				total_len - bytes_written,
+				"No of entries in table: %d\n", btcfg->count);
+		}
+		if (bytes_written < total_len) {
+			bytes_written += scnprintf(command + bytes_written,
+				total_len - bytes_written,
 				"%s factor table\n",
 				(btcfg->type == WNM_BSS_SELECT_TYPE_RSSI) ? "RSSI" : "CU");
-		bytes_written += snprintf(command + bytes_written, total_len - bytes_written,
-					"low\thigh\tfactor\n");
-		for (i = 0; i <= btcfg->count-1; i++) {
-			bytes_written += snprintf(command + bytes_written,
+		}
+		if (bytes_written < total_len) {
+			bytes_written += scnprintf(command + bytes_written,
+				total_len - bytes_written,
+				"low\thigh\tfactor\n");
+		}
+		for (i = 0; i < btcfg->count && bytes_written < total_len; i++) {
+			bytes_written += scnprintf(command + bytes_written,
 				total_len - bytes_written, "%d\t%d\t%d\n", btcfg->params[i].low,
 				btcfg->params[i].high, btcfg->params[i].factor);
 		}

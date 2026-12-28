@@ -2579,8 +2579,7 @@ dhd_doiovar(dhd_pub_t *dhd_pub, const bcm_iovar_t *vi, uint32 actionid, const ch
 		break;
 #endif /* NDIS && DHD_DEBUG */
 	case IOV_GVAL(IOV_BCMERRORSTR):
-		bcm_strncpy_s((char *)arg, len, bcmerrorstr(dhd_pub->bcmerror), BCME_STRLEN);
-		((char *)arg)[BCME_STRLEN - 1] = 0x00;
+		strscpy_pad((char *)arg, bcmerrorstr(dhd_pub->bcmerror), MIN(len, BCME_STRLEN));
 		break;
 
 	case IOV_GVAL(IOV_BCMERROR):
@@ -6018,10 +6017,9 @@ wl_pattern_atoh(char *src, char *dst)
 	}
 	for (i = 0; *src != '\0'; i++) {
 		char num[3];
-		bcm_strncpy_s(num, sizeof(num), src, 2);
-		num[2] = '\0';
+		strscpy(num, src, sizeof(num));
 		dst[i] = (uint8)strtoul(num, NULL, 16);
-		src += 2;
+		src += strlen(num);
 	}
 	return i;
 }
@@ -6047,10 +6045,9 @@ pattern_atoh_len(char *src, char *dst, int len)
 			DHD_ERROR(("pattern not in range, idx: %d len: %d\n", i, len));
 			return -1;
 		}
-		bcm_strncpy_s(num, sizeof(num), src, HD_BYTE_SIZE);
-		num[HD_BYTE_SIZE] = '\0';
+		strscpy(num, src, sizeof(num));
 		dst[i] = (uint8)strtoul(num, NULL, 16);
-		src += HD_BYTE_SIZE;
+		src += strlen(num);
 	}
 	return i;
 }
@@ -6091,7 +6088,7 @@ dhd_pktfilter_offload_enable(dhd_pub_t * dhd, char *arg, int enable, int master_
 
 	str = "pkt_filter_enable";
 	str_len = strlen(str);
-	bcm_strncpy_s(buf, sizeof(buf) - 1, str, sizeof(buf) - 1);
+	strscpy_pad(buf, str, sizeof(buf));
 	buf[ sizeof(buf) - 1 ] = '\0';
 	buf_len = str_len + 1;
 
@@ -6230,7 +6227,7 @@ dhd_pktfilter_offload_set(dhd_pub_t * dhd, char *arg)
 
 	str = "pkt_filter_add";
 	str_len = strlen(str);
-	bcm_strncpy_s(buf, MAX_PKTFLT_BUF_SIZE, str, str_len);
+	memcpy(buf, str, str_len);
 	buf[ str_len ] = '\0';
 	buf_len = str_len + 1;
 
@@ -7423,7 +7420,8 @@ wl_iw_parse_data_tlv(char** list_str, void *dst, int dst_size, const char token,
 	uint16 short_temp;
 	uint32 int_temp;
 
-	if ((list_str == NULL) || (*list_str == NULL) ||(bytes_left == NULL) || (*bytes_left < 0)) {
+	if ((list_str == NULL) || (*list_str == NULL) || (bytes_left == NULL) ||
+		(*bytes_left < 0) || (dst == NULL) || (dst_size < 0) || (input_size < 0)) {
 		DHD_ERROR(("%s error paramters\n", __FUNCTION__));
 		return -1;
 	}
@@ -7432,6 +7430,11 @@ wl_iw_parse_data_tlv(char** list_str, void *dst, int dst_size, const char token,
 	/* Clean all dest bytes */
 	memset(dst, 0, dst_size);
 	if (*bytes_left > 0) {
+		if (*bytes_left < (1 + input_size) || dst_size < input_size) {
+			DHD_ERROR(("%s invalid length left=%d dst_size=%d input_size=%d\n",
+				__FUNCTION__, *bytes_left, dst_size, input_size));
+			return -1;
+		}
 
 		if (str[0] != token) {
 			DHD_TRACE(("%s NOT Type=%d get=%d left_parse=%d \n",
@@ -7446,12 +7449,14 @@ wl_iw_parse_data_tlv(char** list_str, void *dst, int dst_size, const char token,
 			memcpy(dst, str, input_size);
 		}
 		else if (input_size == 2) {
-			memcpy(dst, (char *)htod16(memcpy(&short_temp, str, input_size)),
-				input_size);
+			memcpy(&short_temp, str, input_size);
+			short_temp = htod16(short_temp);
+			memcpy(dst, &short_temp, input_size);
 		}
 		else if (input_size == 4) {
-			memcpy(dst, (char *)htod32(memcpy(&int_temp, str, input_size)),
-				input_size);
+			memcpy(&int_temp, str, input_size);
+			int_temp = htod32(int_temp);
+			memcpy(dst, &int_temp, input_size);
 		}
 
 		*bytes_left -= input_size;
