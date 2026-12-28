@@ -211,6 +211,8 @@ struct exynos_usbdrd_phy {
 	void __iomem *s2mpu_base; /* only used without pKVM */
 
 	/* eom related parameters */
+	struct mutex eom_lock;
+	int eom_cnt;
 	struct usb_eom_result_s *eom_result;
 	int pass_cnt;
 	int fail_cnt;

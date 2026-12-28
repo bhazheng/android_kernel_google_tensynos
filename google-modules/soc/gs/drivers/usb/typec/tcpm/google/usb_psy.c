@@ -134,7 +134,7 @@ struct usb_psy_data {
 void init_vote(struct usb_vote *vote, const char *reason,
 	       unsigned int priority, unsigned int val)
 {
-	strncpy(vote->reason, reason, sizeof(vote->reason));
+	strscpy_pad(vote->reason, reason, sizeof(vote->reason));
 	vote->priority = priority;
 	vote->val = val;
 }
@@ -473,10 +473,10 @@ void usb_psy_start_sdp_timeout(void *usb_psy)
 		return;
 
 	if (usb->usb_type == POWER_SUPPLY_USB_TYPE_SDP) {
-		alarm_start_relative(&usb->sdp_timeout_alarm,
+		alarm_start_timer(&usb->sdp_timeout_alarm,
 				     ms_to_ktime(usb->first_sdp_timeout ?
 				     SDP_ENUMERATION_TIMEOUT_FIRST_CONNECT_MS :
-				     SDP_ENUMERATION_TIMEOUT_MS));
+				     SDP_ENUMERATION_TIMEOUT_MS), true);
 		usb->first_sdp_timeout = false;
 	}
 }
@@ -741,14 +741,13 @@ static void sdp_timeout_work_item(struct kthread_work *work)
 		usb->non_compliant_bc12_callback(usb->chip, true);
 }
 
-static enum alarmtimer_restart sdp_timeout_alarm_cb(struct alarm *alarm, ktime_t now)
+static void sdp_timeout_alarm_cb(struct alarm *alarm, ktime_t now)
 {
 	struct usb_psy_data *usb = container_of(alarm, struct usb_psy_data, sdp_timeout_alarm);
 
 	pm_wakeup_event(&usb->tcpc_client->dev, DCP_UPDATE_MS);
 	kthread_queue_work(usb->usb_type_wq, &usb->sdp_timeout_work);
 
-	return ALARMTIMER_NORESTART;
 }
 
 void *usb_psy_setup(struct i2c_client *client, struct logbuffer *log,
@@ -780,7 +779,7 @@ void *usb_psy_setup(struct i2c_client *client, struct logbuffer *log,
 	usb->non_compliant_bc12_callback = callback;
 	usb->first_sdp_timeout = true;
 
-	usb->usb_type_wq = kthread_create_worker(0, "wq-tcpm-usb-psy-usb-type");
+	usb->usb_type_wq = kthread_run_worker(0, "wq-tcpm-usb-psy-usb-type");
 	if (IS_ERR_OR_NULL(usb->usb_type_wq)) {
 		dev_err(&client->dev, "wq-tcpm-usb-psy-usb-type failed to create\n");
 		return usb->usb_type_wq;
@@ -809,7 +808,7 @@ void *usb_psy_setup(struct i2c_client *client, struct logbuffer *log,
 	usb->main_chg_psy_name = of_get_property(dn, "main-chg-psy-name", NULL);
 
 	usb_cfg.drv_data = usb;
-	usb_cfg.of_node =  dev->of_node;
+	usb_cfg.fwnode = dev_fwnode(dev);
 	usb->usb_psy = power_supply_register(dev, &usb_psy_desc, &usb_cfg);
 	if (IS_ERR(usb->usb_psy)) {
 		dev_err(dev, "usb: Power supply register failed");
@@ -883,7 +882,7 @@ void *usb_psy_setup(struct i2c_client *client, struct logbuffer *log,
 	gvotable_set_vote2str(usb->dead_battery_el, gvotable_v2s_uint);
 	gvotable_set_default(usb->dead_battery_el, (void *)1);
 
-	usb->wq = kthread_create_worker(0, "wq-tcpm-usb-psy");
+	usb->wq = kthread_run_worker(0, "wq-tcpm-usb-psy");
 	if (IS_ERR_OR_NULL(usb->wq)) {
 		ret = usb->wq;
 		goto unreg_dead_battery_el;

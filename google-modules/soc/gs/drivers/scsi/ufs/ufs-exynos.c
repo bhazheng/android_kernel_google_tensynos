@@ -169,7 +169,7 @@ static void exynos_ufs_get_caps_after_link(struct ufs_hba *hba)
 			__func__, connected_rx_lane, connected_tx_lane);
 
 	/* set variables for CAL */
-	p->connected_tx_lane = (u8)connected_rx_lane;
+	p->connected_tx_lane = (u8)connected_tx_lane;
 	p->connected_rx_lane = (u8)connected_rx_lane;
 	p->max_gear = min_t(u8, max_rx_hs_gear, pmd->gear);
 
@@ -295,7 +295,7 @@ static void exynos_ufs_fit_aggr_timeout(struct exynos_ufs *ufs)
 }
 
 static void exynos_ufs_init_pmc_req(struct ufs_hba *hba,
-				    struct ufs_pa_layer_attr *pwr_max,
+				    const struct ufs_pa_layer_attr *pwr_max,
 				    struct ufs_pa_layer_attr *pwr_req)
 {
 	struct exynos_ufs *ufs = to_exynos_ufs(hba);
@@ -347,6 +347,7 @@ static void exynos_ufs_dev_hw_reset(struct ufs_hba *hba)
 static void exynos_ufs_config_host(struct exynos_ufs *ufs)
 {
 	u32 reg;
+	unsigned long flags;
 
 	/* internal clock control */
 	exynos_ufs_ctrl_auto_hci_clk(ufs, false);
@@ -360,7 +361,10 @@ static void exynos_ufs_config_host(struct exynos_ufs *ufs)
 	hci_writel(&ufs->handle, PRDT_PREFECT_EN | PRDT_SET_SIZE(12),
 		   HCI_TXPRDT_ENTRY_SIZE);
 	hci_writel(&ufs->handle, PRDT_SET_SIZE(12), HCI_RXPRDT_ENTRY_SIZE);
-	hci_writel(&ufs->handle, 0xFFFFFFFF, HCI_UTRL_NEXUS_TYPE);
+	spin_lock_irqsave(&ufs->nexus_lock, flags);
+	ufs->utrl_nexus_type = 0xFFFFFFFF;
+	hci_writel(&ufs->handle, ufs->utrl_nexus_type, HCI_UTRL_NEXUS_TYPE);
+	spin_unlock_irqrestore(&ufs->nexus_lock, flags);
 	hci_writel(&ufs->handle, 0xFFFFFFFF, HCI_UTMRL_NEXUS_TYPE);
 
 	reg = hci_readl(&ufs->handle,
@@ -521,6 +525,7 @@ static void exynos_ufs_init_host(struct ufs_hba *hba)
 	do {
 		if (!(hci_readl(&ufs->handle, HCI_SW_RST) & UFS_SW_RST_MASK))
 			goto success;
+		cpu_relax();
 	} while (time_before(jiffies, timeout));
 
 	dev_err(ufs->dev, "timeout host sw-reset\n");
@@ -717,9 +722,17 @@ static int exynos_ufs_link_startup_notify(struct ufs_hba *hba,
 	return ret;
 }
 
+static int exynos_ufs_negotiate_pwr_mode(struct ufs_hba *hba,
+					 const struct ufs_pa_layer_attr *pwr_max,
+					 struct ufs_pa_layer_attr *pwr_req)
+{
+	/* Set PMC parameters to be requested */
+	exynos_ufs_init_pmc_req(hba, pwr_max, pwr_req);
+	return 0;
+}
+
 static int exynos_ufs_pwr_change_notify(struct ufs_hba *hba,
 					enum ufs_notify_change_status notify,
-					struct ufs_pa_layer_attr *pwr_max,
 					struct ufs_pa_layer_attr *pwr_req)
 {
 	struct exynos_ufs *ufs = to_exynos_ufs(hba);
@@ -738,8 +751,12 @@ static int exynos_ufs_pwr_change_notify(struct ufs_hba *hba,
 		if (!IS_C_STATE_ON(ufs) || ufs->h_state != H_REQ_BUSY)
 			PRINT_STATES(ufs);
 
-		/* Set PMC parameters to be requested */
-		exynos_ufs_init_pmc_req(hba, pwr_max, pwr_req);
+		if (pwr_req) {
+			act_pmd->gear = min_t(u8, pwr_req->gear_rx, pwr_req->gear_tx);
+			act_pmd->lane = min_t(u8, pwr_req->lane_rx, pwr_req->lane_tx);
+			act_pmd->mode = pwr_req->pwr_rx;
+			act_pmd->hs_series = pwr_req->hs_rate;
+		}
 
 		/* cal */
 		ufs->cal_param.pmd = act_pmd;
@@ -783,7 +800,7 @@ static void exynos_ufs_set_nexus_t_xfer_req(struct ufs_hba *hba,
 					    int tag, bool cmd)
 {
 	struct exynos_ufs *ufs = to_exynos_ufs(hba);
-	u32 type;
+	unsigned long flags;
 
 	if (!IS_C_STATE_ON(ufs) ||
 	    (ufs->h_state != H_LINK_UP &&
@@ -791,14 +808,14 @@ static void exynos_ufs_set_nexus_t_xfer_req(struct ufs_hba *hba,
 	     ufs->h_state != H_REQ_BUSY))
 		PRINT_STATES(ufs);
 
-	type =  hci_readl(&ufs->handle, HCI_UTRL_NEXUS_TYPE);
-
+	spin_lock_irqsave(&ufs->nexus_lock, flags);
 	if (cmd)
-		type |= (1 << tag);
+		ufs->utrl_nexus_type |= BIT(tag);
 	else
-		type &= ~(1 << tag);
+		ufs->utrl_nexus_type &= ~BIT(tag);
 
-	hci_writel(&ufs->handle, type, HCI_UTRL_NEXUS_TYPE);
+	hci_writel(&ufs->handle, ufs->utrl_nexus_type, HCI_UTRL_NEXUS_TYPE);
+	spin_unlock_irqrestore(&ufs->nexus_lock, flags);
 
 	ufs->h_state = H_REQ_BUSY;
 }
@@ -969,6 +986,7 @@ static struct ufs_hba_variant_ops exynos_ufs_ops = {
 	.setup_clocks = exynos_ufs_setup_clocks,
 	.hce_enable_notify = exynos_ufs_hce_enable_notify,
 	.link_startup_notify = exynos_ufs_link_startup_notify,
+	.negotiate_pwr_mode = exynos_ufs_negotiate_pwr_mode,
 	.pwr_change_notify = exynos_ufs_pwr_change_notify,
 	.setup_xfer_req = exynos_ufs_set_nexus_t_xfer_req,
 	.setup_task_mgmt = exynos_ufs_set_nexus_t_task_mgmt,
@@ -1172,8 +1190,9 @@ static int exynos_ufs_ioremap(struct exynos_ufs *ufs, struct platform_device *pd
 			break;
 		}
 		*p = devm_ioremap_resource(dev, res);
-		if (!*p) {
-			ret = -ENOMEM;
+		if (IS_ERR(*p)) {
+			ret = PTR_ERR(*p);
+			*p = NULL;
 			break;
 		}
 		dev_info(dev, "%-10s %pK\n", ufs_region_names[i], *p);
@@ -1209,7 +1228,7 @@ static ssize_t exynos_ufs_sysfs_default_show(struct exynos_ufs *ufs, char *buf,
 
 #define UFS_S_RW(_name, _id)						\
 	static struct exynos_ufs_sysfs_attr ufs_s_##_name = {		\
-		.attr = { .name = #_name, .mode = 0666 },		\
+		.attr = { .name = #_name, .mode = 0644 },		\
 		.id = _id,						\
 		.show = exynos_ufs_sysfs_default_show,			\
 	}
@@ -1232,7 +1251,7 @@ static int exynos_ufs_sysfs_lane_store(struct exynos_ufs *ufs, u32 value,
 }
 
 static struct exynos_ufs_sysfs_attr ufs_s_lane = {
-	.attr = { .name = "lane", .mode = 0666 },
+	.attr = { .name = "lane", .mode = 0644 },
 	.id = UFS_S_PARAM_LANE,
 	.show = exynos_ufs_sysfs_default_show,
 	.store = exynos_ufs_sysfs_lane_store,
@@ -1246,7 +1265,7 @@ static int exynos_ufs_sysfs_mon_store(struct exynos_ufs *ufs, u32 value,
 	if (value & UFS_S_MON_LV1) {
 		/* Trigger HCI error */
 		dev_info(ufs->dev, "Interface error test\n");
-		unipro_writel(handle, ((0x1F < 24) | (0x14 << 18)),
+		unipro_writel(handle, ((0x1F << 24) | (0x14 << 18)),
 			      UNIP_DBG_RX_INFO_CONTROL_DIRECT);
 	} else if (value & UFS_S_MON_LV2) {
 		/* Block all the interrupts */
@@ -1262,7 +1281,7 @@ static int exynos_ufs_sysfs_mon_store(struct exynos_ufs *ufs, u32 value,
 }
 
 static struct exynos_ufs_sysfs_attr ufs_s_monitor = {
-	.attr = { .name = "monitor", .mode = 0666 },
+	.attr = { .name = "monitor", .mode = 0644 },
 	.id = UFS_S_PARAM_MON,
 	.show = exynos_ufs_sysfs_default_show,
 	.store = exynos_ufs_sysfs_mon_store,
@@ -1287,7 +1306,7 @@ static int exynos_ufs_sysfs_eom_offset_store(struct exynos_ufs *ufs, u32 offset,
 }
 
 static struct exynos_ufs_sysfs_attr ufs_s_eom_offset = {
-	.attr = { .name = "eom_offset", .mode = 0666 },
+	.attr = { .name = "eom_offset", .mode = 0644 },
 	.id = UFS_S_PARAM_EOM_OFS,
 	.show = exynos_ufs_sysfs_default_show,
 	.store = exynos_ufs_sysfs_eom_offset_store,
@@ -1301,7 +1320,7 @@ static ssize_t exynos_ufs_sysfs_show_h8_delay(struct exynos_ufs *ufs,
 }
 
 static struct exynos_ufs_sysfs_attr ufs_s_h8_delay_ms = {
-	.attr = { .name = "h8_delay_ms", .mode = 0666 },
+	.attr = { .name = "h8_delay_ms", .mode = 0644 },
 	.id = UFS_S_PARAM_H8_D_MS,
 	.show = exynos_ufs_sysfs_show_h8_delay,
 };
@@ -1321,7 +1340,7 @@ static int exynos_ufs_sysfs_eom_store(struct exynos_ufs *ufs, u32 value,
 }
 
 static struct exynos_ufs_sysfs_attr ufs_s_eom = {
-	.attr = { .name = "eom", .mode = 0222 },
+	.attr = { .name = "eom", .mode = 0200 },
 	.store = exynos_ufs_sysfs_eom_store,
 };
 
@@ -1391,6 +1410,8 @@ static ssize_t exynos_ufs_sysfs_store(struct kobject *kobj,
 		return -EINVAL;
 
 	if (!param->store) {
+		if (param->id < 0 || param->id >= UFS_S_PARAM_NUM)
+			return -EINVAL;
 		ufs->params[param->id] = val;
 		return length;
 	}
@@ -1404,9 +1425,13 @@ static const struct sysfs_ops exynos_ufs_sysfs_ops = {
 	.store	= exynos_ufs_sysfs_store,
 };
 
+static void exynos_ufs_sysfs_release(struct kobject *kobj)
+{
+}
+
 static struct kobj_type ufs_s_ktype = {
 	.sysfs_ops	= &exynos_ufs_sysfs_ops,
-	.release	= NULL,
+	.release	= exynos_ufs_sysfs_release,
 };
 
 static int exynos_ufs_sysfs_init(struct exynos_ufs *ufs)
@@ -1529,15 +1554,24 @@ static int exynos_ufs_probe(struct platform_device *pdev)
 	/* init dbg */
 	ret = exynos_ufs_init_dbg(&ufs->handle, dev);
 	if (ret)
-		return ret;
+		goto err_pm_qos;
 	spin_lock_init(&ufs->dbg_lock);
+	spin_lock_init(&ufs->nexus_lock);
+	ufs->utrl_nexus_type = 0xFFFFFFFF;
 
 	/* store ufs host symbols to analyse later */
+	if (ufs_host_index >= ARRAY_SIZE(ufs_host_backup)) {
+		dev_err(dev, "too many UFS hosts (%d)\n", ufs_host_index);
+		ret = -EBUSY;
+		goto err_pm_qos;
+	}
 	ufs->id = ufs_host_index++;
 	ufs_host_backup[ufs->id] = ufs;
 
 	/* init sysfs */
-	exynos_ufs_sysfs_init(ufs);
+	ret = exynos_ufs_sysfs_init(ufs);
+	if (ret)
+		goto err_host_index;
 
 	/* init specific states */
 	ufs->h_state = H_DISABLED;
@@ -1545,6 +1579,18 @@ static int exynos_ufs_probe(struct platform_device *pdev)
 
 	/* go to core driver through the glue driver */
 	ret = ufshcd_pltfrm_init(pdev, &exynos_ufs_ops);
+	if (ret)
+		goto err_sysfs;
+
+	return 0;
+
+err_sysfs:
+	exynos_ufs_sysfs_exit(ufs);
+err_host_index:
+	ufs_host_backup[ufs->id] = NULL;
+	ufs_host_index--;
+err_pm_qos:
+	exynos_pm_qos_remove_request(&ufs->pm_qos_int);
 out:
 	return ret;
 }
@@ -1554,7 +1600,10 @@ static void exynos_ufs_remove(struct platform_device *pdev)
 	struct exynos_ufs *ufs = dev_get_platdata(&pdev->dev);
 	struct ufs_hba *hba =  platform_get_drvdata(pdev);
 
-	ufs_host_index--;
+	if (ufs->id >= 0 && ufs->id < ARRAY_SIZE(ufs_host_backup))
+		ufs_host_backup[ufs->id] = NULL;
+	if (ufs_host_index > 0)
+		ufs_host_index--;
 
 	exynos_ufs_sysfs_exit(ufs);
 	pixel_exit(hba);

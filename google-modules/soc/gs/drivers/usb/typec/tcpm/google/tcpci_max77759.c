@@ -18,6 +18,7 @@
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/spinlock.h>
+#include <linux/unaligned.h>
 #include <linux/usb/pd.h>
 #include <linux/usb/tcpm.h>
 #include <linux/usb/typec.h>
@@ -352,6 +353,7 @@ static ssize_t usb_limit_sink_enable_store(struct device *dev, struct device_att
 	if (kstrtobool(buf, &enable) < 0)
 		return -EINVAL;
 
+	mutex_lock(&chip->icl_proto_el_lock);
 	if (enable) {
 		ret = gvotable_cast_vote(chip->usb_icl_el, LIMIT_SINK_VOTER,
 					 (void *)(long)chip->limit_sink_current, true);
@@ -369,9 +371,11 @@ static ssize_t usb_limit_sink_enable_store(struct device *dev, struct device_att
 	}
 
 	chip->limit_sink_enable = enable;
+	ret = count;
 
 exit:
-	return count;
+	mutex_unlock(&chip->icl_proto_el_lock);
+	return ret;
 }
 static DEVICE_ATTR_RW(usb_limit_sink_enable);
 
@@ -448,6 +452,7 @@ static ssize_t usb_limit_accessory_enable_store(struct device *dev, struct devic
 	if (kstrtobool(buf, &enable) < 0)
 		return -EINVAL;
 
+	mutex_lock(&chip->icl_proto_el_lock);
 	if (enable) {
 		ret = gvotable_cast_vote(chip->usb_icl_el, LIMIT_ACCESSORY_VOTER,
 					 (void *)(long)chip->limit_accessory_current, true);
@@ -465,9 +470,11 @@ static ssize_t usb_limit_accessory_enable_store(struct device *dev, struct devic
 	}
 
 	chip->limit_accessory_enable = enable;
+	ret = count;
 
 exit:
-	return count;
+	mutex_unlock(&chip->icl_proto_el_lock);
+	return ret;
 }
 static DEVICE_ATTR_RW(usb_limit_accessory_enable);
 
@@ -546,11 +553,13 @@ static int ext_bst_en_gpio_get(struct gpio_chip *gpio, unsigned int offset)
 
 	ret = max77759_read8(regmap, TCPC_VENDOR_EXTBST_CTRL, &val);
 	LOG(LOG_LVL_DEBUG, chip->log, "%s: ret:%d", __func__, ret);
+	if (ret < 0)
+		return ret;
 
-	return val & EXT_BST_EN;
+	return !!(val & EXT_BST_EN);
 }
 
-static void ext_bst_en_gpio_set(struct gpio_chip *gpio, unsigned int offset, int value)
+static int ext_bst_en_gpio_set(struct gpio_chip *gpio, unsigned int offset, int value)
 {
 	int ret;
 	struct max77759_plat *chip = gpiochip_get_data(gpio);
@@ -559,6 +568,7 @@ static void ext_bst_en_gpio_set(struct gpio_chip *gpio, unsigned int offset, int
 	ret = max77759_write8(regmap, TCPC_VENDOR_EXTBST_CTRL, value ? EXT_BST_EN : 0);
 	LOG(LOG_LVL_DEBUG, chip->log,
 	    "%s: TCPC_VENDOR_EXTBST_CTRL value%d ret:%d", __func__, value, ret);
+	return ret;
 }
 
 static int ext_bst_en_gpio_init(struct max77759_plat *chip)
@@ -581,7 +591,7 @@ static int ext_bst_en_gpio_init(struct max77759_plat *chip)
 	dp = of_find_node_by_name(chip->dev->of_node, chip->gpio.label);
 	if (!dp)
 		dev_err(chip->dev, "Failed to find %s DT node\n", chip->gpio.label);
-	chip->gpio.fwnode = of_node_to_fwnode(dp);
+	chip->gpio.fwnode = of_fwnode_handle(dp);
 	ret = devm_gpiochip_add_data(chip->dev, &chip->gpio, chip);
 	if (ret)
 		dev_err(chip->dev, "Failed to initialize gpio chip\n");
@@ -684,19 +694,27 @@ static int process_rx(struct max77759_plat *chip, u16 status)
 	frame_type = rx_buf[TCPC_RECEIVE_BUFFER_FRAME_TYPE_OFFSET];
 
 	if (count == 0 || frame_type != TCPC_RX_BUF_FRAME_TYPE_SOP) {
-		ret = max77759_write16(chip->data.regmap, TCPC_ALERT, TCPC_ALERT_RX_STATUS);
-		dev_err(chip->dev, "%s", count ==  0 ? "error: count is 0" :
+		ret = max77759_write16(chip->data.regmap, TCPC_ALERT,
+				       TCPC_ALERT_RX_STATUS | (status & TCPC_ALERT_RX_BUF_OVF));
+		dev_err(chip->dev, "%s", count == 0 ? "error: count is 0" :
 			"error frame_type is not SOP");
 		if (ret < 0)
 			return -EIO;
+		return 0;
 	}
 
 	/*
 	 * 1. struct pd_message does not have RX_BUF_FRAME_TYPE.
 	 * 2. READABLE_BYTE_COUNT is exclusive of itself.
 	 */
-	if (count > sizeof(struct pd_message) + 1 || count + 1 > TCPC_RECEIVE_BUFFER_LEN) {
+	if (count < 1 + sizeof(msg.header) ||
+	    count > sizeof(struct pd_message) + 1 ||
+	    count + 1 > TCPC_RECEIVE_BUFFER_LEN) {
+		ret = max77759_write16(chip->data.regmap, TCPC_ALERT,
+				       TCPC_ALERT_RX_STATUS | (status & TCPC_ALERT_RX_BUF_OVF));
 		dev_err(chip->dev, "Invalid TCPC_RX_BYTE_CNT %d", count);
+		if (ret < 0)
+			return -EIO;
 		return 0;
 	}
 
@@ -712,12 +730,33 @@ static int process_rx(struct max77759_plat *chip, u16 status)
 		return -EIO;
 	}
 
+	if (count < TCPC_RECEIVE_BUFFER_RX_BYTE_BUF_OFFSET + sizeof(msg.header)) {
+		ret = max77759_write16(chip->data.regmap, TCPC_ALERT,
+				       TCPC_ALERT_RX_STATUS | (status & TCPC_ALERT_RX_BUF_OVF));
+		dev_err(chip->dev, "Short PD message length %u", count);
+		if (ret < 0)
+			return -EIO;
+		return 0;
+	}
+
 	rx_buf_ptr = rx_buf + TCPC_RECEIVE_BUFFER_RX_BYTE_BUF_OFFSET;
-	msg.header = cpu_to_le16(*(u16 *)rx_buf_ptr);
+	msg.header = cpu_to_le16(get_unaligned_le16(rx_buf_ptr));
+	if (pd_header_cnt_le(msg.header) > ARRAY_SIZE(msg.payload) ||
+	    count < TCPC_RECEIVE_BUFFER_RX_BYTE_BUF_OFFSET + sizeof(msg.header) +
+		    pd_header_cnt_le(msg.header) * sizeof(msg.payload[0])) {
+		ret = max77759_write16(chip->data.regmap, TCPC_ALERT,
+				       TCPC_ALERT_RX_STATUS | (status & TCPC_ALERT_RX_BUF_OVF));
+		dev_err(chip->dev, "Invalid PD payload count %u for len %u",
+			pd_header_cnt_le(msg.header), count);
+		if (ret < 0)
+			return -EIO;
+		return 0;
+	}
+
 	rx_buf_ptr = rx_buf_ptr + sizeof(msg.header);
 	for (payload_index = 0; payload_index < pd_header_cnt_le(msg.header); payload_index++,
 	     rx_buf_ptr += sizeof(msg.payload[0]))
-		msg.payload[payload_index] = cpu_to_le32(*(u32 *)rx_buf_ptr);
+		msg.payload[payload_index] = cpu_to_le32(get_unaligned_le32(rx_buf_ptr));
 
 	LOG(LOG_LVL_INFO, chip->log, "%d", __LINE__);
 
@@ -824,7 +863,7 @@ static void enable_dp_pulse(struct max77759_plat *chip)
 	if (ret < 0)
 		LOG(LOG_LVL_DEBUG, chip->log, "%s failed to set dpDnMan and dpDrv", __func__);
 
-	mdelay(100);
+	msleep(100);
 
 	ret = max77759_update_bits8(regmap, VENDOR_BC_CTRL2, DPDNMAN | DPDRV,
 				    DPDRV_OPEN << DPDRV_SHIFT);
@@ -1353,8 +1392,8 @@ static void floating_cable_sink_detected_handler_locked(struct max77759_plat *ch
 	    "floating_cable_or_sink_detected count: %d", chip->floating_cable_or_sink_detected);
 	if (chip->floating_cable_or_sink_detected >= FLOATING_CABLE_OR_SINK_INSTANCE_THRESHOLD) {
 		disable_auto_ultra_low_power_mode(chip, true);
-		alarm_start_relative(&chip->reenable_auto_ultra_low_power_mode_alarm,
-				     ms_to_ktime(AUTO_ULTRA_LOW_POWER_MODE_REENABLE_MS));
+		alarm_start_timer(&chip->reenable_auto_ultra_low_power_mode_alarm,
+				     ms_to_ktime(AUTO_ULTRA_LOW_POWER_MODE_REENABLE_MS), true);
 	}
 }
 
@@ -2539,7 +2578,7 @@ static void reenable_auto_ultra_low_power_mode_work_item(struct kthread_work *wo
 	disable_auto_ultra_low_power_mode(chip, false);
 }
 
-static enum alarmtimer_restart reenable_auto_ultra_low_power_mode_alarm_handler(struct alarm *alarm,
+static void reenable_auto_ultra_low_power_mode_alarm_handler(struct alarm *alarm,
 										ktime_t time)
 {
 	struct max77759_plat *chip = container_of(alarm, struct max77759_plat,
@@ -2555,7 +2594,7 @@ static enum alarmtimer_restart reenable_auto_ultra_low_power_mode_alarm_handler(
 	pm_wakeup_event(chip->dev, PD_ACTIVITY_TIMEOUT_MS);
 
 exit:
-	return ALARMTIMER_NORESTART;
+	return;
 }
 
 static void max_tcpci_check_contaminant(struct tcpci *tcpci, struct tcpci_data *tdata)
@@ -2638,7 +2677,7 @@ static void aicl_check_alarm_work_item(struct kthread_work *work)
 		update_compliance_warnings(chip, COMPLIANCE_WARNING_INPUT_POWER_LIMITED, true);
 }
 
-static enum alarmtimer_restart aicl_check_alarm_handler(struct alarm *alarm, ktime_t time)
+static void aicl_check_alarm_handler(struct alarm *alarm, ktime_t time)
 {
 	struct max77759_plat *chip = container_of(alarm, struct max77759_plat, aicl_check_alarm);
 
@@ -2646,7 +2685,6 @@ static enum alarmtimer_restart aicl_check_alarm_handler(struct alarm *alarm, kti
 	kthread_queue_work(chip->wq, &chip->aicl_check_alarm_work);
 	pm_wakeup_event(chip->dev, AICL_CHECK_MS);
 
-	return ALARMTIMER_NORESTART;
 }
 
 static int max77759_aicl_active_cb(struct gvotable_election *el, const char *reason, void *value)
@@ -2658,7 +2696,7 @@ static int max77759_aicl_active_cb(struct gvotable_election *el, const char *rea
 
 	if (is_aicl_limited(chip)) {
 		/* Recheck after AICL_CHECK_MS */
-		alarm_start_relative(&chip->aicl_check_alarm, ms_to_ktime(AICL_CHECK_MS));
+		alarm_start_timer(&chip->aicl_check_alarm, ms_to_ktime(AICL_CHECK_MS), true);
 	} else {
 		alarm_cancel(&chip->aicl_check_alarm);
 		kthread_cancel_work_sync(&chip->aicl_check_alarm_work);
@@ -2704,9 +2742,9 @@ static int max77759_probe(struct i2c_client *client)
 
 	chip->charger_mode_votable = gvotable_election_get_handle(GBMS_MODE_VOTABLE);
 	if (IS_ERR_OR_NULL(chip->charger_mode_votable)) {
-		dev_err(&client->dev, "TCPCI: GBMS_MODE_VOTABLE get failed");
 		if (!of_property_read_bool(dn, "gvotable-lazy-probe"))
-			return -EPROBE_DEFER;
+			return dev_err_probe(&client->dev, -EPROBE_DEFER,
+					     "Waiting for GBMS_MODE_VOTABLE\n");
 	}
 
 	kthread_init_work(&chip->reenable_auto_ultra_low_power_mode_work,
@@ -2879,7 +2917,7 @@ static int max77759_probe(struct i2c_client *client)
 		chip->frs = true;
 	}
 
-	chip->wq = kthread_create_worker(0, "wq-tcpm-tcpc");
+	chip->wq = kthread_run_worker(0, "wq-tcpm-tcpc");
 	if (IS_ERR_OR_NULL(chip->wq)) {
 		ret = PTR_ERR(chip->wq);
 		goto teardown_data;

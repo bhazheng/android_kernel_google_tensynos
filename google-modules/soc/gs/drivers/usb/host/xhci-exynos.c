@@ -134,13 +134,15 @@ void xhci_exynos_portsc_power_off(struct xhci_hcd_exynos *exynos, u32 on, u32 pr
 
 	writel(reg, portsc);
 
-	reg = readl(phycon_base_addr + 0x70);
-	if (on)
-		reg &= ~DIS_RX_DETECT;
-	else
-		reg |= DIS_RX_DETECT;
+	if (phycon_base_addr) {
+		reg = readl(phycon_base_addr + 0x70);
+		if (on)
+			reg &= ~DIS_RX_DETECT;
+		else
+			reg |= DIS_RX_DETECT;
 
-	writel(reg, phycon_base_addr + 0x70);
+		writel(reg, phycon_base_addr + 0x70);
+	}
 
 	if (on)
 		xhci_exynos->port_off_done = 0;
@@ -164,110 +166,108 @@ int xhci_exynos_port_power_set(struct xhci_hcd_exynos *exynos, u32 on, u32 prt)
 }
 EXPORT_SYMBOL_GPL(xhci_exynos_port_power_set);
 
+struct exynos_port_scan {
+	struct usb_device *event;
+	enum usb_port_state state;
+};
+
+static void xhci_exynos_audio_wakeup(struct usb_device *udev)
+{
+	struct usb_host_config *config = udev->actconfig;
+	int i;
+
+	if (!config || !(config->desc.bmAttributes & USB_CONFIG_ATT_WAKEUP))
+		return;
+
+	for (i = 0; i < config->desc.bNumInterfaces && i < USB_MAXINTERFACES; i++) {
+		struct usb_interface *intf = config->interface[i];
+
+		if (!intf || !intf->cur_altsetting ||
+		    intf->cur_altsetting->desc.bInterfaceClass != USB_CLASS_AUDIO)
+			continue;
+
+		udev->do_remote_wakeup = 1;
+		device_init_wakeup(&udev->dev, true);
+		usb_enable_autosuspend(udev);
+		break;
+	}
+}
+
+static void xhci_exynos_scan_port(struct usb_device *child, struct exynos_port_scan *scan)
+{
+	struct usb_host_config *config;
+	struct usb_interface_cache *cache;
+	u8 class;
+
+	if (READ_ONCE(child->state) != USB_STATE_CONFIGURED)
+		return;
+
+	/* The cached descriptors live as long as the USB device. */
+	config = READ_ONCE(child->actconfig);
+	if (!config || !config->desc.bNumInterfaces)
+		return;
+
+	cache = config->intf_cache[0];
+	if (!cache || !cache->num_altsetting)
+		return;
+
+	class = cache->altsetting[0].desc.bInterfaceClass;
+	if (class == USB_CLASS_HUB)
+		scan->state = PORT_HUB;
+	else if (class == USB_CLASS_BILLBOARD)
+		scan->state = PORT_DP;
+	else if (child->speed >= USB_SPEED_SUPER)
+		scan->state = PORT_USB3;
+	else
+		scan->state = PORT_USB2;
+}
+
+static int xhci_exynos_scan_sibling(struct device *child, void *data)
+{
+	struct exynos_port_scan *scan = data;
+
+	/* Ignore interface devices and the device that triggered the event. */
+	if (child->type != scan->event->dev.type || child == &scan->event->dev)
+		return 0;
+
+	xhci_exynos_scan_port(to_usb_device(child), scan);
+	return scan->state != PORT_EMPTY && scan->state != PORT_USB2;
+}
+
 static int xhci_exynos_check_port(struct xhci_hcd_exynos *exynos, struct usb_device *dev, bool on)
 {
-	struct usb_device *hdev;
-	struct usb_device *udev = dev;
-	struct usb_host_config *config;
-	struct usb_interface_descriptor *desc;
-	struct device *ddev = &udev->dev;
-	struct xhci_hcd_exynos	*xhci_exynos = exynos;
-	enum usb_port_state pre_state;
-	int usb3_hub_detect = 0;
-	int usb2_detect = 0;
-	int port, i;
-	int bInterfaceClass = 0;
+	struct exynos_port_scan scan = { .event = dev, .state = PORT_EMPTY };
+	struct usb_device *root = dev->bus->root_hub;
 
-	if (udev->bus->root_hub == udev) {
-		dev_dbg(ddev, "this dev is a root hub\n");
-		goto skip;
+	if (!root || !dev->parent || dev == root)
+		return -EINVAL;
+
+	/* ADD can run before the core links the child into the parent list. */
+	if (on && dev->parent == root) {
+		xhci_exynos_audio_wakeup(dev);
+		xhci_exynos_scan_port(dev, &scan);
 	}
 
-	pre_state = xhci_exynos->port_state;
+	if (scan.state == PORT_EMPTY || scan.state == PORT_USB2)
+		device_for_each_child(&root->dev, &scan, xhci_exynos_scan_sibling);
 
-	/* Find root hub */
-	hdev = udev->parent;
-	if (!hdev)
-		goto skip;
-
-	hdev = dev->bus->root_hub;
-	if (!hdev)
-		goto skip;
-	dev_dbg(ddev, "root hub maxchild = %d\n", hdev->maxchild);
-
-	/* check all ports */
-	usb_hub_for_each_child(hdev, port, udev) {
-		dev_dbg(ddev, "%s, class = %d, speed = %d\n",
-			__func__, udev->descriptor.bDeviceClass,
-						udev->speed);
-		dev_dbg(ddev, "udev = %pK, state = %d\n", udev, udev->state);
-		if (udev && udev->state == USB_STATE_CONFIGURED) {
-			if (!dev->config->interface[0])
-				continue;
-
-			bInterfaceClass	= udev->config->interface[0]
-					->cur_altsetting->desc.bInterfaceClass;
-			if (on) {
-				config = udev->config;
-				for (i = 0; i < config->desc.bNumInterfaces; i++) {
-					desc = &config->intf_cache[i]->altsetting->desc;
-					if (desc->bInterfaceClass == USB_CLASS_AUDIO) {
-						udev->do_remote_wakeup =
-							(udev->config->desc.bmAttributes &
-								USB_CONFIG_ATT_WAKEUP) ? 1 : 0;
-						if (udev->do_remote_wakeup == 1) {
-							device_init_wakeup(ddev, 1);
-							usb_enable_autosuspend(dev);
-						}
-						dev_dbg(ddev, "%s, remote_wakeup = %d\n",
-							__func__, udev->do_remote_wakeup);
-						break;
-					}
-				}
-			}
-			if (bInterfaceClass == USB_CLASS_HUB) {
-				xhci_exynos->port_state = PORT_HUB;
-				usb3_hub_detect = 1;
-				break;
-			} else if (bInterfaceClass == USB_CLASS_BILLBOARD) {
-				xhci_exynos->port_state = PORT_DP;
-				usb3_hub_detect = 1;
-				break;
-			}
-
-			if (udev->speed >= USB_SPEED_SUPER) {
-				xhci_exynos->port_state = PORT_USB3;
-				usb3_hub_detect = 1;
-				break;
-			} else {
-				xhci_exynos->port_state = PORT_USB2;
-				usb2_detect = 1;
-			}
-		} else {
-			dev_dbg(ddev, "not configured, state = %d\n", udev->state);
-		}
-	}
-
-	if (!usb3_hub_detect && !usb2_detect)
-		xhci_exynos->port_state = PORT_EMPTY;
-
-	dev_dbg(ddev, "%s %s state pre=%d now=%d\n", __func__,
-		on ? "on" : "off", pre_state, xhci_exynos->port_state);
-
-	return xhci_exynos->port_state;
-
-skip:
-	return -EINVAL;
+	exynos->port_state = scan.state;
+	return scan.state;
 }
 
 static void xhci_exynos_set_port(struct usb_device *udev, bool on)
 {
 	struct usb_hcd *hcd = container_of(udev->bus, struct usb_hcd, self);
-	struct xhci_exynos_priv *priv = hcd_to_xhci_exynos_priv(hcd);
-	struct xhci_hcd_exynos *xhci_exynos = priv->xhci_exynos;
+	struct xhci_exynos_priv *priv;
+	struct xhci_hcd_exynos *xhci_exynos;
 	struct device *ddev = &udev->dev;
 	int check_port;
 
+	if (hcd->driver != &xhci_exynos_hc_driver)
+		return;
+
+	priv = hcd_to_xhci_exynos_priv(hcd);
+	xhci_exynos = priv->xhci_exynos;
 	if (!xhci_exynos) {
 		dev_err(ddev, "Couldn't get exynos xhci!\n");
 		return;
@@ -566,6 +566,11 @@ static int xhci_exynos_probe(struct platform_device *pdev)
 
 	xhci = hcd_to_xhci(hcd);
 	xhci_exynos = devm_kzalloc(&pdev->dev, sizeof(struct xhci_hcd_exynos), GFP_KERNEL);
+	if (!xhci_exynos) {
+		ret = -ENOMEM;
+		goto put_hcd;
+	}
+
 	xhci_exynos->dev = &pdev->dev;
 
 	xhci_exynos->hcd = (struct usb_hcd *)platform_get_drvdata(pdev);
@@ -671,7 +676,7 @@ static int xhci_exynos_probe(struct platform_device *pdev)
 	if (ret)
 		goto disable_usb_phy;
 
-	if (HCC_MAX_PSA(xhci->hcc_params) >= 4)
+	if (GET_MAX_PSA_SIZE(xhci->hcc_params) >= 4)
 		xhci->shared_hcd->can_do_streams = 1;
 
 	ret = usb_add_hcd(xhci->shared_hcd, irq, IRQF_SHARED);
@@ -817,7 +822,7 @@ static int __maybe_unused xhci_exynos_resume(struct device *dev)
 	if (ret)
 		return ret;
 
-	return xhci_resume(xhci, PMSG_RESUME);
+	return xhci_resume(xhci, false, false);
 }
 
 static const struct dev_pm_ops xhci_exynos_pm_ops = {
