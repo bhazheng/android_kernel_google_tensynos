@@ -39,6 +39,20 @@ void lwis_gpio_list_put(struct gpio_descs *gpios, struct device *dev)
 	devm_gpiod_put_array(dev, gpios);
 }
 
+static int lwis_gpio_set_output(struct gpio_desc *desc, int value)
+{
+	int ret;
+
+	if (!value || !gpiod_is_shared(desc))
+		return gpiod_direction_output(desc, value);
+
+	ret = gpiod_direction_output(desc, 0);
+	if (ret)
+		return ret;
+
+	return gpiod_set_value_cansleep(desc, value);
+}
+
 int lwis_gpio_list_set_output_value(struct gpio_descs *gpios, int value)
 {
 	int i;
@@ -48,7 +62,7 @@ int lwis_gpio_list_set_output_value(struct gpio_descs *gpios, int value)
 		return -EINVAL;
 
 	for (i = 0; i < gpios->ndescs; ++i) {
-		ret = gpiod_direction_output(gpios->desc[i], value);
+		ret = lwis_gpio_set_output(gpios->desc[i], value);
 		if (ret) {
 			pr_err("Failed to set value for GPIO %d\n", i);
 			return ret;

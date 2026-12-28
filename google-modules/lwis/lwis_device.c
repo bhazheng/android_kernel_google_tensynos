@@ -167,6 +167,11 @@ static int lwis_open(struct inode *node, struct file *fp)
 
 	if (lwis_bus_manager_connect_client(lwis_client)) {
 		dev_err(lwis_dev->dev, "Failed to connect lwis client to bus manager\n");
+		spin_lock_irqsave(&lwis_dev->lock, flags);
+		list_del(&lwis_client->node);
+		spin_unlock_irqrestore(&lwis_dev->lock, flags);
+		fp->private_data = NULL;
+		kfree(lwis_client);
 		return -EINVAL;
 	}
 
@@ -221,16 +226,19 @@ static inline bool check_client_exists(const struct lwis_device *lwis_dev,
 static void release_client(struct lwis_client *lwis_client)
 {
 	struct lwis_device *lwis_dev = lwis_client->lwis_dev;
+	unsigned long flags;
 
 	cleanup_client(lwis_client);
 
 	/* Take this lwis_client off the list of active clients */
+	spin_lock_irqsave(&lwis_dev->lock, flags);
 	if (check_client_exists(lwis_dev, lwis_client)) {
 		list_del(&lwis_client->node);
 	} else {
 		dev_err(lwis_dev->dev,
 			"Trying to release a client tied to this device, but the entry was not found on the clients list.");
 	}
+	spin_unlock_irqrestore(&lwis_dev->lock, flags);
 
 	lwis_bus_manager_disconnect_client(lwis_client);
 
@@ -1389,7 +1397,7 @@ static struct lwis_device *find_top_dev(void)
 
 static void event_heartbeat_timer(struct timer_list *t)
 {
-	struct lwis_device *lwis_dev = from_timer(lwis_dev, t, heartbeat_timer);
+	struct lwis_device *lwis_dev = timer_container_of(lwis_dev, t, heartbeat_timer);
 	int64_t event_id = LWIS_EVENT_ID_HEARTBEAT | (int64_t)lwis_dev->id
 							     << LWIS_EVENT_ID_EVENT_CODE_LEN;
 
@@ -1510,6 +1518,9 @@ int lwis_base_probe(struct lwis_device *lwis_dev)
 	spin_lock_init(&lwis_dev->lock);
 	spin_lock_init(&lwis_dev->allocator_lock);
 
+	/* Initialize before publishing on core.lwis_dev_list or error paths */
+	timer_setup(&lwis_dev->heartbeat_timer, event_heartbeat_timer, 0);
+
 	if (lwis_dev->type == DEVICE_TYPE_TOP) {
 		lwis_dev->top_dev = lwis_dev;
 		/* Assign top device to the devices probed before */
@@ -1544,8 +1555,6 @@ int lwis_base_probe(struct lwis_device *lwis_dev)
 	lwis_platform_probe(lwis_dev);
 
 	lwis_device_debugfs_setup(lwis_dev, core.dbg_root);
-
-	timer_setup(&lwis_dev->heartbeat_timer, event_heartbeat_timer, 0);
 
 	dev_info(lwis_dev->dev, "Base Probe: Success\n");
 
@@ -1625,8 +1634,7 @@ void lwis_base_unprobe(struct lwis_device *unprobe_lwis_dev)
 
 			list_del(&lwis_dev->dev_list);
 
-			if (timer_pending(&lwis_dev->heartbeat_timer))
-				del_timer(&lwis_dev->heartbeat_timer);
+			timer_delete_sync(&lwis_dev->heartbeat_timer);
 		}
 	}
 	mutex_unlock(&core.lock);
@@ -1664,7 +1672,7 @@ static int __init lwis_register_base_device(void)
 
 	/* Create a device class*/
 	core.dev_class = class_create(LWIS_CLASS_NAME);
-	if (IS_ERR_OR_NULL(core.dev_class)) {
+	if (IS_ERR(core.dev_class)) {
 		pr_err("Failed to create device class\n");
 		ret = PTR_ERR(core.dev_class);
 		goto error_class_create;
@@ -1835,12 +1843,6 @@ static void __exit lwis_driver_exit(void)
 		lwis_device_debugfs_cleanup(lwis_dev);
 		/* Disable lwis device events */
 		lwis_device_event_enable(lwis_dev, LWIS_EVENT_ID_HEARTBEAT, false);
-		if (lwis_dev->type == DEVICE_TYPE_I2C) {
-			struct lwis_i2c_device *i2c_dev;
-
-			i2c_dev = container_of(lwis_dev, struct lwis_i2c_device, base_dev);
-			i2c_unregister_device(i2c_dev->client);
-		}
 		/* Relase each client registered with dev */
 		list_for_each_entry_safe(client, client_temp, &lwis_dev->clients, node) {
 			release_client(client);
@@ -1928,4 +1930,4 @@ module_exit(lwis_driver_exit);
 MODULE_LICENSE("GPL v2");
 MODULE_AUTHOR("Google-ACMA");
 MODULE_DESCRIPTION("LWIS Base Device Driver");
-MODULE_IMPORT_NS(DMA_BUF);
+MODULE_IMPORT_NS("DMA_BUF");

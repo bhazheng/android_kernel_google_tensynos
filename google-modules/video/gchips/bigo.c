@@ -66,7 +66,6 @@ static void bigo_sscd_release(struct device *dev)
 
 static struct platform_device bigo_sscd_dev = {
 	.name            = BIGO_CHRDEV_NAME,
-	.driver_override = SSCD_NAME,
 	.id              = -1,
 	.dev             = {
 		.platform_data = &bigo_sscd_platdata,
@@ -112,13 +111,19 @@ static inline int on_first_instance_open(struct bigo_core *core)
 	if (rc) {
 		pr_info("failed to enable SLC");
 		kthread_stop(core->worker_thread);
+		core->worker_thread = NULL;
 		goto exit;
 	}
 #if IS_ENABLED(CONFIG_PM)
 	rc = pm_runtime_get_sync(core->dev);
-	if (rc) {
+	if (rc < 0) {
 		pr_err("failed to resume: %d\n", rc);
+		pm_runtime_put_noidle(core->dev);
 		kthread_stop(core->worker_thread);
+		core->worker_thread = NULL;
+		bigo_pt_client_disable(core);
+	} else {
+		rc = 0;
 	}
 #endif
 
@@ -224,19 +229,27 @@ static void bigo_close(struct kref *ref)
 static int bigo_release(struct inode *inode, struct file *file)
 {
 	struct bigo_inst *inst = file->private_data;
-	struct bigo_core *core = inst->core;
+	struct bigo_core *core;
+	struct task_struct *t = NULL;
+	bool is_last = false;
 
-	if (!inst || !core)
+	if (!inst || !inst->core)
 		return -EINVAL;
+	core = inst->core;
 
 	mutex_lock(&core->lock);
 	list_del(&inst->list);
-	if (list_empty(&core->instances))
-	{
-		kthread_stop(core->worker_thread);
-		on_last_inst_close(core);
+	if (list_empty(&core->instances)) {
+		t = core->worker_thread;
+		core->worker_thread = NULL;
+		is_last = true;
 	}
 	mutex_unlock(&core->lock);
+
+	if (t)
+		kthread_stop(t);
+	if (is_last)
+		on_last_inst_close(core);
 
 	kref_put(&inst->refcount, bigo_close);
 	return 0;
@@ -251,6 +264,7 @@ static int bigo_run_job(struct bigo_core *core, struct bigo_job *job)
 	struct bigo_inst* inst;
 
 	inst = container_of(job, struct bigo_inst, job);
+	reinit_completion(&core->frame_done);
 	bigo_bypass_ssmt_pid(core, inst->is_decoder_usage);
 	bigo_push_regs(core, job->regs);
 	bigo_core_enable(core);
@@ -378,8 +392,6 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 	struct bigo_ioc_mapping mapping;
 	struct bigo_ioc_frmsize frmsize;
 	struct bigo_cache_info cinfo;
-	struct bigo_inst *curr_inst;
-	bool found = false;
 	int rc = 0;
 
 	if (_IOC_TYPE(cmd) != BIGO_IOC_MAGIC) {
@@ -394,21 +406,7 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 		pr_err("No instance or core\n");
 		return -EINVAL;
 	}
-	mutex_lock(&core->lock);
-	list_for_each_entry(curr_inst, &core->instances, list) {
-		if (curr_inst == inst) {
-			found = true;
-			break;
-		}
-	}
-
-	if (!found) {
-		mutex_unlock(&core->lock);
-		pr_err("this instance is invalid");
-		return -EINVAL;
-	}
 	kref_get(&inst->refcount);
-	mutex_unlock(&core->lock);
 	switch (cmd) {
 	case BIGO_IOCX_PROCESS:
 	{
@@ -418,9 +416,11 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 		u32 hbd;
 		u32 bpp;
 
+		mutex_lock(&inst->lock);
 		if (copy_regs_from_user(core, &desc, user_desc, job)) {
 			pr_err("Failed to copy regs from user\n");
 			rc = -EFAULT;
+			mutex_unlock(&inst->lock);
 			break;
 		}
 
@@ -436,9 +436,11 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 #else
 		inst->is_decoder_usage = true;
 #endif
+		reinit_completion(&inst->job_comp);
 		if(enqueue_prioq(core, inst)) {
 			pr_err("Failed enqueue frame\n");
 			rc = -EFAULT;
+			mutex_unlock(&inst->lock);
 			break;
 		}
 
@@ -453,14 +455,17 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 			rc = (ret > 0) ? 0 : ret;
 		}
 
-		if (rc)
+		if (rc) {
+			mutex_unlock(&inst->lock);
 			break;
+		}
 
 		rc = job->status;
 		if(copy_regs_to_user(&desc, job)) {
 			pr_err("Failed to copy regs to user\n");
 			rc = -EFAULT;
 		}
+		mutex_unlock(&inst->lock);
 		break;
 	}
 	case BIGO_IOCX_MAP:
@@ -470,8 +475,10 @@ static long bigo_unlocked_ioctl(struct file *file, unsigned int cmd,
 			break;
 		}
 		rc = bigo_map(core, inst, &mapping);
-		if (rc)
+		if (rc) {
 			pr_err("Error mapping: %d\n", mapping.fd);
+			break;
+		}
 		if (copy_to_user(user_desc, &mapping, sizeof(mapping))) {
 			pr_err("Failed to copy to user\n");
 			rc = -EFAULT;
@@ -834,8 +841,12 @@ static int bigo_probe(struct platform_device *pdev)
 		rc = 0;
 	}
 
-	if(platform_device_register(&bigo_sscd_dev))
+	device_initialize(&bigo_sscd_dev.dev);
+	if (device_set_driver_override(&bigo_sscd_dev.dev, SSCD_NAME) ||
+	    platform_device_add(&bigo_sscd_dev)) {
+		put_device(&bigo_sscd_dev.dev);
 		pr_warn("Failed to register bigo_sscd_dev.\n");
+	}
 
 	bigo_init_debugfs(core);
 
@@ -895,4 +906,4 @@ module_platform_driver(bigo_driver);
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Vinay Kalia <vinaykalia@google.com>");
 MODULE_DESCRIPTION("BigWave driver");
-MODULE_IMPORT_NS(DMA_BUF);
+MODULE_IMPORT_NS("DMA_BUF");

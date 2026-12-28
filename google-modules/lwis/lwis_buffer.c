@@ -174,7 +174,6 @@ int lwis_buffer_enroll(struct lwis_client *lwis_client, struct lwis_enrolled_buf
 	struct lwis_buffer_enrollment_list *enrollment_list;
 	struct list_head *it_enrollment;
 	struct lwis_enrolled_buffer *old_buffer;
-	char buffer_name[LWIS_MAX_NAME_STRING_LEN];
 	char trace_name[LWIS_MAX_NAME_STRING_LEN];
 
 	if (!lwis_client) {
@@ -202,21 +201,23 @@ int lwis_buffer_enroll(struct lwis_client *lwis_client, struct lwis_enrolled_buf
 
 	buffer->dma_buf = dma_buf_get(buffer->info.fd);
 	if (IS_ERR_OR_NULL(buffer->dma_buf)) {
+		int err = buffer->dma_buf ? PTR_ERR(buffer->dma_buf) : -ENOENT;
+
 		dev_err(lwis_client->lwis_dev->dev,
-			"Could not get dma buffer for fd: %d (errno: %ld)", buffer->info.fd,
-			PTR_ERR(buffer->dma_buf));
-		return PTR_ERR(buffer->dma_buf);
+			"Could not get dma buffer for fd: %d (errno: %d)", buffer->info.fd,
+			err);
+		return err;
 	}
-	scnprintf(buffer_name, sizeof(buffer_name), "lwis:%s", lwis_client->lwis_dev->name);
-	dma_buf_set_name(buffer->dma_buf, buffer_name);
 
 	buffer->dma_buf_attachment = dma_buf_attach(buffer->dma_buf, lwis_client->lwis_dev->k_dev);
 	if (IS_ERR_OR_NULL(buffer->dma_buf_attachment)) {
+		int err = buffer->dma_buf_attachment ? PTR_ERR(buffer->dma_buf_attachment) : -ENOMEM;
+
 		dev_err(lwis_client->lwis_dev->dev,
-			"Could not attach dma buffer for fd: %d (errno: %ld)", buffer->info.fd,
-			PTR_ERR(buffer->dma_buf_attachment));
+			"Could not attach dma buffer for fd: %d (errno: %d)", buffer->info.fd,
+			err);
 		dma_buf_put(buffer->dma_buf);
-		return PTR_ERR(buffer->dma_buf_attachment);
+		return err;
 	}
 
 	scnprintf(trace_name, LWIS_MAX_NAME_STRING_LEN, "lwis:buf_enroll_%s",
@@ -226,16 +227,18 @@ int lwis_buffer_enroll(struct lwis_client *lwis_client, struct lwis_enrolled_buf
 		dma_buf_map_attachment_unlocked(buffer->dma_buf_attachment, buffer->dma_direction);
 	LWIS_ATRACE_FUNC_END(lwis_client->lwis_dev, trace_name);
 	if (IS_ERR_OR_NULL(buffer->sg_table)) {
+		int err = buffer->sg_table ? PTR_ERR(buffer->sg_table) : -ENOMEM;
+
 		dev_err(lwis_client->lwis_dev->dev,
-			"Could not map dma attachment for fd: %d (errno: %ld)", buffer->info.fd,
-			PTR_ERR(buffer->sg_table));
-		if (PTR_ERR(buffer->sg_table) == -ENOMEM) {
+			"Could not map dma attachment for fd: %d (errno: %d)", buffer->info.fd,
+			err);
+		if (err == -ENOMEM) {
 			lwis_device_info_dump("Enroll buffer sizes",
 					      dump_total_enrolled_buffer_size);
 		}
 		dma_buf_detach(buffer->dma_buf, buffer->dma_buf_attachment);
 		dma_buf_put(buffer->dma_buf);
-		return PTR_ERR(buffer->sg_table);
+		return err;
 	}
 
 	buffer->info.dma_vaddr = sg_dma_address(buffer->sg_table->sgl);
@@ -245,26 +248,37 @@ int lwis_buffer_enroll(struct lwis_client *lwis_client, struct lwis_enrolled_buf
 		goto err;
 	}
 
-	// Insert the new enrollment to the enrolled_buffers hashtable.
-	enrollment_list = enrollment_list_find_or_create(lwis_client, buffer->info.dma_vaddr);
-	if (!enrollment_list) {
-		dev_err(lwis_client->lwis_dev->dev, "Cannot create enrollment list\n");
-		goto err;
-	}
+	{
+		unsigned long flags;
 
-	// Check if there was duplicated identical enrollment.
-	list_for_each(it_enrollment, &enrollment_list->list) {
-		old_buffer = list_entry(it_enrollment, struct lwis_enrolled_buffer, list_node);
-		if (old_buffer->info.fd == buffer->info.fd &&
-		    old_buffer->info.dma_vaddr == buffer->info.dma_vaddr) {
-			dev_err(lwis_client->lwis_dev->dev, "Duplicate vaddr %pad for fd %d",
-				&buffer->info.dma_vaddr, buffer->info.fd);
+		spin_lock_irqsave(&lwis_client->lwis_dev->lock, flags);
+		/* Insert the new enrollment into the enrolled_buffers hashtable. */
+		enrollment_list =
+			enrollment_list_find_or_create(lwis_client, buffer->info.dma_vaddr);
+		if (!enrollment_list) {
+			spin_unlock_irqrestore(&lwis_client->lwis_dev->lock, flags);
+			dev_err(lwis_client->lwis_dev->dev, "Cannot create enrollment list\n");
 			goto err;
 		}
-	}
 
-	list_add_tail(&buffer->list_node, &enrollment_list->list);
-	buffer->enrollment_list = enrollment_list;
+		/* Check if there was a duplicate identical enrollment. */
+		list_for_each(it_enrollment, &enrollment_list->list) {
+			old_buffer = list_entry(it_enrollment, struct lwis_enrolled_buffer,
+						list_node);
+			if (old_buffer->info.fd == buffer->info.fd &&
+			    old_buffer->info.dma_vaddr == buffer->info.dma_vaddr) {
+				spin_unlock_irqrestore(&lwis_client->lwis_dev->lock, flags);
+				dev_err(lwis_client->lwis_dev->dev,
+					"Duplicate vaddr %pad for fd %d",
+					&buffer->info.dma_vaddr, buffer->info.fd);
+				goto err;
+			}
+		}
+
+		list_add_tail(&buffer->list_node, &enrollment_list->list);
+		buffer->enrollment_list = enrollment_list;
+		spin_unlock_irqrestore(&lwis_client->lwis_dev->lock, flags);
+	}
 
 	return 0;
 err:
@@ -279,7 +293,7 @@ int lwis_buffer_disenroll(struct lwis_client *lwis_client, struct lwis_enrolled_
 {
 	char trace_name[LWIS_MAX_NAME_STRING_LEN];
 	unsigned long flags;
-	struct lwis_device *lwis_dev = lwis_client->lwis_dev;
+	struct lwis_device *lwis_dev;
 
 	if (!lwis_client) {
 		pr_err("Disenroll: LWIS client is NULL\n");
@@ -289,6 +303,7 @@ int lwis_buffer_disenroll(struct lwis_client *lwis_client, struct lwis_enrolled_
 		pr_err("Disenroll: buffer is NULL\n");
 		return -EINVAL;
 	}
+	lwis_dev = lwis_client->lwis_dev;
 
 	scnprintf(trace_name, LWIS_MAX_NAME_STRING_LEN, "lwis:buf_disenroll_%s",
 		  lwis_client->lwis_dev->name);
