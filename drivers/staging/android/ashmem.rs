@@ -24,7 +24,7 @@ use kernel::{
     ioctl::_IOC_SIZE,
     iov::IovIterDest,
     miscdevice::{MiscDevice, MiscDeviceOptions, MiscDeviceRegistration},
-    mm::virt::{flags as vma_flags, VmaNew},
+    mm::virt::VmaNew,
     page::{page_align, PAGE_MASK, PAGE_SIZE},
     prelude::*,
     seq_file::{seq_print, SeqFile},
@@ -214,14 +214,9 @@ impl MiscDevice for AshmemMisc {
             }
         };
 
-        if vma.flags() & vma_flags::SHARED != 0 {
-            // We're really using this just to set vm_ops to `shmem_anon_vm_ops`. Anything else it
-            // does is undone by the call to `set_file` below.
-            shmem::zero_setup(vma)?;
-        } else {
-            shmem::vma_set_anonymous(vma);
-        }
-
+        // We're really using this just to set vm_ops to `shmem_anon_vm_ops`. Anything else it
+        // does is undone by the call to `set_file` below.
+        shmem::zero_setup(vma)?;
         shmem::set_file(vma, file.file());
         Ok(())
     }
