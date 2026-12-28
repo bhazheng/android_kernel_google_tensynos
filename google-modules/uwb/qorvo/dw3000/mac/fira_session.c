@@ -638,6 +638,7 @@ int fira_session_set_controlees(struct fira_local *local,
 		list_del(&controlee->entry);
 		kfree(controlee);
 	}
+	session->n_current_controlees = 0;
 	list_for_each_entry_safe (controlee, tmp_controlee, controlees, entry) {
 		r = fira_sts_controlee_init(
 			session, controlee, slot_duration_us,
@@ -645,8 +646,8 @@ int fira_session_set_controlees(struct fira_local *local,
 		if (r)
 			return r;
 		list_move_tail(&controlee->entry, &session->current_controlees);
+		session->n_current_controlees++;
 	}
-	session->n_current_controlees = n_controlees;
 	return 0;
 }
 
@@ -784,6 +785,7 @@ void fira_session_update_controlees(struct fira_local *local,
 			   FIRA_CONTROLEE_STATE_PENDING_DEL) {
 			controlee->state = FIRA_CONTROLEE_STATE_DELETING;
 		} else if (controlee->state == FIRA_CONTROLEE_STATE_DELETING) {
+			fira_sts_controlee_deinit(controlee);
 			list_del(&controlee->entry);
 			kfree(controlee);
 			session->n_current_controlees--;
@@ -1008,7 +1010,7 @@ void fira_session_set_range_data_ntf_status(const struct fira_session *session,
 		break;
 	case FIRA_RANGE_DATA_NTF_PROXIMITY_AND_AOA:
 	case FIRA_RANGE_DATA_NTF_PROXIMITY_AND_AOA_CROSSING:
-		if (FIRA_STATUS_RANGING_SUCCESS || !ri->tof_present)
+		if (ri->status != FIRA_STATUS_RANGING_SUCCESS || !ri->tof_present)
 			ri->range_data_ntf_status = FIRA_RANGE_DATA_NTF_ERROR;
 		else
 			ri->range_data_ntf_status =

@@ -37,6 +37,7 @@ struct v4l2_heatmap {
 	spinlock_t heatmap_lock;
 	/* guarded by heatmap_lock */
 	struct list_head heatmap_buffer_list;
+	unsigned int consecutive_frames_dropped;
 
 	/*
 	 * Function read_frame must be provided by the driver.

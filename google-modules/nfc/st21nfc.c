@@ -152,7 +152,7 @@ static int st21nfc_clock_select(struct st21nfc_device *st21nfc_dev)
 {
 	int ret = 0;
 
-	st21nfc_dev->s_clk = clk_get(&st21nfc_dev->client->dev, "nfc_ref_clk");
+	st21nfc_dev->s_clk = devm_clk_get(&st21nfc_dev->client->dev, "nfc_ref_clk");
 
 	/* if NULL we assume external crystal and dont fail */
 	if ((st21nfc_dev->s_clk == NULL) || IS_ERR(st21nfc_dev->s_clk))
@@ -300,12 +300,30 @@ static int st21nfc_loc_set_polaritymode(struct st21nfc_device *st21nfc_dev,
 }
 
 
-static void st21nfc_power_stats_switch(
-	struct st21nfc_device *st21nfc_dev, uint64_t current_time_ms,
-	enum st21nfc_power_state old_state, enum st21nfc_power_state new_state,
-	bool is_ntf)
+static void st21nfc_power_stats_switch(struct st21nfc_device *st21nfc_dev,
+				       enum st21nfc_power_state new_state, bool is_ntf)
 {
+	enum st21nfc_power_state old_state;
+	uint64_t current_time_ms;
+
 	mutex_lock(&st21nfc_dev->pidle_mutex);
+	old_state = st21nfc_dev->pw_current;
+	if (!is_ntf) {
+		int level = gpiod_get_value_cansleep(st21nfc_dev->gpiod_pidle);
+
+		if (level < 0) {
+			dev_err_ratelimited(&st21nfc_dev->client->dev,
+					    "Cannot read PIDLE: %d\n", level);
+			goto out;
+		}
+		new_state = (!!level != st21nfc_dev->pidle_active_low) ?
+			    ST21NFC_ACTIVE : ST21NFC_IDLE;
+		/* A queued IRQ and a resume check can sample the same level. */
+		if ((new_state == ST21NFC_IDLE) == (old_state == ST21NFC_IDLE) &&
+		    st21nfc_dev->pw_states[old_state].count)
+			goto out;
+	}
+	current_time_ms = ktime_to_ms(ktime_get_boottime());
 
 	if (new_state == old_state) {
 		if ((st21nfc_dev->pw_states[ST21NFC_IDLE].last_entry != 0) ||
@@ -322,8 +340,7 @@ static void st21nfc_power_stats_switch(
 			else if (new_state == ST21NFC_ACTIVE_RW)
 				st21nfc_dev->pw_states_err.act_rw_to_act_rw++;
 
-			mutex_unlock(&st21nfc_dev->pidle_mutex);
-			return;
+			goto out;
 		}
 	} else if (!is_ntf &&
 		new_state == ST21NFC_ACTIVE &&
@@ -354,18 +371,8 @@ static void st21nfc_power_stats_switch(
 	st21nfc_dev->pw_current = new_state;
 	st21nfc_dev->pw_states[new_state].last_entry = current_time_ms;
 
+out:
 	mutex_unlock(&st21nfc_dev->pidle_mutex);
-}
-
-static void st21nfc_power_stats_idle_signal(struct st21nfc_device *st21nfc_dev)
-{
-	uint64_t current_time_ms = ktime_to_ms(ktime_get_boottime());
-	bool is_active = (bool) gpiod_get_value(st21nfc_dev->gpiod_pidle);
-	is_active = st21nfc_dev->pidle_active_low ? !is_active : is_active;
-
-	st21nfc_power_stats_switch(st21nfc_dev, current_time_ms,
-		st21nfc_dev->pw_current, is_active ? ST21NFC_ACTIVE : ST21NFC_IDLE,
-		false);
 }
 
 static void st21nfc_pstate_wq(struct work_struct *work)
@@ -374,7 +381,7 @@ static void st21nfc_pstate_wq(struct work_struct *work)
 							struct st21nfc_device,
 							st_p_work);
 
-	st21nfc_power_stats_idle_signal(st21nfc_dev);
+	st21nfc_power_stats_switch(st21nfc_dev, ST21NFC_IDLE, false);
 }
 
 static irqreturn_t st21nfc_dev_power_stats_handler(int irq, void *dev_id)
@@ -389,8 +396,7 @@ static irqreturn_t st21nfc_dev_power_stats_handler(int irq, void *dev_id)
 static void st21nfc_power_stats_filter(
 	struct st21nfc_device *st21nfc_dev, char *buf, size_t count)
 {
-	uint64_t current_time_ms = ktime_to_ms(ktime_get_boottime());
-	__u16 ntf_opcode = nci_opcode(buf);
+	__u16 ntf_opcode;
 
 	if (IS_ERR(st21nfc_dev->gpiod_pidle))
 		return;
@@ -409,18 +415,17 @@ static void st21nfc_power_stats_filter(
 		return;
 	}
 
-	if (nci_mt(buf) != NCI_MT_NTF_PKT
-		&& nci_opcode_gid(ntf_opcode) != NCI_GID_PROPRIETARY)
+	ntf_opcode = nci_opcode(buf);
+	if (nci_mt(buf) != NCI_MT_NTF_PKT ||
+	    nci_opcode_gid(ntf_opcode) != NCI_GID_PROPRIETARY)
 		return;
 
 	switch (ntf_opcode) {
 	case PROP_PWR_MON_RW_OFF_NTF:
-		st21nfc_power_stats_switch(st21nfc_dev, current_time_ms,
-			st21nfc_dev->pw_current, ST21NFC_ACTIVE, true);
+		st21nfc_power_stats_switch(st21nfc_dev, ST21NFC_ACTIVE, true);
 		break;
 	case PROP_PWR_MON_RW_ON_NTF:
-		st21nfc_power_stats_switch(st21nfc_dev, current_time_ms,
-			st21nfc_dev->pw_current, ST21NFC_ACTIVE_RW, true);
+		st21nfc_power_stats_switch(st21nfc_dev, ST21NFC_ACTIVE_RW, true);
 		break;
 	default:
 		return;
@@ -434,7 +439,7 @@ static ssize_t st21nfc_dev_read(struct file *filp, char __user *buf,
 	struct st21nfc_device *st21nfc_dev = container_of(filp->private_data,
 						       struct st21nfc_device,
 						       st21nfc_device);
-	int ret, idle = 0;
+	int ret, total, idle = 0;
 
 	if (count == 0)
 		return 0;
@@ -453,18 +458,22 @@ static ssize_t st21nfc_dev_read(struct file *filp, char __user *buf,
 		mutex_unlock(&st21nfc_dev->read_mutex);
 		return ret;
 	}
+	total = ret;
 	if (st21nfc_dev->r_state_current == ST21NFC_HEADER) {
 		/* Counting idle index */
 		for (idle = 0;
-		     idle < ret && st21nfc_dev->buffer[idle] == IDLE_CHARACTER;
+		     idle < total && st21nfc_dev->buffer[idle] == IDLE_CHARACTER;
 		     idle++)
 			;
 
 		if (idle > 0 && idle < HEADER_LENGTH) {
-			memmove(st21nfc_dev->buffer,
-				st21nfc_dev->buffer + idle, ret - idle);
+			int remaining = total - idle;
+
+			if (remaining > 0)
+				memmove(st21nfc_dev->buffer,
+					st21nfc_dev->buffer + idle, remaining);
 			ret = i2c_master_recv(st21nfc_dev->client,
-					      st21nfc_dev->buffer + ret - idle,
+					      st21nfc_dev->buffer + remaining,
 					      idle);
 			if (ret < 0) {
 				dev_err(&st21nfc_dev->client->dev,
@@ -472,26 +481,22 @@ static ssize_t st21nfc_dev_read(struct file *filp, char __user *buf,
 				mutex_unlock(&st21nfc_dev->read_mutex);
 				return ret;
 			}
-			ret = count;
+			total = remaining + ret;
 		}
 	}
-	mutex_unlock(&st21nfc_dev->read_mutex);
 
-	if (ret < 0) {
-		dev_err(&st21nfc_dev->client->dev, "i2c_master_recv returned %d\n", ret);
-		return ret;
-	}
-	if (ret > count) {
-		dev_err(&st21nfc_dev->client->dev, "received too many bytes from i2c (%d)\n", ret);
+	if (total > count) {
+		dev_err(&st21nfc_dev->client->dev, "received too many bytes from i2c (%d)\n", total);
+		mutex_unlock(&st21nfc_dev->read_mutex);
 		return -EIO;
 	}
 
 	if (idle < HEADER_LENGTH) {
 		st21nfc_power_stats_filter(st21nfc_dev, st21nfc_dev->buffer,
-					   ret);
+					   total);
 		/* change state only if a payload is detected, i.e. size > 0*/
 		if ((st21nfc_dev->r_state_current == ST21NFC_HEADER) &&
-			(st21nfc_dev->buffer[2] > 0)) {
+		    (total >= 3) && (st21nfc_dev->buffer[2] > 0)) {
 			st21nfc_dev->r_state_current = ST21NFC_PAYLOAD;
 			dev_dbg(&st21nfc_dev->client->dev, "new state = ST21NFC_PAYLOAD\n");
 		} else {
@@ -500,12 +505,14 @@ static ssize_t st21nfc_dev_read(struct file *filp, char __user *buf,
 		}
 	}
 
-	if (copy_to_user(buf, st21nfc_dev->buffer, ret)) {
+	if (copy_to_user(buf, st21nfc_dev->buffer, total)) {
 		dev_warn(&st21nfc_dev->client->dev, "failed to copy to user space\n");
+		mutex_unlock(&st21nfc_dev->read_mutex);
 		return -EFAULT;
 	}
 
-	return ret;
+	mutex_unlock(&st21nfc_dev->read_mutex);
+	return total;
 }
 
 static ssize_t st21nfc_dev_write(struct file *filp, const char __user *buf,
@@ -517,6 +524,9 @@ static ssize_t st21nfc_dev_write(struct file *filp, const char __user *buf,
 	int ret = count;
 
 	dev_dbg(&st21nfc_dev->client->dev, "st21nfc_dev ptr %p\n", st21nfc_dev);
+
+	if (count == 0)
+		return 0;
 
 	if (count > MAX_BUFFER_SIZE)
 		count = MAX_BUFFER_SIZE;
@@ -545,14 +555,18 @@ static int st21nfc_dev_open(struct inode *inode, struct file *filp)
 	struct st21nfc_device *st21nfc_dev = container_of(filp->private_data,
 						       struct st21nfc_device,
 						       st21nfc_device);
+	unsigned long flags;
 
+	spin_lock_irqsave(&st21nfc_dev->irq_enabled_lock, flags);
 	if (st21nfc_dev->device_open) {
 		ret = -EBUSY;
 	} else {
 		st21nfc_dev->device_open = true;
-		if (st21nfc_dev->clk_pad)
-			st21nfc_exynos_clk_control(st21nfc_dev, true);
 	}
+	spin_unlock_irqrestore(&st21nfc_dev->irq_enabled_lock, flags);
+
+	if (!ret && st21nfc_dev->clk_pad)
+		st21nfc_exynos_clk_control(st21nfc_dev, true);
 	return ret;
 }
 
@@ -562,8 +576,11 @@ static int st21nfc_release(struct inode *inode, struct file *file)
 	struct st21nfc_device *st21nfc_dev = container_of(file->private_data,
 						       struct st21nfc_device,
 						       st21nfc_device);
+	unsigned long flags;
 
+	spin_lock_irqsave(&st21nfc_dev->irq_enabled_lock, flags);
 	st21nfc_dev->device_open = false;
+	spin_unlock_irqrestore(&st21nfc_dev->irq_enabled_lock, flags);
 	if (st21nfc_dev->clk_pad) {
 		st21nfc_exynos_clk_control(st21nfc_dev, false);
 	}
@@ -885,6 +902,7 @@ static const struct acpi_gpio_mapping acpi_st21nfc_gpios[] = {
 static int st21nfc_probe(struct i2c_client *client)
 {
 	int ret;
+	bool pidle_irq_requested = false;
 	struct st21nfc_device *st21nfc_dev;
 	struct device *dev = &client->dev;
 
@@ -902,6 +920,7 @@ static int st21nfc_probe(struct i2c_client *client)
 	/* store for later use */
 	st21nfc_dev->client = client;
 	st21nfc_dev->r_state_current = ST21NFC_HEADER;
+	spin_lock_init(&st21nfc_dev->irq_enabled_lock);
 	client->adapter->retries = 1;
 
 	ret = acpi_dev_add_driver_gpios(ACPI_COMPANION(dev),
@@ -960,6 +979,7 @@ static int st21nfc_probe(struct i2c_client *client)
 			dev_err(dev, "devm_request_irq for power stats idle failed\n");
 			goto err_pidle_workqueue;
 		}
+		pidle_irq_requested = true;
 
 		ret = sysfs_create_file(&dev->kobj,
 					&dev_attr_power_stats.attr);
@@ -1031,7 +1051,6 @@ static int st21nfc_probe(struct i2c_client *client)
 	/* init mutex and queues */
 	init_waitqueue_head(&st21nfc_dev->read_wq);
 	mutex_init(&st21nfc_dev->read_mutex);
-	spin_lock_init(&st21nfc_dev->irq_enabled_lock);
 	dev_dbg(dev, "debug irq_gpio = %d, client-irq =  %d\n",
 		desc_to_gpio(st21nfc_dev->gpiod_irq), client->irq);
 	if (!IS_ERR(st21nfc_dev->gpiod_pidle)) {
@@ -1075,8 +1094,11 @@ err_sysfs_power_stats:
 	}
 err_pidle_workqueue:
 	if (!IS_ERR(st21nfc_dev->gpiod_pidle)) {
-		mutex_destroy(&st21nfc_dev->pidle_mutex);
+		if (pidle_irq_requested)
+			devm_free_irq(dev, st21nfc_dev->irq_pw_stats_idle,
+				      st21nfc_dev);
 		destroy_workqueue(st21nfc_dev->st_p_wq);
+		mutex_destroy(&st21nfc_dev->pidle_mutex);
 	}
 	return ret;
 }
@@ -1088,6 +1110,10 @@ static void st21nfc_remove(struct i2c_client *client)
 	st21nfc_clock_deselect(st21nfc_dev);
 	misc_deregister(&st21nfc_dev->st21nfc_device);
 	if (!IS_ERR(st21nfc_dev->gpiod_pidle)) {
+		devm_free_irq(&client->dev, st21nfc_dev->irq_pw_stats_idle,
+			      st21nfc_dev);
+		if (st21nfc_dev->st_p_wq)
+			destroy_workqueue(st21nfc_dev->st_p_wq);
 		sysfs_remove_file(&client->dev.kobj,
 				  &dev_attr_power_stats.attr);
 		mutex_destroy(&st21nfc_dev->pidle_mutex);
@@ -1120,15 +1146,8 @@ static int st21nfc_resume(struct device *device)
 			st21nfc_dev->irq_wake_up = false;
 	}
 
-	if (!IS_ERR(st21nfc_dev->gpiod_pidle)) {
-		bool is_active = (bool) gpiod_get_value(st21nfc_dev->gpiod_pidle);
-		is_active = st21nfc_dev->pidle_active_low ? !is_active : is_active;
-		if((st21nfc_dev->pw_current == ST21NFC_IDLE && is_active) ||
-		   (st21nfc_dev->pw_current == ST21NFC_ACTIVE && !is_active)) {
-			queue_work(st21nfc_dev->st_p_wq,
-				   &(st21nfc_dev->st_p_work));
-		}
-	}
+	if (!IS_ERR(st21nfc_dev->gpiod_pidle))
+		queue_work(st21nfc_dev->st_p_wq, &st21nfc_dev->st_p_work);
 	return 0;
 }
 

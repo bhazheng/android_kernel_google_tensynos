@@ -30,6 +30,7 @@
 #include <net/rtnetlink.h>
 
 #include "mcps802154_i.h"
+#include <net/mcps802154_frame.h>
 #include "llhw-ops.h"
 #include "default_region.h"
 #include "idle_region.h"
@@ -138,7 +139,7 @@ int mcps802154_register_llhw(struct mcps802154_llhw *llhw)
 	local->mac_pan_coord = false;
 
 	mutex_lock(&registered_llhw_lock);
-	list_add(&local->registered_entry, &registered_llhw);
+	list_add_tail(&local->registered_entry, &registered_llhw);
 	mutex_unlock(&registered_llhw_lock);
 
 	return 0;
@@ -284,7 +285,7 @@ struct mcps802154_local *mcps802154_get_first_by_idx(int hw_idx)
 	return result;
 }
 
-int __init mcps802154_init(void)
+static int __init mcps802154_init(void)
 {
 	int r;
 
@@ -305,7 +306,7 @@ int __init mcps802154_init(void)
 	return r;
 }
 
-void __exit mcps802154_exit(void)
+static void __exit mcps802154_exit(void)
 {
 	mcps802154_on_demand_scheduler_exit();
 	mcps802154_default_scheduler_exit();

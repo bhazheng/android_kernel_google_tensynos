@@ -38,6 +38,7 @@
 #include <linux/of_gpio.h>
 #include <linux/of_irq.h>
 #include <linux/pinctrl/consumer.h>
+#include <linux/unaligned.h>
 #if defined(CONFIG_FB)
 #include <linux/notifier.h>
 #include <linux/fb.h>
@@ -1111,7 +1112,7 @@ int fts_ts_set_bus_ref(struct fts_ts_data *ts, u16 ref, bool enable)
     return result;
 }
 
-struct drm_connector *get_bridge_connector(struct drm_bridge *bridge)
+static struct drm_connector *get_bridge_connector(struct drm_bridge *bridge)
 {
     struct drm_connector *connector;
     struct drm_connector_list_iter conn_iter;
@@ -1135,19 +1136,21 @@ static bool bridge_is_lp_mode(struct drm_connector *connector)
     return false;
 }
 
-static void panel_bridge_enable(struct drm_bridge *bridge)
+static void panel_bridge_enable(struct drm_bridge *bridge,
+		struct drm_atomic_commit *state)
 {
     struct fts_ts_data *ts =
-        container_of(bridge, struct fts_ts_data, panel_bridge);
+        container_of(bridge, struct fts_panel_bridge, bridge)->ts;
 
     if (!ts->is_panel_lp_mode)
         fts_ts_set_bus_ref(ts, FTS_TS_BUS_REF_SCREEN_ON, true);
 }
 
-static void panel_bridge_disable(struct drm_bridge *bridge)
+static void panel_bridge_disable(struct drm_bridge *bridge,
+		struct drm_atomic_commit *state)
 {
     struct fts_ts_data *ts =
-        container_of(bridge, struct fts_ts_data, panel_bridge);
+        container_of(bridge, struct fts_panel_bridge, bridge)->ts;
 
     if (bridge->encoder && bridge->encoder->crtc) {
         const struct drm_crtc_state *crtc_state = bridge->encoder->crtc->state;
@@ -1164,7 +1167,7 @@ static void panel_bridge_mode_set(struct drm_bridge *bridge,
     const struct drm_display_mode *adjusted_mode)
 {
     struct fts_ts_data *ts =
-        container_of(bridge, struct fts_ts_data, panel_bridge);
+        container_of(bridge, struct fts_panel_bridge, bridge)->ts;
 
     if (!ts->connector || !ts->connector->state)
         ts->connector = get_bridge_connector(bridge);
@@ -1183,44 +1186,42 @@ static void panel_bridge_mode_set(struct drm_bridge *bridge,
     }
 }
 
+#include <drm/drm_atomic_state_helper.h>
 static const struct drm_bridge_funcs panel_bridge_funcs = {
-    .enable = panel_bridge_enable,
-    .disable = panel_bridge_disable,
+	.atomic_create_state = drm_atomic_helper_bridge_create_state,
+	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+    .atomic_enable = panel_bridge_enable,
+    .atomic_disable = panel_bridge_disable,
     .mode_set = panel_bridge_mode_set,
 };
 
 static int register_panel_bridge(struct fts_ts_data *ts)
 {
+    struct fts_panel_bridge *pbridge;
+
     FTS_FUNC_ENTER();
+    pbridge = devm_drm_bridge_alloc(&ts->spi->dev, struct fts_panel_bridge,
+                                    bridge, &panel_bridge_funcs);
+    if (IS_ERR(pbridge))
+        return PTR_ERR(pbridge);
+    pbridge->ts = ts;
+    ts->panel_bridge = &pbridge->bridge;
 #ifdef CONFIG_OF
-    ts->panel_bridge.of_node = ts->spi->dev.of_node;
+    ts->panel_bridge->of_node = ts->spi->dev.of_node;
 #endif
-    ts->panel_bridge.funcs = &panel_bridge_funcs;
-    drm_bridge_add(&ts->panel_bridge);
+    drm_bridge_add(ts->panel_bridge);
     FTS_FUNC_EXIT();
     return 0;
 }
 
 static void unregister_panel_bridge(struct drm_bridge *bridge)
 {
-    struct drm_bridge *node;
-
-    FTS_FUNC_ENTER();
-    drm_bridge_remove(bridge);
-
-    if (!bridge->dev) /* not attached */
+    if (!bridge)
         return;
-
-    drm_modeset_lock(&bridge->dev->mode_config.connection_mutex, NULL);
-    list_for_each_entry(node, &bridge->encoder->bridge_chain, chain_node)
-        if (node == bridge) {
-            if (bridge->funcs->detach)
-                bridge->funcs->detach(bridge);
-            list_del(&bridge->chain_node);
-            break;
-        }
-    drm_modeset_unlock(&bridge->dev->mode_config.connection_mutex);
-    bridge->dev = NULL;
+    FTS_FUNC_ENTER();
+    /* Bridges are auto-detached during encoder cleanup on Linux 7.4. */
+    drm_bridge_remove(bridge);
     FTS_FUNC_EXIT();
 }
 #endif
@@ -1526,8 +1527,14 @@ static int fts_get_heatmap(struct fts_ts_data *ts_data) {
          * |-     91     -|-   68*2   -|-   68*2    -|- (B2[1]<<8+B2[2])*2    -|
          */
 
+        int max_compress_wlen = 0;
+
+        if (ts_data->heatmap_raw_size > idx_ms_raw)
+            max_compress_wlen = (ts_data->heatmap_raw_size - idx_ms_raw) / sizeof(u16);
+        max_compress_wlen = min_t(int, max_compress_wlen, mutual_data_size / sizeof(u16));
+
         if (ts_data->compress_heatmap_wlen < 0 ||
-            (ts_data->compress_heatmap_wlen * sizeof(u16)) > mutual_data_size) {
+            ts_data->compress_heatmap_wlen > max_compress_wlen) {
             FTS_DEBUG("Warning : The compressed heatmap size is %d!!",
                 ts_data->compress_heatmap_wlen);
             ts_data->compress_heatmap_wlen = 0;
@@ -1559,18 +1566,20 @@ static int fts_get_heatmap(struct fts_ts_data *ts_data) {
 
         if (ts_data->compress_heatmap_wlen > 0) {
             /* decode the compressed data from heatmap_raw to heatmap_buff. */
-            fts_ptflib_decoder(ts_data,
+            if (fts_ptflib_decoder(ts_data,
                 (u16*)(&ts_data->heatmap_raw[idx_ms_raw]),
                 ts_data->compress_heatmap_wlen,
                 ts_data->heatmap_buff,
-                mutual_data_size / sizeof(u16));
-
-            /* MS: Transform the order from RX->TX. */
-            /* After decoding, the data become to little-endian, but the output of
-             * transpose_raw is big-endian.
-             */
-            transpose_raw(&((u8*)ts_data->heatmap_buff)[0], ts_data->trans_raw,
-                tx, rx, false);
+                mutual_data_size / sizeof(u16)) < 0) {
+                memset(ts_data->trans_raw, 0, ts_data->trans_raw_size);
+            } else {
+                /* MS: Transform the order from RX->TX. */
+                /* After decoding, the data become to little-endian, but the output of
+                 * transpose_raw is big-endian.
+                 */
+                transpose_raw(&((u8*)ts_data->heatmap_buff)[0], ts_data->trans_raw,
+                    tx, rx, false);
+            }
         }
     }
 #if IS_ENABLED(GOOGLE_HEATMAP_DEBUG)
@@ -2251,7 +2260,7 @@ static int fts_power_source_init(struct fts_ts_data *ts_data)
     fts_pinctrl_select_normal(ts_data);
 #endif
 
-    if (of_property_read_bool(ts_data->dev->of_node, "avdd-supply")) {
+    if (of_property_present(ts_data->dev->of_node, "avdd-supply")) {
         ts_data->avdd = regulator_get(ts_data->dev, "avdd");
         if (IS_ERR_OR_NULL(ts_data->avdd)) {
             ret = PTR_ERR(ts_data->avdd);
@@ -2263,7 +2272,7 @@ static int fts_power_source_init(struct fts_ts_data *ts_data)
         FTS_ERROR("avdd-supply not found!");
     }
 
-    if (of_property_read_bool(ts_data->dev->of_node, "vdd-supply")) {
+    if (of_property_present(ts_data->dev->of_node, "vdd-supply")) {
         ts_data->dvdd = regulator_get(ts_data->dev, "vdd");
 
         if (IS_ERR_OR_NULL(ts_data->dvdd)) {
@@ -2435,7 +2444,7 @@ static int fts_check_panel_map(struct device_node *np,
     struct of_phandle_args panelmap;
     struct drm_panel *panel = NULL;
 
-    if (of_property_read_bool(np, "focaltech,panel_map")) {
+    if (of_property_present(np, "focaltech,panel_map")) {
         for (index = 0 ;; index++) {
             ret = of_parse_phandle_with_fixed_args(np,
                     "focaltech,panel_map",
@@ -2484,13 +2493,13 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
         ret = of_property_read_u32(np, "focaltech,key-number", &pdata->key_number);
         if (ret < 0)
             FTS_ERROR("Key number undefined!");
+        if (pdata->key_number > FTS_MAX_KEYS)
+            pdata->key_number = FTS_MAX_KEYS;
 
         ret = of_property_read_u32_array(np, "focaltech,keys",
                                          pdata->keys, pdata->key_number);
         if (ret < 0)
             FTS_ERROR("Keys undefined!");
-        else if (pdata->key_number > FTS_MAX_KEYS)
-            pdata->key_number = FTS_MAX_KEYS;
 
         ret = of_property_read_u32_array(np, "focaltech,key-x-coords",
                                          pdata->key_x_coords,
@@ -2522,11 +2531,11 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
     pdata->offload_id = 0;
     ret = of_property_read_u8_array(np, "focaltech,touch_offload_id",
                                     offload_id, 4);
-    if (ret == -EINVAL) {
+    if (ret) {
         FTS_ERROR("Failed to read focaltech,touch_offload_id with error = %d\n",
             ret);
     } else {
-        pdata->offload_id = *(u32 *)offload_id;
+        pdata->offload_id = get_unaligned_le32(offload_id);
         FTS_DEBUG("Offload device ID = \"%c%c%c%c\" / 0x%08X\n",
             offload_id[0], offload_id[1], offload_id[2], offload_id[3],
             pdata->offload_id);
@@ -2590,7 +2599,6 @@ static void fts_suspend_work(struct work_struct *work)
 
     mutex_lock(&ts_data->device_mutex);
 
-    reinit_completion(&ts_data->bus_resumed);
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
     if (ts_data->power_status == FTS_TS_STATE_SUSPEND) {
         FTS_ERROR("Already suspended.\n");
@@ -2598,6 +2606,7 @@ static void fts_suspend_work(struct work_struct *work)
         return;
     }
 #endif
+    reinit_completion(&ts_data->bus_resumed);
     fts_ts_suspend(ts_data->dev);
 
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
@@ -2616,29 +2625,38 @@ static void fts_resume_work(struct work_struct *work)
 {
     struct fts_ts_data *ts_data = container_of(work, struct fts_ts_data,
                                   resume_work);
+    int ret;
 
     FTS_DEBUG("Entry");
     mutex_lock(&ts_data->device_mutex);
 
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_TBN)
     if (ts_data->tbn_register_mask) {
-        tbn_request_bus(ts_data->tbn_register_mask);
+        ret = tbn_request_bus(ts_data->tbn_register_mask);
+        if (ret) {
+            FTS_ERROR("Failed to request TBN bus, ret=%d.\n", ret);
+            goto out;
+        }
         ts_data->tbn_owner = TBN_AP;
     }
 #endif
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
     if (ts_data->power_status == FTS_TS_STATE_POWER_ON) {
         FTS_ERROR("Already resumed.\n");
-        mutex_unlock(&ts_data->device_mutex);
-        return;
+        goto out;
     }
 #endif
-    fts_ts_resume(ts_data->dev);
+    ret = fts_ts_resume(ts_data->dev);
+    if (ret) {
+        FTS_ERROR("fts_ts_resume failed, ret=%d.\n", ret);
+        goto out;
+    }
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
     ts_data->power_status = FTS_TS_STATE_POWER_ON;
 #endif
     complete_all(&ts_data->bus_resumed);
 
+out:
     mutex_unlock(&ts_data->device_mutex);
 }
 
@@ -2843,8 +2861,13 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 
     if (ts_data->dev->of_node) {
         ret = fts_parse_dt(ts_data->dev, ts_data->pdata);
-        if (ret)
+        if (ret) {
             FTS_ERROR("device-tree parse fail");
+            if (ret == -EPROBE_DEFER) {
+                kfree_safe(ts_data->pdata);
+                return ret;
+            }
+        }
 
 #if defined(CONFIG_DRM)
 #if defined(CONFIG_DRM_PANEL)
@@ -2859,6 +2882,7 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
             memcpy(ts_data->pdata, ts_data->dev->platform_data, pdata_size);
         } else {
             FTS_ERROR("platform_data is null");
+            kfree_safe(ts_data->pdata);
             return -ENODEV;
         }
     }
@@ -3273,7 +3297,8 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
         unregister_tbn(&ts_data->tbn_register_mask);
 #endif
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
-    unregister_panel_bridge(&ts_data->panel_bridge);
+    unregister_panel_bridge(ts_data->panel_bridge);
+    ts_data->panel_bridge = NULL;
 #endif
 
     if (ts_data->ts_workqueue)
@@ -3587,11 +3612,14 @@ static int fts_ts_suspend(struct device *dev)
         if (ts_data->bus_refmask == FTS_TS_BUS_REF_BUGREPORT &&
             ktime_ms_delta(ktime_get(), ts_data->bugreport_ktime_start) >
             30 * MSEC_PER_SEC) {
-            fts_ts_set_bus_ref(ts_data, FTS_TS_BUS_REF_BUGREPORT, false);
+#if IS_ENABLED(CONFIG_TOUCHSCREEN_PANEL_BRIDGE)
+            mutex_lock(&ts_data->bus_mutex);
+            ts_data->bus_refmask &= ~FTS_TS_BUS_REF_BUGREPORT;
+            mutex_unlock(&ts_data->bus_mutex);
+#endif
             pm_relax(ts_data->dev);
             ts_data->bugreport_ktime_start = 0;
             FTS_DEBUG("Force release FTS_TS_BUS_REF_BUGREPORT reference bit.");
-            return -EBUSY;
         }
 
         /* Disable irq */
@@ -3818,6 +3846,7 @@ static int fts_ts_probe(struct spi_device *spi)
     ret = fts_ts_probe_entry(ts_data);
     if (ret) {
         FTS_ERROR("Touch Screen(SPI BUS) driver probe fail");
+        fts_data = NULL;
         kfree_safe(ts_data);
         return ret;
     }
@@ -3837,6 +3866,7 @@ static void fts_ts_shutdown(struct spi_device *spi)
 }
 
 static const struct spi_device_id fts_ts_id[] = {
+    {"ts", 0},
     {FTS_DRIVER_NAME, 0},
     {},
 };

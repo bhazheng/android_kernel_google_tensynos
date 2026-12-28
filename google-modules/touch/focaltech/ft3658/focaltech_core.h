@@ -229,6 +229,11 @@ enum SS_TYPE {
     SS_WATER,
 };
 
+struct fts_panel_bridge {
+    struct drm_bridge bridge;
+    struct fts_ts_data *ts;
+};
+
 struct fts_ts_data {
     struct i2c_client *client;
     struct spi_device *spi;
@@ -352,7 +357,7 @@ struct fts_ts_data {
     volatile int power_status;
     u16 bus_refmask;
     struct mutex bus_mutex;
-    struct drm_bridge panel_bridge;
+    struct drm_bridge *panel_bridge;
     struct drm_connector *connector;
     bool is_panel_lp_mode;
     int display_refresh_rate;

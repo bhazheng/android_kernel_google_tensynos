@@ -182,10 +182,13 @@ static void fth_touch_report_event(struct input_handle *handle,
 	if (type != EV_SYN && type != EV_ABS)
 		return;
 
-	if (fd_touch->current_slot >= FTH_MAX_FINGERS) {
+	if (fd_touch->current_slot < 0 || fd_touch->current_slot >= FTH_MAX_FINGERS) {
 		pr_warn("Touch event current slot: %d received out of bound\n",
 			fd_touch->current_slot);
-		return;
+		if (code != ABS_MT_SLOT)
+			return;
+	} else {
+		event = &fd_touch->current_events[fd_touch->current_slot];
 	}
 
 	if (!drvdata->input_touch_dev) {
@@ -193,11 +196,14 @@ static void fth_touch_report_event(struct input_handle *handle,
 		return;
 	}
 
-	event = &fd_touch->current_events[fd_touch->current_slot];
 	switch (code) {
 	case ABS_MT_SLOT:
+		if (value < 0 || value >= FTH_MAX_FINGERS) {
+			pr_warn("Touch event ABS_MT_SLOT: %d out of bound\n", value);
+			break;
+		}
 		fd_touch->current_slot = value;
-		if (!report_event)
+		if (!report_event && event)
 			event->updated = true;
 		report_event = false;
 		break;
@@ -405,7 +411,8 @@ static void fth_touch_work_func(struct work_struct *work)
 			fth_fd_report_event(drvdata, &finger_event);
 		}
 	}
-	pm_relax(drvdata->dev);
+	if (atomic_read(&drvdata->wakelock_acquired) == 0)
+		pm_relax(drvdata->dev);
 }
 
 /**
@@ -474,6 +481,7 @@ static int fth_release(struct inode *inode, struct file *file)
 	}
 	if (atomic_read(&drvdata->wakelock_acquired) != 0) {
 		pr_debug("Releasing wakelock\n");
+		if (atomic_read(&drvdata->wakelock_acquired) == 0)
 		pm_relax(drvdata->dev);
 		atomic_set(&drvdata->wakelock_acquired, 0);
 	}
@@ -553,7 +561,8 @@ static long fth_ioctl(
 			break;
 		if (atomic_dec_and_test(&drvdata->wakelock_acquired)) {
 			pr_debug("Releasing wakelock\n");
-			pm_relax(drvdata->dev);
+			if (atomic_read(&drvdata->wakelock_acquired) == 0)
+		pm_relax(drvdata->dev);
 		}
 		break;
 	}

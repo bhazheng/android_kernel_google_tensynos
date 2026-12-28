@@ -23,6 +23,7 @@
 #include <linux/module.h>
 
 #include "mcps802154_i.h"
+#include "mcps802154_fproc.h"
 #include "llhw-ops.h"
 
 bool mcps802154_fproc_is_non_recoverable_error(struct mcps802154_access *access)
@@ -141,6 +142,9 @@ void mcps802154_fproc_access_now(struct mcps802154_local *local)
 void mcps802154_fproc_access_done(struct mcps802154_local *local, bool error)
 {
 	struct mcps802154_access *access = local->fproc.access;
+
+	if (!access)
+		return;
 
 	if (access->common_ops->access_done)
 		access->common_ops->access_done(access, error);

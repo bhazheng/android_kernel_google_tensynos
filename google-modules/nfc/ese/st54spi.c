@@ -1049,12 +1049,14 @@ static int st54spi_probe(struct spi_device *spi)
 	BUILD_BUG_ON(N_SPI_MINORS > 256);
 	st54spi_major =
 		__register_chrdev(0, 0, N_SPI_MINORS, "spi", &st54spi_fops);
+	if (st54spi_major < 0)
+		return st54spi_major;
 	dev_info(&spi->dev, "Loading st54spi driver, major: %d\n",
 		 st54spi_major);
 
 	st54spi_class = class_create("st54spi");
 	if (IS_ERR(st54spi_class)) {
-		unregister_chrdev(st54spi_major, "st54spi");
+		unregister_chrdev(st54spi_major, "spi");
 		return PTR_ERR(st54spi_class);
 	}
 #endif

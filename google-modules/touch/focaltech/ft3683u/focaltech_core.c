@@ -1496,7 +1496,7 @@ static int fts_power_source_init(struct fts_ts_data *ts_data)
     fts_pinctrl_select_normal(ts_data);
 #endif
 
-    if (of_property_read_bool(ts_data->dev->of_node, "avdd-supply")) {
+    if (of_property_present(ts_data->dev->of_node, "avdd-supply")) {
         ts_data->avdd = regulator_get(ts_data->dev, "avdd");
         if (IS_ERR_OR_NULL(ts_data->avdd)) {
             ret = PTR_ERR(ts_data->avdd);
@@ -1508,7 +1508,7 @@ static int fts_power_source_init(struct fts_ts_data *ts_data)
         FTS_ERROR("avdd-supply not found!");
     }
 
-    if (of_property_read_bool(ts_data->dev->of_node, "vdd-supply")) {
+    if (of_property_present(ts_data->dev->of_node, "vdd-supply")) {
         ts_data->dvdd = regulator_get(ts_data->dev, "vdd");
 
         if (IS_ERR_OR_NULL(ts_data->dvdd)) {

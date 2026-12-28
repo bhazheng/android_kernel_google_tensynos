@@ -159,8 +159,15 @@ static ssize_t touch_offload_read(struct file *file, char __user *user_buffer,
 
 	}
 
+	if (*offset >= context->packed_frame_size) {
+		context->packed_frame = NULL;
+		*offset = 0;
+		mutex_unlock(&context->buffer_lock);
+		return 0;
+	}
+
 	/* Transfer the maximum amount of data */
-	copy_size = min((long long)size, context->packed_frame_size - *offset);
+	copy_size = min_t(size_t, size, context->packed_frame_size - *offset);
 	remaining = copy_to_user(user_buffer, context->packed_frame + *offset,
 			      copy_size);
 	if (remaining != 0)
@@ -208,8 +215,8 @@ static int touch_offload_allocate_buffers(struct touch_offload_context *context,
 	__u32 size = 0;
 	int max_packed_frame_size =
 		sizeof(struct touch_offload_frame) +
-		TOUCH_OFFLOAD_DATA_SIZE_2D(context->caps.heatmap_height,
-					   context->caps.heatmap_width) *
+		TOUCH_OFFLOAD_FRAME_SIZE_2D(context->caps.heatmap_height,
+					    context->caps.heatmap_width) *
 		MAX_CHANNELS;
 
 	pr_debug("%s\n", __func__);
@@ -226,9 +233,11 @@ static int touch_offload_allocate_buffers(struct touch_offload_context *context,
 
 
 	mutex_lock(&context->buffer_lock);
+	kfree(context->prealloc_packed_frame);
 	context->prealloc_packed_frame =
-		devm_kzalloc(context->device, max_packed_frame_size, GFP_KERNEL);
+		kzalloc(max_packed_frame_size, GFP_KERNEL);
 	if (context->prealloc_packed_frame == NULL) {
+		context->prealloc_packed_frame_size = 0;
 		mutex_unlock(&context->buffer_lock);
 		return -ENOMEM;
 	}
@@ -237,8 +246,7 @@ static int touch_offload_allocate_buffers(struct touch_offload_context *context,
 	/* Add new buffers to the free_pool */
 	for (i = 0; i < nb; i++) {
 		int chan = 0;
-		struct touch_offload_frame *frame =
-		    kzalloc(sizeof(struct touch_offload_frame), GFP_KERNEL);
+		frame = kzalloc(sizeof(struct touch_offload_frame), GFP_KERNEL);
 
 		if (frame == NULL) {
 			mutex_unlock(&context->buffer_lock);
@@ -426,6 +434,10 @@ static int touch_offload_free_buffers(struct touch_offload_context *context)
 		       __func__, context->num_buffers, freed);
 
 	/* clean up */
+	kfree(context->prealloc_packed_frame);
+	context->prealloc_packed_frame = NULL;
+	context->prealloc_packed_frame_size = 0;
+	context->packed_frame = NULL;
 	context->num_buffers = 0;
 	context->reserved_frame = NULL;
 	INIT_LIST_HEAD(&context->free_pool);
@@ -460,7 +472,7 @@ static long touch_offload_ioctl(struct file *file, unsigned int ioctl_num,
 		if (err != 0) {
 			pr_err("%s: copy_to_failed with err=0x%08lX",
 			       __func__, err);
-			return err;
+			return -EFAULT;
 		}
 		break;
 	}
@@ -475,15 +487,11 @@ static long touch_offload_ioctl(struct file *file, unsigned int ioctl_num,
 		if (err != 0) {
 			pr_err("%s: copy_from_user failed with err=0x%08lX",
 			       __func__, err);
-			return err;
+			return -EFAULT;
 		}
 
 		/* TODO: stop any active streaming */
 
-		/* Purge any previously-allocated buffers */
-		touch_offload_free_buffers(context);
-
-		memset(&context->config, 0, sizeof(context->config));
 		if ((configure.config.continuous_reporting &&
 		     !context->caps.continuous_reporting) ||
 		    (configure.config.noise_reporting &&
@@ -538,6 +546,10 @@ static long touch_offload_ioctl(struct file *file, unsigned int ioctl_num,
 			return err;
 		}
 
+		/* Purge any previously-allocated buffers */
+		touch_offload_free_buffers(context);
+		memset(&context->config, 0, sizeof(context->config));
+
 		/* Copy sanitized config */
 		memcpy(&context->config, &configure.config,
 		       sizeof(context->config));
@@ -562,9 +574,11 @@ static long touch_offload_ioctl(struct file *file, unsigned int ioctl_num,
 		if (err != 0) {
 			pr_err("%s: copy_from_user failed with err=0x%08lx.\n",
 			       __func__, err);
-			return err;
+			return -EFAULT;
 		}
 
+		if (!context->report_cb)
+			return -EINVAL;
 		context->report_cb(context->hcallback, &report);
 		break;
 	}

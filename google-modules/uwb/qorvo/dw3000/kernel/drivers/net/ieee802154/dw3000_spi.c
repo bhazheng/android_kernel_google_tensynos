@@ -102,7 +102,8 @@ static int dw3000_spi_probe(struct spi_device *spi)
 	dw->lna_pa_mode = (s8)dw3000_lna_pa_mode;
 #if (KERNEL_VERSION(4, 13, 0) <= LINUX_VERSION_CODE)
 #if (KERNEL_VERSION(5, 9, 0) <= LINUX_VERSION_CODE)
-	dw->spi_pid = spi->controller->kworker->task->pid;
+	if (spi->controller->kworker && spi->controller->kworker->task)
+		dw->spi_pid = spi->controller->kworker->task->pid;
 #else
 	dw->spi_pid = spi->controller->kworker.task->pid;
 #endif
@@ -113,8 +114,7 @@ static int dw3000_spi_probe(struct spi_device *spi)
 	dw->current_operational_state = DW3000_OP_STATE_OFF;
 	init_waitqueue_head(&dw->operational_state_wq);
 	/* Initialization of the idle timer for wakeup. */
-	hrtimer_init(&dw->idle_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	dw->idle_timer.function = dw3000_idle_timeout;
+	hrtimer_setup(&dw->idle_timer, dw3000_idle_timeout, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
 	dev_info(dw->dev, "Loading driver uwbm-5.2.0-rc1...");
 	dw3000_sysfs_init(dw);

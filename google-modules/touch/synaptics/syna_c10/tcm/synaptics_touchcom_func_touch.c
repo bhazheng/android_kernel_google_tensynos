@@ -328,6 +328,8 @@ int syna_tcm_parse_touch_report(struct tcm_dev *tcm_dev,
 			offset += bits;
 			break;
 		case TOUCH_REPORT_OBJECT_N_INDEX:
+			if (idx >= config_size)
+				return _EINVAL;
 			bits = config_data[idx++];
 			retval = syna_tcm_get_touch_data(report, report_size,
 					offset, bits, &data);
@@ -335,11 +337,17 @@ int syna_tcm_parse_touch_report(struct tcm_dev *tcm_dev,
 				LOGE("Fail to get object index\n");
 				return retval;
 			}
+			if (data >= MAX_NUM_OBJECTS) {
+				LOGE("Invalid object index: %u\n", data);
+				return _EINVAL;
+			}
 			obj = data;
 			touch_data->obji = data;
 			offset += bits;
 			break;
 		case TOUCH_REPORT_OBJECT_N_CLASSIFICATION:
+			if (idx >= config_size)
+				return _EINVAL;
 			bits = config_data[idx++];
 			retval = syna_tcm_get_touch_data(report, report_size,
 					offset, bits, &data);

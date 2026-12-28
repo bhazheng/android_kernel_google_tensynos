@@ -871,6 +871,11 @@ struct gti_pm {
  * @debug_fifo_healthcheck: kfifo struct to track touch interrupt information.
  */
 
+struct gti_panel_bridge {
+	struct drm_bridge bridge;
+	struct goog_touch_interface *gti;
+};
+
 struct goog_touch_interface {
 	void *vendor_private_data;
 	struct device *vendor_dev;
@@ -883,7 +888,7 @@ struct goog_touch_interface {
 	struct touch_offload_context offload;
 	struct touch_offload_frame *offload_frame;
 	struct v4l2_heatmap v4l2;
-	struct drm_bridge panel_bridge;
+	struct drm_bridge *panel_bridge;
 	struct drm_connector *connector;
 	struct gti_union_cmd_data cmd;
 	struct proc_dir_entry *proc_dir;

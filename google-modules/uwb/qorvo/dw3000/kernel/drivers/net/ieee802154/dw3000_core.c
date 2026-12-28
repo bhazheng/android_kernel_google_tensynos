@@ -1308,7 +1308,7 @@ static int dw3000_clear_all_sys_status(struct dw3000 *dw, u64 clear_bits)
  *
  * Return: 0 on success, else a negative error code.
  */
-int dw3000_read_all_sys_status(struct dw3000 *dw, u64 *status)
+static int dw3000_read_all_sys_status(struct dw3000 *dw, u64 *status)
 {
 	/* Use a prebuilt SPI message to be as fast as possible. */
 	struct spi_message *msg = dw->msg_read_all_sys_status;
@@ -1351,7 +1351,7 @@ int dw3000_clear_dss_status(struct dw3000 *dw, u8 clear_bits)
  *
  * Return: 0 on success, else a negative error code.
  */
-int dw3000_read_dss_status(struct dw3000 *dw, u8 *status)
+static int dw3000_read_dss_status(struct dw3000 *dw, u8 *status)
 {
 	/* Use a prebuilt SPI message to be as fast as possible. */
 	struct spi_message *msg = dw->msg_read_dss_status;
@@ -2242,7 +2242,7 @@ static int dw3000_handle_idle_timeout(struct dw3000 *dw, const void *in,
  *
  * Return: True when the wakeup is started, false otherwise.
  */
-bool dw3000_deepsleep_wakeup(struct dw3000 *dw)
+static bool dw3000_deepsleep_wakeup(struct dw3000 *dw)
 {
 	trace_dw3000_deepsleep_wakeup(dw);
 	if (dw->current_operational_state == DW3000_OP_STATE_DEEP_SLEEP &&
@@ -2352,7 +2352,7 @@ void dw3000_wakeup_and_wait(struct dw3000 *dw)
  * Return: 0 if ready, 1 if in deep-sleep or waking-up, or a negative error
  *         code.
  */
-int dw3000_check_operational_state(struct dw3000 *dw, int delay_dtu,
+static int dw3000_check_operational_state(struct dw3000 *dw, int delay_dtu,
 				   bool can_sync)
 {
 	int delay_us = DTU_TO_US(delay_dtu);
@@ -3462,7 +3462,7 @@ static int dw3000_setrxaftertxdelay(struct dw3000 *dw, u32 rx_delay_time)
  *
  * Return: zero on success, else a negative error code.
  */
-int dw3000_tx_frame(struct dw3000 *dw, struct sk_buff *skb, bool tx_delayed,
+static int dw3000_tx_frame(struct dw3000 *dw, struct sk_buff *skb, bool tx_delayed,
 		    u32 tx_date_dtu, int rx_delay_dly, u32 rx_timeout_pac,
 		    bool ranging)
 {
@@ -4354,7 +4354,7 @@ static int dw3000_configmrxlut(struct dw3000 *dw)
 	return rc;
 }
 
-int dw3000_configure_dgc(struct dw3000 *dw)
+static int dw3000_configure_dgc(struct dw3000 *dw)
 {
 	struct dw3000_config *config = &dw->config;
 	/* Only enable DGC for PRF 64. */
@@ -5730,7 +5730,7 @@ int dw3000_set_promiscuous(struct dw3000 *dw, bool on)
  *
  * Return: zero on success, else a negative error code.
  */
-int dw3000_set_autoack_reply_delay(struct dw3000 *dw,
+static int dw3000_set_autoack_reply_delay(struct dw3000 *dw,
 				   u8 response_delay_time_symbols)
 {
 	struct dw3000_local_data *local = &dw->data;
@@ -6813,7 +6813,7 @@ int dw3000_read_frame_cir_data(struct dw3000 *dw,
 	int rc = 0;
 
 	/* Check if CIR data gathering is enabled */
-	if (!dw->cir_data)
+	if (!cir)
 		return 0;
 
 	trace_dw3000_read_frame_cir_data(dw, prf, stsMode, utime);
@@ -6821,6 +6821,9 @@ int dw3000_read_frame_cir_data(struct dw3000 *dw,
 	rc = mutex_lock_interruptible(&cir->mutex);
 	if (rc)
 		return -EINTR;
+
+	if (dw->cir_data != cir || !cir->count)
+		goto read_frame_cir_error;
 
 	/* Get packet type */
 	cir->type = stsMode;
@@ -6857,7 +6860,7 @@ int dw3000_read_frame_cir_data(struct dw3000 *dw,
 				 ~DW3000_CIA_CONF_MINDIAG_BIT_MASK, 0x0);
 
 read_frame_cir_error:
-	mutex_unlock(&dw->cir_data->mutex);
+	mutex_unlock(&cir->mutex);
 	trace_dw3000_read_frame_cir_data_return(dw, cir->ts, cir->fp_power1,
 						cir->fp_power2, cir->fp_power3,
 						cir->acc, cir->fp_index,
@@ -6877,12 +6880,14 @@ int dw3000_cir_data_alloc_count(struct dw3000 *dw, u16 nrecord)
 		/* Avoid using dw->cir_data elsewhere and force consumer release
 		 * because pointer target is changed */
 		struct dw3000_cir_data *cir = dw->cir_data;
+
+		mutex_lock(&cir->mutex);
 		dw->cir_data = NULL;
 		dw->cir_data_changed = true;
 		smp_wmb();
-		mutex_lock(&cir->mutex);
 		cir->count = 0;
 		complete(&cir->complete);
+		mutex_unlock(&cir->mutex);
 		mutex_destroy(&cir->mutex);
 		kfree(cir);
 	}
@@ -7037,7 +7042,7 @@ int dw3000_transfers_init(struct dw3000 *dw)
 		goto alloc_err;
 	dw->msg_read_all_sys_status = dw3000_alloc_prepare_xfer(
 		dw, DW3000_SYS_STATUS_ID, 0, 8, DW3000_SPI_RD_BIT);
-	if (!dw->msg_read_sys_status)
+	if (!dw->msg_read_all_sys_status)
 		goto alloc_err;
 	dw->msg_read_sys_time = dw3000_alloc_prepare_xfer(
 		dw, DW3000_SYS_TIME_ID, 0, 4, DW3000_SPI_RD_BIT);
@@ -7081,6 +7086,8 @@ int dw3000_transfers_init(struct dw3000 *dw)
 					DW3000_MAX_QUEUED_SPI_XFER *
 						sizeof(struct spi_transfer),
 				GFP_KERNEL);
+	if (!dw->msg_queue)
+		goto alloc_err;
 	return 0;
 
 alloc_err:
@@ -7679,8 +7686,16 @@ static inline int dw3000_isr_handle_rxfcg_event(struct dw3000 *dw,
 	}
 	/* Report frame length, standard frame length up to 127, extended frame
 	   length up to 1023 bytes */
-	isr->datalength =
-		(finfo16 & dw->data.max_frames_len) - IEEE802154_FCS_LEN;
+	{
+		u16 frame_len = finfo16 & dw->data.max_frames_len;
+
+		if (unlikely(frame_len < IEEE802154_FCS_LEN)) {
+			dev_warn(dw->dev, "invalid rx frame length: %u\n", frame_len);
+			isr->datalength = 0;
+		} else {
+			isr->datalength = frame_len - IEEE802154_FCS_LEN;
+		}
+	}
 	/* Report ranging bit */
 	if (finfo16 & DW3000_RX_FINFO_RNG_BIT_MASK)
 		isr->rx_flags = DW3000_RX_FLAG_RNG;
@@ -8002,7 +8017,7 @@ int dw3000_testmode_continuous_tx_start(struct dw3000 *dw, u32 frame_length,
 			return rc;
 	}
 
-	if (frame_length > dw->data.max_frames_len)
+	if (frame_length < IEEE802154_FCS_LEN || frame_length > dw->data.max_frames_len)
 		return -EINVAL;
 
 	for (i = 2; i < frame_length - IEEE802154_FCS_LEN; i++)
@@ -8161,7 +8176,11 @@ static ssize_t dw3000_sysfs_show(struct kobject *kobj,
 		(DW3000_DTU_FREQ / 100000);
 	tx_ns = dw->power.stats[DW3000_PWR_TX].dur * 10000 /
 		(DW3000_DTU_FREQ / 100000);
-	idle_dur = dw->power.stats[DW3000_PWR_RUN].dur - tx_ns - rx_ns;
+	if (tx_ns + rx_ns < tx_ns ||
+	    dw->power.stats[DW3000_PWR_RUN].dur < tx_ns + rx_ns)
+		idle_dur = 0;
+	else
+		idle_dur = dw->power.stats[DW3000_PWR_RUN].dur - tx_ns - rx_ns;
 	ret = scnprintf(buf, PAGE_SIZE,
 			"Off state:\n\tcount:\t%llu\n\tdur ns:\t%llu\n"
 			"Deep sleep state:\n\tcount:\t%llu\n\tdur ns:\t%llu\n"
@@ -8201,8 +8220,13 @@ static ssize_t dw3000_sysfs_store(struct kobject *kobj,
 	return length;
 }
 
+static void dw3000_kobj_release(struct kobject *kobj)
+{
+}
+
 static struct kobj_type dw3000_kobj_type = {
 	.sysfs_ops = &kobj_sysfs_ops,
+	.release = dw3000_kobj_release,
 };
 
 void dw3000_sysfs_init(struct dw3000 *dw)
@@ -8211,18 +8235,20 @@ void dw3000_sysfs_init(struct dw3000 *dw)
 	dev_dbg(dw->dev, "creating sysfs\n");
 	rc = kobject_init_and_add(&dw->sysfs_power_dir, &dw3000_kobj_type,
 				  &dw->dev->kobj, "uwb");
-	if (rc)
+	if (rc) {
+		kobject_put(&dw->sysfs_power_dir);
 		return;
+	}
 	rc = sysfs_create_file(&dw->sysfs_power_dir, &dw3000_attribute.attr);
 	if (rc)
-		kobject_del(&dw->sysfs_power_dir);
+		kobject_put(&dw->sysfs_power_dir);
 }
 
 void dw3000_sysfs_remove(struct dw3000 *dw)
 {
 	if (dw->sysfs_power_dir.state_in_sysfs) {
 		sysfs_remove_file(&dw->sysfs_power_dir, &dw3000_attribute.attr);
-		kobject_del(&dw->sysfs_power_dir);
+		kobject_put(&dw->sysfs_power_dir);
 	}
 }
 
