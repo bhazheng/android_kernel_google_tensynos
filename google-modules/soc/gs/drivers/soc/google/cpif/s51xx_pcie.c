@@ -40,6 +40,7 @@
 
 static void s51xx_pcie_chk_ep_conf(struct pci_dev *pdev)
 {
+#if defined(DEBUG) || defined(CONFIG_DYNAMIC_DEBUG)
 	int i;
 	u32 val1, val2, val3, val4;
 
@@ -52,6 +53,7 @@ static void s51xx_pcie_chk_ep_conf(struct pci_dev *pdev)
 		dev_dbg(&pdev->dev, "0x%02x:  %08x  %08x  %08x  %08x\n",
 				i, val1, val2, val3, val4);
 	}
+#endif
 }
 
 inline int s51xx_pcie_send_doorbell_int(struct pci_dev *pdev, int int_num)
@@ -485,10 +487,12 @@ void print_msi_register(struct pci_dev *pdev)
 	struct s51xx_pcie *s51xx_pcie = pci_get_drvdata(pdev);
 	u32 msi_val;
 
+#if defined(DEBUG) || defined(CONFIG_DYNAMIC_DEBUG)
 	pci_read_config_dword(pdev, 0x50, &msi_val);
 	mif_debug("MSI Control Reg(0x50) : 0x%x\n", msi_val);
 	pci_read_config_dword(pdev, 0x54, &msi_val);
 	mif_debug("MSI Message Reg(0x54) : 0x%x\n", msi_val);
+#endif
 	pci_read_config_dword(pdev, 0x58, &msi_val);
 	mif_debug("MSI MsgData Reg(0x58) : 0x%x\n", msi_val);
 
@@ -505,12 +509,14 @@ void print_msi_register(struct pci_dev *pdev)
 		mif_debug("exynos_pcie_msi_init_ext is not implemented\n");
 		/* exynos_pcie_msi_init_ext(s51xx_pcie.pcie_channel_num); */
 
+#if defined(DEBUG) || defined(CONFIG_DYNAMIC_DEBUG)
 		pci_read_config_dword(pdev, 0x50, &msi_val);
 		mif_debug("Recheck - MSI Control Reg : 0x%x (0x50)\n", msi_val);
 		pci_read_config_dword(pdev, 0x54, &msi_val);
 		mif_debug("Recheck - MSI Message Reg : 0x%x (0x54)\n", msi_val);
 		pci_read_config_dword(pdev, 0x58, &msi_val);
 		mif_debug("Recheck - MSI MsgData Reg : 0x%x (0x58)\n", msi_val);
+#endif
 	}
 }
 

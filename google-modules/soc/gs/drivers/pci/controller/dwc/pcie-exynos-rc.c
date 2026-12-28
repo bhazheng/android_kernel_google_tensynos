@@ -3309,7 +3309,7 @@ retry:
 	val &= ~SOFT_PWR_RESET;
 	exynos_elbi_write(exynos_pcie, val, PCIE_SOFT_RESET);
 	/* old: udelay(20); */
-	mdelay(1);
+	usleep_range(1000, 1200);
 	val |= SOFT_PWR_RESET;
 	exynos_elbi_write(exynos_pcie, val, PCIE_SOFT_RESET);
 
@@ -3333,7 +3333,7 @@ retry:
 	usleep_range(10, 12);
 	val &= ~SOFT_NON_STICKY_RESET;
 	exynos_elbi_write(exynos_pcie, val, PCIE_SOFT_RESET);
-	mdelay(1);
+	usleep_range(1000, 1200);
 	val |= SOFT_NON_STICKY_RESET;
 	exynos_elbi_write(exynos_pcie, val, PCIE_SOFT_RESET);
 
