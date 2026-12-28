@@ -349,7 +349,7 @@ int dit_enqueue_reg_value_with_ext_lock(u32 value, u32 offset)
 	struct dit_reg_value_item *reg_item;
 
 	if (dit_is_kicked_any() || !dc->init_done || !list_empty(&dc->reg_value_q)) {
-		reg_item = devm_kzalloc(dc->dev, sizeof(struct dit_reg_value_item), GFP_ATOMIC);
+		reg_item = kzalloc(sizeof(struct dit_reg_value_item), GFP_ATOMIC);
 		if (!reg_item) {
 			mif_err("set reg value 0x%08X at 0x%08X enqueue failed\n", value, offset);
 			return -ENOMEM;
@@ -389,7 +389,7 @@ static void dit_clean_reg_value_with_ext_lock(void)
 		if (dit_is_reg_value_valid(reg_item->value, reg_item->offset))
 			WRITE_REG_VALUE(dc, reg_item->value, reg_item->offset);
 		list_del(&reg_item->list);
-		devm_kfree(dc->dev, reg_item);
+		kfree(reg_item);
 	}
 }
 
@@ -443,6 +443,7 @@ static inline void dit_set_skb_checksum(struct dit_dst_desc *dst_desc,
 static inline void dit_set_skb_udp_csum_zero(struct dit_dst_desc *dst_desc,
 		enum dit_desc_ring ring_num, struct sk_buff *skb)
 {
+	const struct iphdr *iph;
 	struct udphdr *uh;
 	unsigned int off;
 
@@ -452,9 +453,13 @@ static inline void dit_set_skb_udp_csum_zero(struct dit_dst_desc *dst_desc,
 	if (!dst_desc->udp_csum_zero)
 		return;
 
-	/* it must be IPv4 */
+	/* it must be IPv4 UDP */
 	off = sizeof(struct ethhdr);
-	if ((*(skb->data + off) & 0xFF) != 0x45)
+	if (skb->len < off + sizeof(struct iphdr) + sizeof(struct udphdr))
+		return;
+
+	iph = (const struct iphdr *)(skb->data + off);
+	if (((*(skb->data + off) & 0xFF) != 0x45) || (iph->protocol != IPPROTO_UDP))
 		return;
 
 	off += sizeof(struct iphdr);
@@ -536,13 +541,16 @@ static inline void dit_set_src_desc_filter_bypass(
 }
 
 static inline void dit_set_src_desc_udp_csum_zero(struct dit_src_desc *src_desc,
-		u8 *src)
+		u8 *src, unsigned int len)
 {
 	const struct iphdr *iph = (struct iphdr *)src;
 	struct udphdr *uh;
 	unsigned int off;
 
 	/* check IPv4 UDP only */
+	if (len < sizeof(*iph) + sizeof(*uh))
+		return;
+
 	if (((src[0] & 0xFF) != 0x45) || (iph->protocol != IPPROTO_UDP))
 		return;
 
@@ -735,7 +743,7 @@ static int dit_enqueue_src_desc_ring_internal(enum dit_direction dir,
 		if (upstream_netdev) {
 			iod = link_get_iod_with_channel(dc->ld, ch_id);
 			if (iod && (upstream_netdev == iod->ndev)) {
-				dit_set_src_desc_udp_csum_zero(src_desc, src);
+				dit_set_src_desc_udp_csum_zero(src_desc, src, len);
 				filter_bypass = false;
 				break;
 			}
@@ -1004,11 +1012,16 @@ int dit_read_rx_dst_poll(struct napi_struct *napi, int budget)
 			skb = desc_info->dst_skb_buf[ring_num][desc_info->dst_rp[ring_num]];
 
 			/* try to fill dst data buffers */
-			desc_info->dst_skb_buf[ring_num][desc_info->dst_rp[ring_num]] = NULL;
-			ret = dit_fill_rx_dst_data_buffer(ring_num, 1, false);
-			if (ret) {
-				desc_info->dst_skb_buf[ring_num][desc_info->dst_rp[ring_num]] = skb;
-				break;
+			{
+				u64 orig_dst_addr = dst_desc->dst_addr;
+
+				desc_info->dst_skb_buf[ring_num][desc_info->dst_rp[ring_num]] = NULL;
+				ret = dit_fill_rx_dst_data_buffer(ring_num, 1, false);
+				if (ret) {
+					dst_desc->dst_addr = orig_dst_addr;
+					desc_info->dst_skb_buf[ring_num][desc_info->dst_rp[ring_num]] = skb;
+					break;
+				}
 			}
 
 			/* set skb */
@@ -1021,7 +1034,8 @@ int dit_read_rx_dst_poll(struct napi_struct *napi, int budget)
 			skbpriv(skb)->napi = napi;
 
 			/* clat */
-			if ((dst_desc->packet_info & BIT(DIT_PACKET_INFO_IPV6_BIT)) &&
+			if (skb->len > 0 &&
+					(dst_desc->packet_info & BIT(DIT_PACKET_INFO_IPV6_BIT)) &&
 					((skb->data[0] & 0xFF) == 0x45)) {
 				skbpriv(skb)->rx_clat = 1;
 				snapshot[DIT_DIR_RX][ring_num].clat_packets++;
@@ -1125,7 +1139,7 @@ static void dit_update_dst_desc_pos(enum dit_direction dir, enum dit_desc_ring r
 		if (usage > snapshot[dir][ring_num].max_usage)
 			snapshot[dir][ring_num].max_usage = usage;
 #endif
-	} while (1);
+	} while (packets < desc_info->dst_desc_ring_len);
 
 	if (packets > 0) {
 		dit_set_dst_desc_int_range(dir, ring_num);
@@ -1475,6 +1489,7 @@ static int dit_init_hw(void)
 	 * it requires 20us at 100MHz until DONE.
 	 */
 	for (dir = 0; dir < DIT_DIR_MAX; dir++) {
+		count = 0;
 		WRITE_REG_VALUE(dc, 0x0, port_offset_done[dir]);
 		WRITE_REG_VALUE(dc, 0x1, port_offset_start[dir]);
 		while (++count < 100) {
@@ -1760,6 +1775,11 @@ static int dit_register_irq(struct platform_device *pdev)
 
 	for (i = 0; i < irq_len; i++) {
 		irq_num = platform_get_irq_byname(pdev, irq_name[i]);
+		if (irq_num < 0) {
+			mif_err("failed to get irq: %s, ret: %d\n", irq_name[i], irq_num);
+			ret = irq_num;
+			goto error;
+		}
 		ret = devm_request_irq(dev, irq_num, dit_irq_handler, 0, irq_name[i],
 				&irq_pending_bit[i]);
 		if (ret) {
@@ -1776,7 +1796,7 @@ static int dit_register_irq(struct platform_device *pdev)
 error:
 	if (dc->irq_buf) {
 		devm_kfree(dev, dc->irq_buf);
-		dc = NULL;
+		dc->irq_buf = NULL;
 	}
 
 	return ret;
@@ -1894,7 +1914,7 @@ static ssize_t debug_set_rx_port_store(struct device *dev,
 	int ret;
 
 	ret = sscanf(buf, "%u %x", &index, &local_port.hw_val);
-	if (ret < 1)
+	if (ret != 2)
 		return -EINVAL;
 
 	if (index >= DIT_REG_NAT_LOCAL_PORT_MAX)
@@ -1923,7 +1943,7 @@ static ssize_t debug_set_local_addr_store(struct device *dev,
 	 * from D6CFEB352CF4(rndis0) to 192.168.42.93/2AAD159CDE96(neigh)
 	 */
 	ret = sscanf(buf, "%u %12s %x %12s", &index, eth_src_str, &ip_addr, eth_dst_str);
-	if (ret < 1)
+	if (ret != 4)
 		return -EINVAL;
 
 	ret = kstrtou64(eth_src_str, 16, &eth_src_addr);
@@ -1963,7 +1983,7 @@ static ssize_t debug_reset_usage_store(struct device *dev,
 	int ret;
 
 	ret = sscanf(buf, "%u %u", &dir, &reset_ring);
-	if (ret < 1)
+	if (ret != 2)
 		return -EINVAL;
 
 	if (dir >= DIT_DIR_MAX)
@@ -2170,7 +2190,7 @@ int dit_set_irq_affinity(int affinity)
 #else
 	num_cpu = 8;
 #endif
-	if (affinity >= num_cpu) {
+	if (affinity < 0 || affinity >= num_cpu) {
 		mif_err("affinity:%d error. cpu max:%d\n", affinity, num_cpu);
 		return -EINVAL;
 	}
@@ -2339,17 +2359,19 @@ int dit_create(struct platform_device *pdev)
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "dit");
 	dc->register_base = devm_ioremap_resource(dev, res);
-	if (!dc->register_base) {
+	if (IS_ERR(dc->register_base)) {
 		mif_err("register devm_ioremap error\n");
-		ret = -EFAULT;
+		ret = PTR_ERR(dc->register_base);
+		dc->register_base = NULL;
 		goto error;
 	}
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "sysreg");
 	dc->sharability_base = devm_ioremap_resource(dev, res);
-	if (!dc->sharability_base) {
+	if (IS_ERR(dc->sharability_base)) {
 		mif_err("sharability devm_ioremap error\n");
-		ret = -EFAULT;
+		ret = PTR_ERR(dc->sharability_base);
+		dc->sharability_base = NULL;
 		goto error;
 	}
 
@@ -2380,6 +2402,7 @@ int dit_create(struct platform_device *pdev)
 	if (dc->idle_ip_index < 0) {
 		mif_err("%s idle ip registration failed, ret: %d\n",
 			dev_name(&pdev->dev), dc->idle_ip_index);
+		ret = dc->idle_ip_index;
 		goto error;
 	}
 
@@ -2392,9 +2415,10 @@ int dit_create(struct platform_device *pdev)
 		goto error;
 	}
 
-	dit_hal_create(dc);
+	ret = dit_hal_create(dc);
 	if (ret) {
 		mif_err("dit hal create failed\n");
+		sysfs_remove_groups(&dev->kobj, dit_groups);
 		goto error;
 	}
 
@@ -2405,10 +2429,10 @@ int dit_create(struct platform_device *pdev)
 	return 0;
 
 error:
-	if (dc->sharability_base)
+	if (!IS_ERR_OR_NULL(dc->sharability_base))
 		devm_iounmap(dev, dc->sharability_base);
 
-	if (dc->register_base)
+	if (!IS_ERR_OR_NULL(dc->register_base))
 		devm_iounmap(dev, dc->register_base);
 
 	if (dc) {

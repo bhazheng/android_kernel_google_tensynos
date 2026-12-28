@@ -1599,6 +1599,7 @@ static int dit_init_hw(void)
 	 * it requires 20us at 100MHz until DONE.
 	 */
 	for (dir = 0; dir < DIT_DIR_MAX; dir++) {
+		count = 0;
 		WRITE_REG_VALUE(dc, 0x0, port_offset_done[dir]);
 		WRITE_REG_VALUE(dc, 0x1, port_offset_start[dir]);
 		while (++count < 100) {
@@ -1910,6 +1911,11 @@ static int dit_register_irq(struct platform_device *pdev)
 		int irq_num;
 
 		irq_num = platform_get_irq_byname(pdev, dc->irq_name[i]);
+		if (irq_num < 0) {
+			mif_err("failed to get irq: %d, ret: %d\n", i, irq_num);
+			ret = irq_num;
+			goto error;
+		}
 		ret = devm_request_irq(dev, irq_num, dit_irq_handler, 0, dc->irq_name[i],
 				       &dc->irq_pending_bit[i]);
 		if (ret) {
@@ -1928,7 +1934,7 @@ static int dit_register_irq(struct platform_device *pdev)
 error:
 	if (dc->irq_buf) {
 		devm_kfree(dev, dc->irq_buf);
-		dc = NULL;
+		dc->irq_buf = NULL;
 	}
 
 	return ret;
@@ -2052,7 +2058,7 @@ static ssize_t debug_set_rx_port_store(struct device *dev,
 	int ret;
 
 	ret = sscanf(buf, "%u %x", &index, &local_port.hw_val);
-	if (ret < 1)
+	if (ret != 2)
 		return -EINVAL;
 
 	if (index >= DIT_REG_NAT_LOCAL_PORT_MAX)
@@ -2081,7 +2087,7 @@ static ssize_t debug_set_local_addr_store(struct device *dev,
 	 * from D6CFEB352CF4(rndis0) to 192.168.42.93/2AAD159CDE96(neigh)
 	 */
 	ret = sscanf(buf, "%u %12s %x %12s", &index, eth_src_str, &ip_addr, eth_dst_str);
-	if (ret < 1)
+	if (ret != 4)
 		return -EINVAL;
 
 	ret = kstrtou64(eth_src_str, 16, &eth_src_addr);
@@ -2121,7 +2127,7 @@ static ssize_t debug_reset_usage_store(struct device *dev,
 	int ret;
 
 	ret = sscanf(buf, "%u %u", &dir, &reset_ring);
-	if (ret < 1)
+	if (ret != 2)
 		return -EINVAL;
 
 	if (dir >= DIT_DIR_MAX)
@@ -2674,13 +2680,13 @@ int dit_create(struct platform_device *pdev)
 	return 0;
 
 error:
-	if (!IS_ERR_OR_NULL(dc->sharability_base))
-		devm_iounmap(dev, dc->sharability_base);
-
-	if (!IS_ERR_OR_NULL(dc->register_base))
-		devm_iounmap(dev, dc->register_base);
-
 	if (dc) {
+		if (!IS_ERR_OR_NULL(dc->sharability_base))
+			devm_iounmap(dev, dc->sharability_base);
+
+		if (!IS_ERR_OR_NULL(dc->register_base))
+			devm_iounmap(dev, dc->register_base);
+
 		devm_kfree(dev, dc);
 		dc = NULL;
 	}

@@ -104,8 +104,10 @@ u64 cpif_vmap_map_area(struct cpif_va_mapper *vmap, u64 item_paddr, u64 item_siz
 			return 0;
 		}
 		temp = kzalloc(sizeof(struct cpif_vmap_item), GFP_ATOMIC);
-		if (!temp)
+		if (!temp) {
+			cpif_iommu_unmap(vmap->va_start, vmap->va_size);
 			return 0;
+		}
 		temp->vaddr_base = vmap->va_start;
 		temp->paddr_base = instance_paddr;
 		atomic_set(&temp->ref, 1);
@@ -122,8 +124,10 @@ u64 cpif_vmap_map_area(struct cpif_va_mapper *vmap, u64 item_paddr, u64 item_siz
 			return 0;
 		}
 		temp = kzalloc(sizeof(struct cpif_vmap_item), GFP_ATOMIC);
-		if (!temp)
+		if (!temp) {
+			cpif_iommu_unmap(vmap->va_start, item_size);
 			return 0;
+		}
 		temp->vaddr_base = vmap->va_start;
 		temp->paddr_base = item_paddr;
 		temp->item_size = item_size;
@@ -147,8 +151,10 @@ u64 cpif_vmap_map_area(struct cpif_va_mapper *vmap, u64 item_paddr, u64 item_siz
 			return 0;
 		}
 		temp = kzalloc(sizeof(struct cpif_vmap_item), GFP_ATOMIC);
-		if (!temp)
+		if (!temp) {
+			cpif_iommu_unmap(next_vaddr_base, item_size);
 			return 0;
+		}
 		temp->vaddr_base = next_vaddr_base;
 		temp->paddr_base = item_paddr;
 		temp->item_size = item_size;

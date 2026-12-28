@@ -46,10 +46,16 @@ static int cp_rmem_setup_latecall(struct platform_device *pdev)
 			break;
 
 		mif_dt_read_u32(np, "rmem_index", rmem_index);
+		if (rmem_index >= MAX_CP_RMEM) {
+			mif_err("Invalid rmem_index %u\n", rmem_index);
+			of_node_put(np);
+			return -EINVAL;
+		}
 
 		rmem = of_reserved_mem_lookup(np);
 		if (!rmem) {
 			mif_err("of_reserved_mem_lookup() failed\n");
+			of_node_put(np);
 			break;
 		}
 
@@ -61,6 +67,7 @@ static int cp_rmem_setup_latecall(struct platform_device *pdev)
 		mif_info("rmem %d %s 0x%08lx 0x%08x\n",
 				_cp_rmem[i].index, _cp_rmem[i].name,
 				_cp_rmem[i].p_base, _cp_rmem[i].size);
+		of_node_put(np);
 	}
 
 	return 0;
@@ -123,6 +130,10 @@ static int cp_shmem_setup(struct device *dev)
 	u32 count = 0;
 
 	mif_dt_read_u32(dev->of_node, "cp_num", cp_num);
+	if (cp_num >= MAX_CP_NUM) {
+		mif_err("Invalid cp_num %u\n", cp_num);
+		return -EINVAL;
+	}
 
 	regions = of_get_child_by_name(dev->of_node, "regions");
 	if (!regions) {
@@ -131,19 +142,37 @@ static int cp_shmem_setup(struct device *dev)
 	}
 
 	for_each_child_of_node(regions, child) {
+		u32 cached_val = 0;
+
 		if (count >= MAX_CP_SHMEM) {
 			mif_err("_cp_shmem is full for %d\n", count);
+			of_node_put(child);
+			of_node_put(regions);
 			return -ENOMEM;
 		}
 		mif_dt_read_u32(child, "region,index", shmem_index);
+		if (shmem_index >= MAX_CP_SHMEM) {
+			mif_err("Invalid shmem_index %u\n", shmem_index);
+			of_node_put(child);
+			of_node_put(regions);
+			return -EINVAL;
+		}
 		_cp_shmem[cp_num][shmem_index].index = shmem_index;
 		_cp_shmem[cp_num][shmem_index].cp_num = cp_num;
 		mif_dt_read_string(child, "region,name", _cp_shmem[cp_num][shmem_index].name);
 
-		mif_dt_read_u32(child, "region,rmem", _cp_shmem[cp_num][shmem_index].rmem);
-		rmem_index = _cp_shmem[cp_num][shmem_index].rmem;
+		mif_dt_read_u32(child, "region,rmem", rmem_index);
+		if (rmem_index >= MAX_CP_RMEM) {
+			mif_err("Invalid rmem_index %u\n", rmem_index);
+			of_node_put(child);
+			of_node_put(regions);
+			return -EINVAL;
+		}
+		_cp_shmem[cp_num][shmem_index].rmem = rmem_index;
 		if (!_cp_rmem[rmem_index].p_base) {
 			mif_err("_cp_rmem[%d].p_base is null\n", rmem_index);
+			of_node_put(child);
+			of_node_put(regions);
 			return -ENOMEM;
 		}
 		mif_dt_read_u32(child, "region,offset", offset);
@@ -157,14 +186,17 @@ static int cp_shmem_setup(struct device *dev)
 				_cp_shmem[cp_num][shmem_index].p_base,
 				_cp_shmem[cp_num][shmem_index].size,
 				_cp_rmem[rmem_index].p_base, _cp_rmem[rmem_index].size);
+			of_node_put(child);
+			of_node_put(regions);
 			return -ENOMEM;
 		}
 
-		mif_dt_read_u32_noerr(child, "region,cached",
-				_cp_shmem[cp_num][shmem_index].cached);
+		mif_dt_read_u32_noerr(child, "region,cached", cached_val);
+		_cp_shmem[cp_num][shmem_index].cached = !!cached_val;
 		count++;
 	}
 
+	of_node_put(regions);
 	return 0;
 }
 
@@ -210,9 +242,14 @@ static int cp_shmem_check_mem_map_on_cp(struct device *dev)
 	int i;
 	u32 rmem_index = 0;
 	u32 shmem_index = 0;
+	u32 cp_size = 0;
 	long long base_diff = 0;
 
 	mif_dt_read_u32(dev->of_node, "cp_num", cp_num);
+	if (cp_num >= MAX_CP_NUM) {
+		mif_err("Invalid cp_num %u\n", cp_num);
+		return -EINVAL;
+	}
 	base = phys_to_virt(cp_shmem_get_base(cp_num, SHMEM_CP));
 	if (!base) {
 		mif_err("base is null\n");
@@ -226,12 +263,18 @@ static int cp_shmem_check_mem_map_on_cp(struct device *dev)
 	}
 	mif_info("offset:0x%08x\n", toc->img_offset);
 
-	if (toc->img_offset > (cp_shmem_get_size(cp_num, SHMEM_CP) - MAP_ON_CP_OFFSET)) {
+	cp_size = cp_shmem_get_size(cp_num, SHMEM_CP);
+	if (cp_size < MAP_ON_CP_OFFSET + sizeof(struct cp_mem_map) ||
+	    toc->img_offset > (cp_size - MAP_ON_CP_OFFSET - sizeof(struct cp_mem_map))) {
 		mif_info("Invalid img_offset:0x%08x. Use dt information\n", toc->img_offset);
 		return 0;
 	}
 
 	memcpy(&map, base + toc->img_offset + MAP_ON_CP_OFFSET, sizeof(struct cp_mem_map));
+	if (map.ns_map_count > MAX_MAP_ON_CP) {
+		mif_err("Invalid ns_map_count:%u\n", map.ns_map_count);
+		return -EINVAL;
+	}
 	name = ntohl(map.version);
 	if (strncmp((const char *)&name, "MEM\0", sizeof(name))) {
 		mif_err("map.version error:0x%08x. Use dt information\n", map.version);
@@ -397,8 +440,14 @@ EXPORT_SYMBOL(cp_shmem_get_region);
 
 void cp_shmem_release_region(u32 cp, u32 idx)
 {
-	if (_cp_shmem[cp][idx].v_base)
-		vunmap(_cp_shmem[cp][idx].v_base);
+	if (cp >= MAX_CP_NUM || idx >= MAX_CP_SHMEM)
+		return;
+
+	if (_cp_shmem[cp][idx].v_base) {
+		if (!_cp_shmem[cp][idx].cached)
+			vunmap(_cp_shmem[cp][idx].v_base);
+		_cp_shmem[cp][idx].v_base = NULL;
+	}
 }
 EXPORT_SYMBOL(cp_shmem_release_region);
 
