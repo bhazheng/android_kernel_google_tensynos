@@ -25,6 +25,7 @@
 #include <linux/of_device.h>
 #include <linux/of_irq.h>
 #include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/mfd/syscon.h>
 #include <linux/regmap.h>
 #include "i2c-exynos5.h"
@@ -231,7 +232,7 @@ static int change_i2c_pinctrl_state(struct exynos5_i2c *i2c, const char *state)
 	struct pinctrl *default_i2c_pinctrl;
 	int status = 0;
 
-	default_i2c_pinctrl = devm_pinctrl_get(i2c->dev);
+	default_i2c_pinctrl = pinctrl_get(i2c->dev);
 	if (IS_ERR(default_i2c_pinctrl)) {
 		dev_err(i2c->dev, "Can't get i2c pinctrl!!!\n");
 		return -1;
@@ -244,18 +245,20 @@ static int change_i2c_pinctrl_state(struct exynos5_i2c *i2c, const char *state)
 					      i2c_pinctrl_state);
 		if (status) {
 			dev_err(i2c->dev, "Can't set i2c pins to state %s!!!\n", state);
-			return -1;
+			status = -1;
 		}
 	} else {
 		dev_err(i2c->dev, "Can't get %s pinstate!!!\n", state);
-		return -1;
+		status = -1;
 	}
-	return 0;
+	pinctrl_put(default_i2c_pinctrl);
+	return status;
 }
 
 static void recover_gpio_pins(struct exynos5_i2c *i2c)
 {
 	int gpio_sda, gpio_scl;
+	struct gpio_desc *sda_desc, *scl_desc;
 	int sda_val, scl_val, clk_cnt;
 	unsigned long timeout;
 	struct device_node *np = i2c->adap.dev.of_node;
@@ -273,8 +276,15 @@ static void recover_gpio_pins(struct exynos5_i2c *i2c)
 		return;
 	}
 
-	sda_val = gpio_get_value(gpio_sda);
-	scl_val = gpio_get_value(gpio_scl);
+	sda_desc = gpio_to_desc(gpio_sda);
+	scl_desc = gpio_to_desc(gpio_scl);
+	if (!sda_desc || !scl_desc) {
+		dev_err(i2c->dev, "Can't get GPIO descriptors!!!\n");
+		return;
+	}
+
+	sda_val = gpiod_get_raw_value_cansleep(sda_desc);
+	scl_val = gpiod_get_raw_value_cansleep(scl_desc);
 
 	dev_err(i2c->dev, "SDA line : %s, SCL line : %s\n",
 		sda_val ? "HIGH" : "LOW", scl_val ? "HIGH" : "LOW");
@@ -286,7 +296,7 @@ static void recover_gpio_pins(struct exynos5_i2c *i2c)
 	if (scl_val == 0) {
 		timeout = jiffies + msecs_to_jiffies(500);
 		while (time_before(jiffies, timeout)) {
-			if (gpio_get_value(gpio_scl) != 0) {
+			if (gpiod_get_raw_value_cansleep(scl_desc) != 0) {
 				timeout = 0;
 				break;
 			}
@@ -296,7 +306,7 @@ static void recover_gpio_pins(struct exynos5_i2c *i2c)
 			dev_err(i2c->dev, "SCL line is still LOW!!!\n");
 	}
 
-	sda_val = gpio_get_value(gpio_sda);
+	sda_val = gpiod_get_raw_value_cansleep(sda_desc);
 
 	if (sda_val == 0) {
 		if (!change_i2c_pinctrl_state(i2c, "recovery")) {
@@ -305,11 +315,11 @@ static void recover_gpio_pins(struct exynos5_i2c *i2c)
 
 			for (clk_cnt = 0; clk_cnt < 100; clk_cnt++) {
 			/* Make clock for slave */
-				gpio_set_value(gpio_scl, 0);
+				gpiod_set_raw_value_cansleep(scl_desc, 0);
 				udelay(5);
-				gpio_set_value(gpio_scl, 1);
+				gpiod_set_raw_value_cansleep(scl_desc, 1);
 				udelay(5);
-				if (gpio_get_value(gpio_sda) == 1) {
+				if (gpiod_get_raw_value_cansleep(sda_desc) == 1) {
 					dev_err(i2c->dev, "SDA line is recovered.\n");
 					break;
 				}
@@ -507,10 +517,10 @@ static int exynos5_i2c_set_timing(struct exynos5_i2c *i2c, int mode)
 
 		if (i2c->tscl_l) {
 			utscl_l_hs = i2c->tscl_l;
-			utemp = readl(i2c->regs + HSI2C_TIMING_FS2) &
+			utemp = readl(i2c->regs + HSI2C_TIMING_HS2) &
 				~0x0000FF00;
 			writel(utemp | (utscl_l_hs << 8), i2c->regs +
-					HSI2C_TIMING_FS2);
+					HSI2C_TIMING_HS2);
 		}
 
 		utstart_hd_hs = (7 * ipclk / (1000 * 1000)) /
@@ -719,17 +729,28 @@ static irqreturn_t exynos5_i2c_irq(int irqno, void *dev_id)
 	 */
 	if (reg_val & HSI2C_INT_CHK_TRANS_STATE) {
 		trans_status = readl(i2c->regs + HSI2C_TRANS_STATUS);
-		dev_err(i2c->dev, "HSI2C Error Interrupt occurred(IS:0x%08x, TR:0x%08x) for %#x\n",
-			(unsigned int)reg_val, (unsigned int)trans_status, (i2c->msg->addr & 0x7f));
 
 		if (reg_val & HSI2C_INT_NODEV) {
-			dev_err(i2c->dev, "HSI2C NO ACK occurred for %#x\n",
+			/*
+			 * NO ACK is a normal I2C condition (for example, the
+			 * first transaction used to wake a hibernating device).
+			 * Clients see -ENXIO and handle it; keep it out of dmesg
+			 * error logs just like the mainline driver does.
+			 */
+			dev_dbg(i2c->dev,
+				"HSI2C NO ACK occurred(IS:0x%08x, TR:0x%08x) for %#x\n",
+				(unsigned int)reg_val, (unsigned int)trans_status,
 				(i2c->msg->addr & 0x7f));
 			if (i2c->nack_restart) {
 				if (reg_val & HSI2C_INT_TRANSFER_DONE)
 					exynos5_i2c_stop(i2c);
 				goto out;
 			}
+		} else {
+			dev_err(i2c->dev,
+				"HSI2C Error Interrupt occurred(IS:0x%08x, TR:0x%08x) for %#x\n",
+				(unsigned int)reg_val, (unsigned int)trans_status,
+				(i2c->msg->addr & 0x7f));
 		}
 
 		i2c->trans_done = -ENXIO;
@@ -765,7 +786,7 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 	int ret = 0;
 	int operation_mode = i2c->operation_mode;
 
-	i2c->msg = msgs;
+	WRITE_ONCE(i2c->msg, msgs);
 	i2c->msg_ptr = 0;
 	i2c->trans_done = 0;
 
@@ -847,7 +868,10 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 			HSI2C_INT_TRANSFER_DONE;
 		writel(i2c_int_en, i2c->regs + HSI2C_INT_ENABLE);
 
-		irq_set_affinity_hint(i2c->irq, cpumask_of(cpu));
+		if (i2c->last_cpu != (int)cpu) {
+			irq_set_affinity_hint(i2c->irq, cpumask_of(cpu));
+			i2c->last_cpu = cpu;
+		}
 		enable_irq(i2c->irq);
 	} else {
 		writel(HSI2C_INT_TRANSFER_DONE, i2c->regs + HSI2C_INT_ENABLE);
@@ -882,6 +906,7 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 			dump_i2c_register(i2c);
 			exynos5_i2c_reset(i2c);
 			dev_warn(i2c->dev, "rx timeout\n");
+			WRITE_ONCE(i2c->msg, NULL);
 			return ret;
 		}
 	} else if (msgs->flags & I2C_M_RD &&
@@ -913,7 +938,7 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 		disable_irq(i2c->irq);
 
 		if (i2c->trans_done < 0) {
-			dev_err(i2c->dev, "ack was not received at read\n");
+			dev_dbg(i2c->dev, "ack was not received at read\n");
 			ret = i2c->trans_done;
 			exynos5_i2c_reset(i2c);
 		}
@@ -923,6 +948,7 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 			exynos5_i2c_reset(i2c);
 			dev_warn(i2c->dev, "rx timeout\n");
 			ret = -EAGAIN;
+			WRITE_ONCE(i2c->msg, NULL);
 			return ret;
 		}
 	} else if (!(msgs->flags & I2C_M_RD) &&
@@ -956,6 +982,7 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 			dump_i2c_register(i2c);
 			exynos5_i2c_reset(i2c);
 			dev_warn(i2c->dev, "tx timeout\n");
+			WRITE_ONCE(i2c->msg, NULL);
 			return ret;
 		}
 	} else if (!(msgs->flags & I2C_M_RD) &&
@@ -969,14 +996,16 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 			dump_i2c_register(i2c);
 			exynos5_i2c_reset(i2c);
 			dev_warn(i2c->dev, "tx timeout\n");
+			WRITE_ONCE(i2c->msg, NULL);
 			return ret;
 		}
 
 		timeout = jiffies + timeout;
 		if (i2c->trans_done < 0) {
-			dev_err(i2c->dev, "ack was not received at write\n");
+			dev_dbg(i2c->dev, "ack was not received at write\n");
 			ret = i2c->trans_done;
 			exynos5_i2c_reset(i2c);
+			WRITE_ONCE(i2c->msg, NULL);
 			return ret;
 		}
 
@@ -1001,6 +1030,7 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 		ret = 0;
 	}
 
+	WRITE_ONCE(i2c->msg, NULL);
 	return ret;
 }
 
@@ -1119,7 +1149,7 @@ static u32 exynos5_i2c_func(struct i2c_adapter *adap)
 }
 
 static const struct i2c_algorithm exynos5_i2c_algorithm = {
-	.master_xfer		= exynos5_i2c_xfer,
+	.xfer			= exynos5_i2c_xfer,
 	.functionality		= exynos5_i2c_func,
 };
 
@@ -1138,6 +1168,9 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 	i2c = devm_kzalloc(&pdev->dev, sizeof(struct exynos5_i2c), GFP_KERNEL);
 	if (!i2c)
 		return -ENOMEM;
+
+	i2c->dev = &pdev->dev;
+	i2c->last_cpu = -1;
 
 	if (of_property_read_u32(np, "samsung,usi-offset", &i2c->usi_offset))
 		dev_warn(dev, "usi offset is not specified\n");
@@ -1237,18 +1270,14 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 	i2c->adap.retries = 2;
 	i2c->adap.class   = I2C_CLASS_HWMON;
 
-	i2c->dev = &pdev->dev;
 	i2c->clk = devm_clk_get(&pdev->dev, "gate_hsi2c_clk");
-	if (IS_ERR(i2c->clk)) {
-		dev_err(&pdev->dev, "cannot get clock\n");
-		return -ENOENT;
-	}
+	if (IS_ERR(i2c->clk))
+		return dev_err_probe(&pdev->dev, PTR_ERR(i2c->clk), "cannot get clock\n");
 
 	i2c->rate_clk = devm_clk_get(&pdev->dev, "ipclk_hsi2c");
-	if (IS_ERR(i2c->rate_clk)) {
-		dev_err(&pdev->dev, "cannot get rate clock\n");
-		return -ENOENT;
-	}
+	if (IS_ERR(i2c->rate_clk))
+		return dev_err_probe(&pdev->dev, PTR_ERR(i2c->rate_clk),
+				     "cannot get rate clock\n");
 
 	ret = clk_prepare(i2c->clk);
 	if (ret) {
@@ -1264,10 +1293,10 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 #endif
 
 	i2c->regs = devm_platform_ioremap_resource(pdev, 0);
-	if (!i2c->regs) {
+	if (IS_ERR(i2c->regs)) {
 		dev_err(&pdev->dev, "cannot map HS-I2C IO\n");
 		ret = PTR_ERR(i2c->regs);
-		goto err_clk1;
+		goto err_pm;
 	}
 
 	i2c->adap.dev.of_node = np;
@@ -1278,13 +1307,15 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, i2c);
 #ifdef CONFIG_PM
-	pm_runtime_get_sync(&pdev->dev);
+	ret = pm_runtime_resume_and_get(&pdev->dev);
+	if (ret < 0)
+		goto err_pm;
 #else
 	exynos_update_ip_idle_status(i2c->idle_ip_index, 0);
 	ret = clk_enable(i2c->clk);
 	if (ret) {
 		exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
-		return ret;
+		goto err_pm;
 	}
 #endif
 	exynos_usi_init(i2c);
@@ -1299,17 +1330,15 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 		if (i2c->irq <= 0) {
 			dev_err(&pdev->dev, "cannot find HS-I2C IRQ\n");
 			ret = -EINVAL;
-			goto err_clk1;
+			goto err_clk2;
 		}
 
 		ret = devm_request_irq(&pdev->dev, i2c->irq, exynos5_i2c_irq,
-				       0, dev_name(&pdev->dev), i2c);
-		disable_irq(i2c->irq);
-
+				       IRQF_NO_AUTOEN, dev_name(&pdev->dev), i2c);
 		if (ret != 0) {
 			dev_err(&pdev->dev, "cannot request HS-I2C IRQ %d\n",
 				i2c->irq);
-			goto err_clk1;
+			goto err_clk2;
 		}
 	}
 
@@ -1338,10 +1367,14 @@ static int exynos5_i2c_probe(struct platform_device *pdev)
 	pm_runtime_mark_last_busy(&pdev->dev);
 	pm_runtime_put_autosuspend(&pdev->dev);
 #else
-	clk_disable_unprepare(i2c->clk);
+	clk_disable(i2c->clk);
 	exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
 #endif
- err_clk1:
+ err_pm:
+#ifdef CONFIG_PM
+	pm_runtime_disable(&pdev->dev);
+#endif
+	clk_unprepare(i2c->clk);
 	return ret;
 }
 
@@ -1350,7 +1383,12 @@ static void exynos5_i2c_remove(struct platform_device *pdev)
 	struct exynos5_i2c *i2c = platform_get_drvdata(pdev);
 
 	i2c_del_adapter(&i2c->adap);
+	if (i2c->operation_mode == HSI2C_INTERRUPT && i2c->irq > 0)
+		irq_set_affinity_hint(i2c->irq, NULL);
 
+#ifdef CONFIG_PM
+	pm_runtime_disable(&pdev->dev);
+#endif
 	clk_unprepare(i2c->clk);
 }
 
@@ -1375,7 +1413,7 @@ static int exynos5_i2c_runtime_resume(struct device *dev)
 
 	exynos_update_ip_idle_status(i2c->idle_ip_index, 0);
 	ret = clk_enable(i2c->clk);
-	i2c->runtime_resumed = 1;
+	i2c->runtime_resumed = !ret;
 	if (ret) {
 		exynos_update_ip_idle_status(i2c->idle_ip_index, 1);
 		return ret;

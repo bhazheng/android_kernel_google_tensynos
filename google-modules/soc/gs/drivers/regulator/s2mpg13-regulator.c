@@ -57,6 +57,9 @@ static int s2m_set_mode(struct regulator_dev *rdev, unsigned int mode)
 	int enable_mask = rdev->desc->enable_mask;
 	int enable_shift = 0;
 
+	if (!enable_mask)
+		return -EINVAL;
+
 	while (1) {
 		if (enable_mask & 0x1)
 			break;
@@ -64,8 +67,10 @@ static int s2m_set_mode(struct regulator_dev *rdev, unsigned int mode)
 		enable_shift++;
 		enable_mask = enable_mask >> 1;
 
-		if (enable_shift > 7)
+		if (enable_shift > 7) {
 			dev_err(s2mpg13->dev, "[%d]: error caculating enable_shift!\n", id);
+			return -EINVAL;
+		}
 	};
 
 	val = (mode << enable_shift) & rdev->desc->enable_mask;
@@ -308,7 +313,7 @@ static int s2mpg13_pmic_dt_parse_pdata(struct s2mpg13_dev *iodev,
 	struct device_node *regulators_np __free(device_node) = NULL;
 	struct s2mpg13_regulator_data *rdata;
 	unsigned int i;
-	int ret, len;
+	int ret, len, num_regulators = 0;
 	u32 val;
 	const u32 *p;
 
@@ -355,7 +360,9 @@ static int s2mpg13_pmic_dt_parse_pdata(struct s2mpg13_dev *iodev,
 		 */
 		rdata->reg_node = of_node_get(reg_np);
 		rdata++;
+		num_regulators++;
 	}
+	pdata->num_regulators = num_regulators;
 
 	/* parse BUCK OCP Detection information */
 	of_property_read_u32(pmic_np, "buck_ocp_ctrl1", &pdata->buck_ocp_ctrl1);
@@ -598,6 +605,10 @@ int create_s2mpg13_pmic_sysfs(struct s2mpg13_pmic *s2mpg13)
 	s2mpg13->read_addr = 0;
 
 	s2mpg13_pmic = pmic_device_create(s2mpg13, "s2mpg13-pmic");
+	if (IS_ERR_OR_NULL(s2mpg13_pmic)) {
+		dev_err(s2mpg13->dev, "s2mpg13_sysfs: failed to create pmic device\n");
+		return s2mpg13_pmic ? PTR_ERR(s2mpg13_pmic) : -ENODEV;
+	}
 
 	err = device_create_file(s2mpg13_pmic, &dev_attr_s2mpg13_pmic_write);
 	if (err) {

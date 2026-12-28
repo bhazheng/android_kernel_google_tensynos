@@ -118,7 +118,7 @@ static LIST_HEAD(drvdata_list);
 
 #define S3C64XX_SPI_FBCLK_MSK			(3 << 0)
 
-#define FIFO_LVL_MASK(i) ((i)->port_conf->fifo_lvl_mask[i->port_id])
+#define FIFO_LVL_MASK(i) ((i)->fifo_lvl_mask)
 #define S3C64XX_SPI_ST_TX_DONE(v, i) (((v) & \
 				(1 << (i)->port_conf->tx_st_done)) ? 1 : 0)
 #define TX_FIFO_LVL(v, i) (((v) >> 6) & FIFO_LVL_MASK(i))
@@ -627,6 +627,23 @@ static void enable_datapath(struct s3c64xx_spi_driver_data *sdd,
 	writel(chcfg, regs + S3C64XX_SPI_CH_CFG);
 }
 
+static inline void enable_cs_gpio(struct s3c64xx_spi_driver_data *sdd,
+				  struct spi_device *spi)
+{
+	struct s3c64xx_spi_csinfo *cs = spi->controller_data;
+
+	if (sdd->tgl_spi && sdd->tgl_spi != spi) {
+		if (spi_get_csgpiod(sdd->tgl_spi, 0))
+			gpiod_set_value_cansleep(spi_get_csgpiod(sdd->tgl_spi, 0), 0);
+	}
+
+	if (spi_get_csgpiod(spi, 0)) {
+		gpiod_set_value_cansleep(spi_get_csgpiod(spi, 0), 1);
+		if (cs->cs_delay)
+			udelay(cs->cs_delay);
+	}
+}
+
 static inline void enable_cs(struct s3c64xx_spi_driver_data *sdd,
 			     struct spi_device *spi)
 {
@@ -636,8 +653,6 @@ static inline void enable_cs(struct s3c64xx_spi_driver_data *sdd,
 		if (sdd->tgl_spi != spi) { /* if last mssg on diff device */
 			/* Deselect the last toggled device */
 			cs = sdd->tgl_spi->controller_data;
-			if (spi_get_csgpiod(spi, 0))
-				gpiod_set_value(spi_get_csgpiod(spi, 0), 0);
 			/* Quiesce the signals */
 			writel(spi->mode & SPI_CS_HIGH ?
 				0 : S3C64XX_SPI_SLAVE_SIG_INACT,
@@ -647,11 +662,6 @@ static inline void enable_cs(struct s3c64xx_spi_driver_data *sdd,
 	}
 
 	cs = spi->controller_data;
-	if (spi_get_csgpiod(spi, 0)) {
-		gpiod_set_value(spi_get_csgpiod(spi, 0), 1);
-		if (cs->cs_delay)
-			udelay(cs->cs_delay);
-	}
 
 	if (cs->cs_mode == AUTO_CS_MODE) {
 		/* Set auto chip selection */
@@ -675,6 +685,8 @@ static int wait_for_xfer(struct s3c64xx_spi_driver_data *sdd,
 	int ms;
 
 	/* millisecs to xfer 'len' bytes @ 'cur_speed' */
+	if (!sdd->cur_speed)
+		return -EINVAL;
 	ms = xfer->len * 8 * 1000 / sdd->cur_speed;
 	ms = (ms * 10) + 30; /* some tolerance */
 	ms = max(ms, 100); /* minimum timeout */
@@ -688,6 +700,7 @@ static int wait_for_xfer(struct s3c64xx_spi_driver_data *sdd,
 		val = msecs_to_loops(ms);
 		do {
 			status = readl(regs + S3C64XX_SPI_STATUS);
+			cpu_relax();
 		} while (RX_FIFO_LVL(status, sdd) < xfer->len && --val);
 	}
 
@@ -753,7 +766,7 @@ static inline void disable_cs(struct s3c64xx_spi_driver_data *sdd,
 		sdd->tgl_spi = NULL;
 
 	if (spi_get_csgpiod(spi, 0))
-		gpiod_set_value(spi_get_csgpiod(spi, 0), 0);
+		gpiod_set_value_cansleep(spi_get_csgpiod(spi, 0), 0);
 
 	if (cs->cs_mode != AUTO_CS_MODE) {
 		/* Quiesce the signals */
@@ -964,6 +977,8 @@ static int s3c64xx_spi_transfer_one_message(struct spi_controller *host,
 
 	if (!host->running) {
 		dev_err(&spi->dev, "Controller is in suspend state.\n");
+		msg->status = -EACCES;
+		spi_finalize_current_message(host);
 		return -EACCES;
 	}
 
@@ -989,12 +1004,12 @@ static int s3c64xx_spi_transfer_one_message(struct spi_controller *host,
 		reinit_completion(&sdd->xfer_completion);
 
 		/* Only BPW and Speed may change across transfers */
-		bpw = xfer->bits_per_word;
+		bpw = xfer->bits_per_word ? xfer->bits_per_word : spi->bits_per_word;
 		speed = xfer->speed_hz ? xfer->speed_hz : spi->max_speed_hz;
 
-		if (xfer->len % (bpw / 8)) {
-			dev_err(&spi->dev, "Xfer length(%u) not a multiple of word size(%u)\n",
-				xfer->len, bpw / 8);
+		if (bpw < 8 || (xfer->len % (bpw / 8))) {
+			dev_err(&spi->dev, "Invalid bpw(%u) or xfer length(%u)\n",
+				bpw, xfer->len);
 			status = -EIO;
 			goto out;
 		}
@@ -1048,6 +1063,8 @@ try_transfer:
 				use_dma = 1;
 		}
 
+		enable_cs_gpio(sdd, spi);
+
 		spin_lock_irqsave(&sdd->lock, flags);
 
 		/* Pending only which is to be done */
@@ -1087,6 +1104,9 @@ try_transfer:
 					s3c64xx_spi_dma_stop(sdd, &sdd->rx_dma);
 				}
 			}
+
+			if (sci->dma_mode == DMA_MODE)
+				s3c64xx_spi_unmap_one_msg(sdd, msg, xfer);
 
 			s3c64xx_spi_dump_reg(sdd);
 			flush_fifo(sdd);
@@ -1266,7 +1286,7 @@ static int s3c64xx_spi_setup(struct spi_device *spi)
 		dev_err(&spi->dev, "setup: %dbits/wrd not supported!\n",
 			spi->bits_per_word);
 		err = -EINVAL;
-		goto setup_exit;
+		goto setup_exit_no_pm;
 	}
 
 #ifdef CONFIG_PM
@@ -1326,7 +1346,7 @@ static int s3c64xx_spi_setup(struct spi_device *spi)
 		 * b/181043058 for more details.
 		 */
 		if (spi_get_csgpiod(spi, 0))
-			gpiod_set_raw_value(spi_get_csgpiod(spi, 0), 0);
+			gpiod_set_raw_value_cansleep(spi_get_csgpiod(spi, 0), 0);
 	}
 
 #ifdef CONFIG_PM
@@ -1345,6 +1365,10 @@ static int s3c64xx_spi_setup(struct spi_device *spi)
 	return 0;
 
 setup_exit:
+#ifdef CONFIG_PM
+	pm_runtime_put_autosuspend(&sdd->pdev->dev);
+#endif
+setup_exit_no_pm:
 	/* setup() returns with device de-selected */
 	if (cs->cs_init_state) {
 		disable_cs(sdd, spi);
@@ -1355,7 +1379,7 @@ setup_exit:
 		 * b/181043058 for more details.
 		 */
 		if (spi_get_csgpiod(spi, 0))
-			gpiod_set_raw_value(spi_get_csgpiod(spi, 0), 0);
+			gpiod_set_raw_value_cansleep(spi_get_csgpiod(spi, 0), 0);
 	}
 
 	spi_set_ctldata(spi, NULL);
@@ -1555,7 +1579,6 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 	struct s3c64xx_spi_info *sci = dev_get_platdata(&pdev->dev);
 	struct spi_controller *host;
 	int ret, irq;
-	char clk_name[16];
 	int fifosize;
 
 	ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(36));
@@ -1641,12 +1664,18 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 		pdev->id = ret;
 		sdd->port_id = ret;
 	} else {
+		if (pdev->id < 0) {
+			dev_err(&pdev->dev, "invalid port id %d\n", pdev->id);
+			ret = -EINVAL;
+			goto err0;
+		}
 		sdd->port_id = pdev->id;
 	}
 
 	if (sdd->port_id >= MAX_SPI_PORTS) {
 		dev_err(&pdev->dev, "the port %d exceeded MAX_SPI_PORTS(%d)\n",
 			sdd->port_id, MAX_SPI_PORTS);
+		ret = -EINVAL;
 		goto err0;
 	}
 
@@ -1658,7 +1687,8 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 			if (!res) {
 				dev_err(&pdev->dev,
 					"Unable to get SPI tx dma resource\n");
-				return -ENXIO;
+				ret = -ENXIO;
+				goto err0;
 			}
 			sdd->tx_dma.dmach = res->start;
 
@@ -1666,7 +1696,8 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 			if (!res) {
 				dev_err(&pdev->dev,
 					"Unable to get SPI rx dma resource\n");
-				return -ENXIO;
+				ret = -ENXIO;
+				goto err0;
 			}
 			sdd->rx_dma.dmach = res->start;
 		}
@@ -1711,7 +1742,7 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 	sdd->src_clk = devm_clk_get(&pdev->dev, "ipclk_spi");
 	if (IS_ERR(sdd->src_clk)) {
 		dev_err(&pdev->dev,
-			"Unable to acquire clock '%s'\n", clk_name);
+			"Unable to acquire clock 'ipclk_spi'\n");
 		ret = PTR_ERR(sdd->src_clk);
 		goto err2;
 	}
@@ -1753,7 +1784,7 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 	}
 
 	if (clk_prepare_enable(sdd->src_clk)) {
-		dev_err(&pdev->dev, "Couldn't enable clock '%s'\n", clk_name);
+		dev_err(&pdev->dev, "Couldn't enable clock 'ipclk_spi'\n");
 		ret = -EBUSY;
 		goto err2;
 	}
@@ -1773,13 +1804,11 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "PORT %d fifosize is not specified\n",
 			sdd->port_id);
 		ret = -EINVAL;
-		goto err3;
+		goto err_pm_put;
 	} else {
-		sdd->port_conf->fifo_lvl_mask[sdd->port_id] =
-			(fifosize << 1) - 1;
+		sdd->fifo_lvl_mask = (fifosize << 1) - 1;
 		dev_info(&pdev->dev, "PORT %d fifo_lvl_mask = 0x%x\n",
-			 sdd->port_id,
-				sdd->port_conf->fifo_lvl_mask[sdd->port_id]);
+			 sdd->port_id, sdd->fifo_lvl_mask);
 	}
 
 	exynos_usi_init(sdd);
@@ -1795,7 +1824,7 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 	if (ret != 0) {
 		dev_err(&pdev->dev, "Failed to request IRQ %d: %d\n",
 			irq, ret);
-		goto err3;
+		goto err_pm_put;
 	}
 
 	if (sci->secure_mode != SECURE_MODE)
@@ -1810,9 +1839,10 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 	pm_runtime_put_sync(&pdev->dev);
 #endif
 
-	if (spi_register_controller(host)) {
-		dev_err(&pdev->dev, "cannot register SPI host\n");
-		ret = -EBUSY;
+	ret = spi_register_controller(host);
+	if (ret) {
+		if (ret != -EPROBE_DEFER)
+			dev_err(&pdev->dev, "cannot register SPI host (%d)\n", ret);
 		goto err3;
 	}
 
@@ -1841,6 +1871,10 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 
 	return 0;
 
+err_pm_put:
+#ifdef CONFIG_PM
+	pm_runtime_put_sync(&pdev->dev);
+#endif
 err3:
 #ifdef CONFIG_PM
 	pm_runtime_disable(&pdev->dev);
@@ -1862,6 +1896,10 @@ static void s3c64xx_spi_remove(struct platform_device *pdev)
 {
 	struct spi_controller *host = spi_controller_get(platform_get_drvdata(pdev));
 	struct s3c64xx_spi_driver_data *sdd = spi_controller_get_devdata(host);
+	struct s3c64xx_spi_info *sci = sdd->cntrlr_info;
+
+	device_remove_file(&pdev->dev, &dev_attr_spi_dbg);
+	list_del(&sci->node);
 
 #ifdef CONFIG_PM
 	pm_runtime_disable(&pdev->dev);
@@ -1871,9 +1909,15 @@ static void s3c64xx_spi_remove(struct platform_device *pdev)
 
 	writel(0, sdd->regs + S3C64XX_SPI_INT_EN);
 
+#ifdef CONFIG_PM
+	if (!pm_runtime_status_suspended(&pdev->dev)) {
+		clk_disable_unprepare(sdd->src_clk);
+		clk_disable_unprepare(sdd->clk);
+	}
+#else
 	clk_disable_unprepare(sdd->src_clk);
-
 	clk_disable_unprepare(sdd->clk);
+#endif
 
 #ifdef CONFIG_CPU_IDLE
 	exynos_update_ip_idle_status(sdd->idle_ip_index, 1);

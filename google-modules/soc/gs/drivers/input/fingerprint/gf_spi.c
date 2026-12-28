@@ -82,28 +82,36 @@ static struct gf_key_map maps[] = {
 #endif
 };
 
-static void gf_enable_irq(struct gf_dev *gf_dev)
+static int gf_enable_irq(struct gf_dev *gf_dev)
 {
-	if (gf_dev->irq_enabled) {
-		pr_warn("IRQ has been enabled.\n");
-		return;
-	}
+	int ret;
+
+	if (gf_dev->irq_enabled)
+		return 0;
+
+	ret = enable_irq_wake(gf_dev->irq);
+	if (ret)
+		return ret;
 
 	enable_irq(gf_dev->irq);
-	enable_irq_wake(gf_dev->irq);
 	gf_dev->irq_enabled = 1;
+	return 0;
 }
 
-static void gf_disable_irq(struct gf_dev *gf_dev)
+static int gf_disable_irq(struct gf_dev *gf_dev)
 {
-	if (!gf_dev->irq_enabled) {
-		pr_warn("IRQ has been disabled.\n");
-		return;
-	}
+	int ret;
+
+	if (!gf_dev->irq_enabled)
+		return 0;
+
+	ret = disable_irq_wake(gf_dev->irq);
+	if (ret)
+		return ret;
 
 	disable_irq(gf_dev->irq);
-	disable_irq_wake(gf_dev->irq);
 	gf_dev->irq_enabled = 0;
+	return 0;
 }
 
 #ifdef AP_CONTROL_CLK
@@ -339,14 +347,21 @@ static int irq_setup(struct gf_dev *gf_dev)
 		pr_err("failed to request IRQ:%d\n", gf_dev->irq);
 		return status;
 	}
+	status = enable_irq_wake(gf_dev->irq);
+	if (status) {
+		free_irq(gf_dev->irq, gf_dev);
+		return status;
+	}
 	gf_dev->irq_enabled = 1;
 
-	return status;
+	return 0;
 }
 
 static void irq_cleanup(struct gf_dev *gf_dev)
 {
-	gf_disable_irq(gf_dev);
+	if (gf_disable_irq(gf_dev))
+		pr_err("Failed to disable wake for IRQ %d\n", gf_dev->irq);
+	gf_dev->irq_enabled = 0;
 	free_irq(gf_dev->irq, gf_dev);
 }
 
@@ -419,12 +434,12 @@ static long gf_ioctl_handler(struct file *filp, unsigned int cmd, unsigned long 
 
 	case GF_IOC_DISABLE_IRQ:
 		pr_debug("%s GF_IOC_DISABEL_IRQ\n", __func__);
-		gf_disable_irq(gf_dev);
+		retval = gf_disable_irq(gf_dev);
 		break;
 
 	case GF_IOC_ENABLE_IRQ:
 		pr_debug("%s GF_IOC_ENABLE_IRQ\n", __func__);
-		gf_enable_irq(gf_dev);
+		retval = gf_enable_irq(gf_dev);
 		break;
 
 	case GF_IOC_RESET:
@@ -718,11 +733,17 @@ static int gf_probe(struct platform_device *pdev)
 	return status;
 
 error_hw:
+	wakeup_source_unregister(fp_wakeup_source);
 #ifdef AP_CONTROL_CLK
 gfspi_probe_clk_enable_failed:
 	gfspi_ioctl_clk_uninit(gf_dev);
 gfspi_probe_clk_init_failed:
 #endif
+	if (gf_dev->input) {
+		input_unregister_device(gf_dev->input);
+		gf_dev->input = NULL;
+	}
+	goto error_dev;
 
 error_input:
 	if (gf_dev->input != NULL)
@@ -744,7 +765,6 @@ static void gf_remove(struct platform_device *pdev)
 	wakeup_source_unregister(fp_wakeup_source);
 	if (gf_dev->input)
 		input_unregister_device(gf_dev->input);
-	input_free_device(gf_dev->input);
 
 	/* prevent new opens */
 	mutex_lock(&gf_spi_lock);

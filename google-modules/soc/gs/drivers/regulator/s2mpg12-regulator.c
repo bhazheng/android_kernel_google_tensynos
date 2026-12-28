@@ -57,6 +57,9 @@ static int s2m_set_mode(struct regulator_dev *rdev, unsigned int mode)
 	int enable_mask = rdev->desc->enable_mask;
 	int enable_shift = 0;
 
+	if (!enable_mask)
+		return -EINVAL;
+
 	while (1) {
 		if (enable_mask & 0x1)
 			break;
@@ -64,8 +67,10 @@ static int s2m_set_mode(struct regulator_dev *rdev, unsigned int mode)
 		enable_shift++;
 		enable_mask = enable_mask >> 1;
 
-		if (enable_shift > 7)
+		if (enable_shift > 7) {
 			dev_err(s2mpg12->dev, "[%d]: error caculating enable_shift!\n", id);
+			return -EINVAL;
+		}
 	};
 
 	val = (mode << enable_shift) & rdev->desc->enable_mask;
@@ -318,7 +323,7 @@ static int s2mpg12_pmic_dt_parse_pdata(struct s2mpg12_dev *iodev,
 	struct device_node *regulators_np __free(device_node) = NULL;
 	struct s2mpg12_regulator_data *rdata;
 	unsigned int i;
-	int ret, len;
+	int ret, len, num_regulators = 0;
 	u32 val;
 	const u32 *p;
 
@@ -365,7 +370,9 @@ static int s2mpg12_pmic_dt_parse_pdata(struct s2mpg12_dev *iodev,
 		 */
 		rdata->reg_node = of_node_get(reg_np);
 		rdata++;
+		num_regulators++;
 	}
+	pdata->num_regulators = num_regulators;
 
 	if (gpiod_count(iodev->dev, NULL) < 1) {
 		dev_err(iodev->dev, "could not find pmic gpios\n");
@@ -706,6 +713,10 @@ int create_s2mpg12_pmic_sysfs(struct s2mpg12_pmic *s2mpg12)
 	s2mpg12->read_addr = 0;
 
 	s2mpg12_pmic = pmic_device_create(s2mpg12, "s2mpg12-pmic");
+	if (IS_ERR_OR_NULL(s2mpg12_pmic)) {
+		dev_err(s2mpg12->dev, "s2mpg12_sysfs: failed to create pmic device\n");
+		return s2mpg12_pmic ? PTR_ERR(s2mpg12_pmic) : -ENODEV;
+	}
 
 	err = device_create_file(s2mpg12_pmic, &dev_attr_s2mpg12_pmic_write);
 	if (err) {
@@ -953,13 +964,25 @@ static int s2mpg12_pmic_probe(struct platform_device *pdev)
 				     sizeof(struct regulator_dev *) *
 					     S2MPG12_REGULATOR_MAX,
 				     GFP_KERNEL);
+	if (!s2mpg12->rdev) {
+		ret = -ENOMEM;
+		goto out_release_of_nodes;
+	}
 	s2mpg12->opmode =
 		devm_kzalloc(&pdev->dev,
 			     sizeof(unsigned int) * S2MPG12_REGULATOR_MAX,
 			     GFP_KERNEL);
+	if (!s2mpg12->opmode) {
+		ret = -ENOMEM;
+		goto out_release_of_nodes;
+	}
 	s2mpg12->buck_ocp_irq = devm_kzalloc(&pdev->dev,
 					     sizeof(int) * S2MPG12_BUCK_MAX,
 					     GFP_KERNEL);
+	if (!s2mpg12->buck_ocp_irq) {
+		ret = -ENOMEM;
+		goto out_release_of_nodes;
+	}
 
 	s2mpg12->iodev = iodev;
 	s2mpg12->i2c = iodev->pmic;

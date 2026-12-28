@@ -448,8 +448,8 @@ exynos_pinctrl_set_eint_wakeup_mask(struct samsung_pinctrl_drv_data *drvdata,
 				    struct exynos_irq_chip *irq_chip)
 {
 	if (!drvdata->retention_ctrl || !drvdata->retention_ctrl->priv) {
-		dev_warn(drvdata->dev,
-			 "No retention data configured bank with external wakeup interrupt. Wake-up mask will not be set.\n");
+		dev_warn_once(drvdata->dev,
+			      "No retention data configured bank with external wakeup interrupt. Wake-up mask will not be set.\n");
 		return;
 	}
 

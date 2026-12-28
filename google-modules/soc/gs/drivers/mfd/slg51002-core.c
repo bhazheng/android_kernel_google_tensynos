@@ -12,6 +12,7 @@
 #include <linux/module.h>
 #include <linux/mfd/core.h>
 #include <linux/mfd/slg51002.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/regmap.h>
@@ -355,12 +356,12 @@ static int slg51002_power_on(struct slg51002_dev *chip)
 		goto out;
 
 	if (gpio_is_valid(chip->chip_bb_pin)) {
-		gpio_set_value_cansleep(chip->chip_bb_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 1);
 		usleep_range(2000, 2020);
 	}
 
 	if (gpio_is_valid(chip->chip_buck_pin)) {
-		gpio_set_value_cansleep(chip->chip_buck_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 1);
 		usleep_range(2000, 2020);
 	}
 
@@ -370,7 +371,7 @@ static int slg51002_power_on(struct slg51002_dev *chip)
 	slg51002_config_tuning(chip);
 
 	if (gpio_is_valid(chip->chip_pu_pin)) {
-		gpio_set_value_cansleep(chip->chip_pu_pin, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 1);
 		usleep_range(1000, 1020);
 	}
 
@@ -423,17 +424,17 @@ static int slg51002_power_off(struct slg51002_dev *chip)
 
 	/* power off */
 	if (gpio_is_valid(chip->chip_pu_pin)) {
-		gpio_set_value_cansleep(chip->chip_pu_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_pu_pin), 0);
 		usleep_range(1000, 1020);
 	}
 
 	if (gpio_is_valid(chip->chip_buck_pin)) {
-		gpio_set_value_cansleep(chip->chip_buck_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_buck_pin), 0);
 		usleep_range(1000, 1020);
 	}
 
 	if (gpio_is_valid(chip->chip_bb_pin)) {
-		gpio_set_value_cansleep(chip->chip_bb_pin, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(chip->chip_bb_pin), 0);
 		usleep_range(1000, 1020);
 	}
 
@@ -455,7 +456,7 @@ static void slg51002_timeout_work(struct work_struct *work)
 
 static void slg51002_timer_trigger(struct timer_list *t)
 {
-	struct slg51002_dev *slg51002 = from_timer(slg51002, t, timer);
+	struct slg51002_dev *slg51002 = timer_container_of(slg51002, t, timer);
 	schedule_work(&slg51002->timeout_work);
 }
 
@@ -752,12 +753,15 @@ static int slg51002_i2c_probe(struct i2c_client *client)
 
 	slg51002->gpio_op_on_sw_test_mode = !(slg51002->chip_id == REVISION_AB);
 
-	return devm_mfd_add_devices(slg51002->dev, -1, slg51002_devs,
+	ret = devm_mfd_add_devices(slg51002->dev, -1, slg51002_devs,
 			ARRAY_SIZE(slg51002_devs), NULL, 0, NULL);
+	if (!ret)
+		return 0;
 
 out:
+	timer_shutdown_sync(&slg51002->timer);
+	cancel_work_sync(&slg51002->timeout_work);
 	mutex_destroy(&slg51002->pwr_lock);
-	del_timer_sync(&slg51002->timer);
 	return ret;
 }
 
@@ -768,8 +772,9 @@ static void slg51002_i2c_remove(struct i2c_client *client)
 	int ret = 0;
 
 	mfd_remove_devices(slg51002->dev);
+	timer_shutdown_sync(&slg51002->timer);
+	cancel_work_sync(&slg51002->timeout_work);
 	mutex_destroy(&slg51002->pwr_lock);
-	del_timer_sync(&slg51002->timer);
 
 	if (gpio_is_valid(slg51002->chip_pu_pin)) {
 		desc = gpio_to_desc(slg51002->chip_pu_pin);

@@ -22,10 +22,12 @@
 
 static void s2m_data_to_tm(u8 *data, struct rtc_time *tm)
 {
+	u8 wday = data[RTC_WEEKDAY] & 0x7f;
+
 	tm->tm_sec = data[RTC_SEC] & 0x7f;
 	tm->tm_min = data[RTC_MIN] & 0x7f;
 	tm->tm_hour = data[RTC_HOUR] & 0x1f;
-	tm->tm_wday = __fls(data[RTC_WEEKDAY] & 0x7f);
+	tm->tm_wday = wday ? __fls(wday) : 0;
 	tm->tm_mday = data[RTC_DATE] & 0x1f;
 	tm->tm_mon = (data[RTC_MONTH] & 0x0f) - 1;
 	tm->tm_year = (data[RTC_YEAR] & 0x7f) + 100;
@@ -106,7 +108,7 @@ static int s2m_rtc_update(struct s2m_rtc_info *info, enum S2M_RTC_OP op)
 		dev_err(info->dev, "fail to write update reg(%d,%u)\n",
 			ret, data);
 	else
-		usleep_range(1000, 1000);
+		usleep_range(1000, 1100);
 
 	return ret;
 }
@@ -647,6 +649,11 @@ static int s2m_rtc_probe(struct platform_device *pdev)
 	int irq_base;
 	int ret = 0;
 
+	if (!pdata) {
+		dev_err(&pdev->dev, "Platform data not supplied\n");
+		return -ENODEV;
+	}
+
 	info = devm_kzalloc(&pdev->dev, sizeof(struct s2m_rtc_info),
 			    GFP_KERNEL);
 
@@ -756,7 +763,7 @@ static void s2m_rtc_shutdown(struct platform_device *pdev)
 	struct s2mpg12_platform_data *pdata =
 		dev_get_platdata(info->iodev->dev);
 
-	if (info->wtsr_en || info->smpl_en || info->coldrst_en)
+	if (pdata && (info->wtsr_en || info->smpl_en || info->coldrst_en))
 		s2m_rtc_disable_wtsr_smpl(info, pdata);
 
 	if (system_state == SYSTEM_RESTART) {

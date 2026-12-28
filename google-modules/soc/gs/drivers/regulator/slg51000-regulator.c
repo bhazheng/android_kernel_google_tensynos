@@ -301,8 +301,9 @@ static void slg51000_work_func(struct work_struct *work)
 	for (i = 0; i < SLG51000_MAX_REGULATORS; i++) {
 		if (!(evt[i][R2] & SLG51000_IRQ_ILIM_FLAG_MASK) &&
 		    (evt[i][R0] & SLG51000_EVT_ILIM_FLAG_MASK)) {
-			regulator_notifier_call_chain(chip->rdev[i],
-					    REGULATOR_EVENT_OVER_CURRENT, NULL);
+			if (chip->rdev[i])
+				regulator_notifier_call_chain(chip->rdev[i],
+							      REGULATOR_EVENT_OVER_CURRENT, NULL);
 
 			if (evt[i][R1] & SLG51000_STA_ILIM_FLAG_MASK)
 				dev_warn(chip->dev,
@@ -314,7 +315,8 @@ static void slg51000_work_func(struct work_struct *work)
 	    (evt[SLG51000_SCTL_EVT][R0] & SLG51000_EVT_HIGH_TEMP_WARN_MASK)) {
 		for (i = 0; i < SLG51000_MAX_REGULATORS; i++) {
 			if (!(evt[i][R1] & SLG51000_STA_ILIM_FLAG_MASK) &&
-			    (evt[i][R1] & SLG51000_STA_VOUT_OK_FLAG_MASK)) {
+			    (evt[i][R1] & SLG51000_STA_VOUT_OK_FLAG_MASK) &&
+			    chip->rdev[i]) {
 				regulator_notifier_call_chain(chip->rdev[i],
 					       REGULATOR_EVENT_OVER_TEMP, NULL);
 			}
@@ -353,21 +355,21 @@ static int slg51000_regulator_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	if (chip->chip_irq) {
-		ret = devm_request_threaded_irq(
-			chip->dev, chip->chip_irq, NULL, slg51000_irq_handler,
-			(IRQF_TRIGGER_HIGH | IRQF_ONESHOT), "slg51000-irq",
-			chip);
-		if (ret != 0) {
-			dev_err(chip->dev, "Failed to request IRQ: %d\n",
-				chip->chip_irq);
-			return ret;
-		}
-	} else
-		dev_dbg(chip->dev, "No IRQ configured\n");
+	if (!chip->chip_irq)
+		return 0;
 
 	chip->slg51000_wq = create_workqueue("slg51000wq");
+	if (!chip->slg51000_wq)
+		return -ENOMEM;
 	INIT_WORK(&chip->slg51000_work, slg51000_work_func);
+
+	ret = request_threaded_irq(chip->chip_irq, NULL, slg51000_irq_handler,
+				   IRQF_TRIGGER_HIGH | IRQF_ONESHOT, "slg51000-irq", chip);
+	if (ret) {
+		destroy_workqueue(chip->slg51000_wq);
+		chip->slg51000_wq = NULL;
+		dev_err(chip->dev, "Failed to request IRQ %d: %d\n", chip->chip_irq, ret);
+	}
 
 	return ret;
 }
@@ -376,8 +378,12 @@ static void slg51000_regulator_remove(struct platform_device *pdev)
 {
 	struct slg51000_dev *chip = dev_get_drvdata(pdev->dev.parent);
 
-	flush_workqueue(chip->slg51000_wq);
+	if (!chip->slg51000_wq)
+		return;
+
+	free_irq(chip->chip_irq, chip);
 	destroy_workqueue(chip->slg51000_wq);
+	chip->slg51000_wq = NULL;
 }
 
 static const struct platform_device_id slg51000_regulator_id[] = {
