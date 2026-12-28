@@ -68,15 +68,22 @@ static int gpu_pixel_kctx_init(struct kbase_context *kctx)
 	err = gpu_dvfs_kctx_init(kctx);
 	if (err) {
 		dev_err(kbdev->dev, "pixel: DVFS kctx init failed\n");
-		goto done;
+		goto free_data;
 	}
 
 	err = gpu_slc_kctx_init(kctx);
 	if (err) {
 		dev_err(kbdev->dev, "pixel: SLC kctx init failed\n");
-		goto done;
+		goto term_dvfs;
 	}
 
+	return 0;
+
+term_dvfs:
+	gpu_dvfs_kctx_term(kctx);
+free_data:
+	kfree(kctx->platform_data);
+	kctx->platform_data = NULL;
 done:
 	return err;
 }

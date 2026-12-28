@@ -231,8 +231,10 @@ __attribute__((format(__printf__, 2, 3))) void kbasep_print(struct kbasep_printe
 		goto exit;
 	}
 
-	if (WARN_ON_ONCE(!kbasep_printer_validate(kbpr)))
+	if (WARN_ON_ONCE(!kbasep_printer_validate(kbpr))) {
 		pr_warn("%s", buffer);
+		goto exit;
+	}
 
 	if (kbpr->type == KBASEP_PRINT_TYPE_SEQ_FILE)
 		seq_printf(kbpr->file, "%s", buffer);

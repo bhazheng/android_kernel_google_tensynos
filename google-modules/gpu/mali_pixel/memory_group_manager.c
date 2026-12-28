@@ -419,16 +419,17 @@ static void update_size(struct memory_group_manager_device *mgm_dev, unsigned in
 	atomic_t* size = get_size_counter(mgm_dev, group_id, order);
 
 	if (alloc) {
+		s64 total;
+
 		atomic_inc(size);
-		atomic64_add(1 << order, &total_gpu_pages);
+		total = atomic64_add_return(1LL << order, &total_gpu_pages);
+		if (total >= (4LL << (30 - PAGE_SHIFT)) &&
+		    __ratelimit(&gpu_alloc_rs))
+			pr_warn("total_gpu_pages %lld\n", total);
 	} else {
 		WARN_ON(atomic_dec_return(size) < 0);
-		atomic64_sub(1 << order, &total_gpu_pages);
+		atomic64_sub(1LL << order, &total_gpu_pages);
 	}
-
-	if (atomic64_read(&total_gpu_pages) >= (4 << (30 - PAGE_SHIFT)) &&
-			  __ratelimit(&gpu_alloc_rs))
-		pr_warn("total_gpu_pages %lld\n", atomic64_read(&total_gpu_pages));
 }
 
 static struct page *mgm_alloc_page(

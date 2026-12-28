@@ -222,7 +222,7 @@ void slc_dec_refcount(struct slc_data *data)
 	if (pixel_atomic_dec_and_lock_irqsave(&pt->refcount, &pt->lock, &flags)) {
 
 		/* Lazily disable the partition if it's no longer required */
-		if (!partition_required(pt))
+		if (!partition_required(pt) && pt->enabled)
 			queue_disable_worker(data);
 
 		spin_unlock_irqrestore(&pt->lock, flags);
@@ -245,7 +245,7 @@ void slc_update_signal(struct slc_data *data, u64 signal)
 	if (partition_required(pt))
 		/* Enable the partition immediately if it's required */
 		enable_partition(data, pt);
-	else
+	else if (pt->enabled)
 		/* Lazily disable the partition if it's no longer required */
 		queue_disable_worker(data);
 
@@ -262,7 +262,7 @@ void slc_pin(struct slc_data *data, bool pin)
 	pt->pinned = pin;
 	if (pin)
 		enable_partition(data, pt);
-	else if (!partition_required(pt))
+	else if (!partition_required(pt) && pt->enabled)
 		queue_disable_worker(data);
 
 	spin_unlock_irqrestore(&pt->lock, flags);
@@ -292,6 +292,8 @@ static int init_partition(struct slc_data *data, struct slc_partition *pt, u32 i
 	pbha = pt_pbha(data->dev->of_node, index);
 	if (pbha == PT_PBHA_INVALID) {
 		dev_err(data->dev, "failed to get PBHA for pt: %d\n", index);
+		pt_client_disable(data->pt_handle, index);
+		pt_client_free(data->pt_handle, index);
 		goto err_exit;
 	}
 
@@ -367,13 +369,14 @@ int slc_init_data(struct slc_data *data, struct device* dev)
 		/* Obtain a handle to the ACPM provided GPU partition signal */
 		if ((ret = acpm_ipc_get_buffer("GPU_SIGNAL", &data->signal, &size))) {
 			dev_err(data->dev, "failed to retrieve SLC GPU signal: %d", ret);
-			goto err_exit;
+			goto pt_init_err_exit;
 		}
 
 		/* Validate the signal buffer size */
 		if (size != sizeof(u64)) {
 			dev_err(data->dev, "SLC GPU signal size incorrect: %d", size);
-			goto err_exit;
+			ret = -EINVAL;
+			goto pt_init_err_exit;
 		}
 	}
 

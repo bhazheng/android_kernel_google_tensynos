@@ -99,16 +99,14 @@ static enum kbase_large_page_state large_page_conf =
 
 static int set_large_page_conf(const char *val, const struct kernel_param *kp)
 {
-	char *user_input = strstrip((char *)val);
-
 	if (!IS_ENABLED(CONFIG_LARGE_PAGE_SUPPORT))
 		return 0;
 
-	if (!strcmp(user_input, "auto"))
+	if (sysfs_streq(val, "auto"))
 		large_page_conf = LARGE_PAGE_AUTO;
-	else if (!strcmp(user_input, "on"))
+	else if (sysfs_streq(val, "on"))
 		large_page_conf = LARGE_PAGE_ON;
-	else if (!strcmp(user_input, "off"))
+	else if (sysfs_streq(val, "off"))
 		large_page_conf = LARGE_PAGE_OFF;
 
 	return 0;
@@ -430,8 +428,9 @@ int kbase_gpu_mmap(struct kbase_context *kctx, struct kbase_va_region *reg, u64 
 			case KBASE_USER_BUF_STATE_EMPTY: {
 				if (reg->flags & KBASE_REG_SHARE_BOTH) {
 					err = kbase_user_buf_from_empty_to_gpu_mapped(kctx, reg);
-					reg->gpu_alloc->imported.user_buf
-						.current_mapping_usage_count++;
+					if (!err)
+						reg->gpu_alloc->imported.user_buf
+							.current_mapping_usage_count++;
 				}
 				break;
 			}
@@ -731,8 +730,8 @@ void kbase_sync_single(struct kbase_context *kctx, struct tagged_addr t_cpu_pa,
 			dma_sync_single_for_device(kctx->kbdev->dev, dma_addr, size,
 						   DMA_BIDIRECTIONAL);
 	} else {
-		void *src = NULL;
-		void *dst = NULL;
+		unsigned char *cpu_map = NULL;
+		unsigned char *gpu_map = NULL;
 		struct page *gpu_page;
 		dma_addr_t dma_addr;
 
@@ -743,18 +742,21 @@ void kbase_sync_single(struct kbase_context *kctx, struct tagged_addr t_cpu_pa,
 		dma_addr = kbase_dma_addr_from_tagged(t_gpu_pa) + (dma_addr_t)offset;
 
 		if (sync_fn == KBASE_SYNC_TO_DEVICE) {
-			src = ((unsigned char *)kbase_kmap(cpu_page)) + offset;
-			dst = ((unsigned char *)kbase_kmap(gpu_page)) + offset;
+			cpu_map = kbase_kmap(cpu_page);
+			gpu_map = kbase_kmap(gpu_page);
+			memcpy(gpu_map + offset, cpu_map + offset, size);
 		} else if (sync_fn == KBASE_SYNC_TO_CPU) {
 			dma_sync_single_for_cpu(kctx->kbdev->dev, dma_addr, size,
 						DMA_BIDIRECTIONAL);
-			src = ((unsigned char *)kbase_kmap(gpu_page)) + offset;
-			dst = ((unsigned char *)kbase_kmap(cpu_page)) + offset;
+			gpu_map = kbase_kmap(gpu_page);
+			cpu_map = kbase_kmap(cpu_page);
+			memcpy(cpu_map + offset, gpu_map + offset, size);
 		}
 
-		memcpy(dst, src, size);
-		kbase_kunmap(gpu_page, src);
-		kbase_kunmap(cpu_page, dst);
+		if (gpu_map)
+			kbase_kunmap(gpu_page, gpu_map);
+		if (cpu_map)
+			kbase_kunmap(cpu_page, cpu_map);
 		if (sync_fn == KBASE_SYNC_TO_DEVICE)
 			dma_sync_single_for_device(kctx->kbdev->dev, dma_addr, size,
 						   DMA_BIDIRECTIONAL);

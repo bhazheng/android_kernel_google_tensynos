@@ -807,6 +807,12 @@ int gpu_pm_init(struct kbase_device *kbdev)
 		goto error;
 	}
 
+	if (!pc->pm.firmware_idle_hysteresis_gpu_sleep_scaler) {
+		dev_err(kbdev->dev, "firmware_idle_hysteresis_gpu_sleep_scaler must be > 0\n");
+		ret = -EINVAL;
+		goto error;
+	}
+
 	if (of_property_read_u32(np, "cores_suspend_hysteresis_time_ms",
 				&pc->pm.cores_suspend_hysteresis_time_ms)) {
 		dev_err(kbdev->dev, "cores_suspend_hysteresis_time_ms not set in DT\n");

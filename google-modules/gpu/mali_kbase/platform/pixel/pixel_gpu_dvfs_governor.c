@@ -145,21 +145,26 @@ gpu_dvfs_governor_quickstep_use_mcu_util(struct kbase_device *kbdev,
 	int mcu_scale_num = pc->dvfs.tunable.mcu_down_util_scale_num;
 	int mcu_scale_den = pc->dvfs.tunable.mcu_down_util_scale_den;
 
+	if (!mcu_scale_den)
+		mcu_scale_den = 1;
+
 	lockdep_assert_held(&pc->dvfs.lock);
 
 	if ((level > level_max) && (util > tbl[level].util_max ||
 				    mcu_util > tbl[level].mcu_util_max)) {
 		/* We need to clock up. */
-		if (level >= step_up &&
+		if (step_up > 0 && (level - level_max) >= step_up &&
 		    ((util > (100 + tbl[level].util_max) / 2) ||
-		     mcu_util > (mcu_scale_num *
-				 (tbl[level].mcu_util_max / mcu_scale_den)))) {
+		     mcu_util > (mcu_scale_num * tbl[level].mcu_util_max) /
+				    mcu_scale_den)) {
+			int next_level = max(level - step_up, level_max);
+
 			dev_dbg(kbdev->dev,
 				"DVFS +%d: %d -> %d (util: %d / %d | mcu: %d / %d)\n",
-				step_up, level, level - step_up, util,
+				level - next_level, level, next_level, util,
 				tbl[level].util_max, mcu_util,
 				tbl[level].mcu_util_max);
-			level -= step_up;
+			level = next_level;
 			pc->dvfs.governor.delay = tbl[level].hysteresis / 2;
 		} else {
 			dev_dbg(kbdev->dev,
@@ -317,10 +322,13 @@ static int gpu_dvfs_governor_quickstep(struct kbase_device *kbdev,
 
 	if ((level > level_max) && (util > tbl[level].util_max)) {
 		/* We need to clock up. */
-		if (level >= step_up && (util > (100 + tbl[level].util_max) / 2)) {
+		if (step_up > 0 && (level - level_max) >= step_up &&
+		    (util > (100 + tbl[level].util_max) / 2)) {
+			int next_level = max(level - step_up, level_max);
+
 			dev_dbg(kbdev->dev, "DVFS +%d: %d -> %d (u: %d / %d)\n",
-				step_up, level, level - step_up, util, tbl[level].util_max);
-			level -= step_up;
+				level - next_level, level, next_level, util, tbl[level].util_max);
+			level = next_level;
 			pc->dvfs.governor.delay = tbl[level].hysteresis / 2;
 		} else {
 			dev_dbg(kbdev->dev, "DVFS +1: %d -> %d (u: %d / %d)\n",

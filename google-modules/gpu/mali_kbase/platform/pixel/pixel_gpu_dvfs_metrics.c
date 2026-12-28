@@ -7,6 +7,7 @@
 
 /* Linux includes */
 #ifdef CONFIG_OF
+#include <linux/cred.h>
 #include <linux/of.h>
 #endif
 #include <linux/clk.h>
@@ -181,7 +182,8 @@ void gpu_dvfs_metrics_update(struct kbase_device *kbdev, int old_level, int new_
 				 */
 				pc->dvfs.table[new_level].metrics.entry_count++;
 				pc->dvfs.table[new_level].metrics.time_last_entry = curr;
-				gpu_dvfs_metrics_transtab_entry(pc, old_level, new_level)++;
+				if (old_level != new_level)
+					gpu_dvfs_metrics_transtab_entry(pc, old_level, new_level)++;
 			}
 		}
 
@@ -190,7 +192,8 @@ void gpu_dvfs_metrics_update(struct kbase_device *kbdev, int old_level, int new_
 
 	pc->dvfs.metrics.last_power_state = power_state;
 	pc->dvfs.metrics.last_time = curr;
-	pc->dvfs.metrics.last_level = new_level;
+	if (power_state)
+		pc->dvfs.metrics.last_level = new_level;
 	spin_unlock_irqrestore(&pc->dvfs.metrics.lock, flags);
 
 	gpu_dvfs_metrics_trace_clock(kbdev, old_level, new_level, power_state);
@@ -226,6 +229,7 @@ static struct gpu_dvfs_metrics_uid_stats *gpu_dvfs_create_uid_stats(struct pixel
 	ret->gpu_active_ns_last = 0;
 	ret->timestamp_ns_last = ktime_get_ns();
 
+	atomic_set(&ret->active_kctx_count, 0);
 	ret->uid = uid;
 
 	return ret;
@@ -266,8 +270,6 @@ int gpu_dvfs_kctx_init(struct kbase_context *kctx)
 	struct kbase_device *kbdev = kctx->kbdev;
 	struct pixel_context *pc = kbdev->platform_context;
 	struct pixel_platform_data *pd = kctx->platform_data;
-	struct task_struct *task;
-	struct pid *pid;
 	kuid_t uid;
 	u8 uid_hash;
 	unsigned long flags;
@@ -275,12 +277,8 @@ int gpu_dvfs_kctx_init(struct kbase_context *kctx)
 	struct gpu_dvfs_metrics_uid_stats *stats = NULL;
 	int ret = 0;
 
-	/* Get UID from task_struct */
-	pid = find_get_pid(kctx->kprcs->tgid);
-	task = get_pid_task(pid, PIDTYPE_TGID);
-	uid = task->cred->uid;
-	put_task_struct(task);
-	put_pid(pid);
+	/* Context creation runs in the process that owns the GPU context. */
+	uid = task_uid(current->group_leader);
 	uid_hash = gpu_dvfs_hash_uid_stats(__kuid_val(uid));
 
 	mutex_lock(&kbdev->kctx_list_lock);
@@ -316,7 +314,7 @@ int gpu_dvfs_kctx_init(struct kbase_context *kctx)
 		spin_unlock_irqrestore(&pc->dvfs.metrics.lock, flags);
 	}
 
-	stats->active_kctx_count++;
+	atomic_inc(&stats->active_kctx_count);
 
 	/* Store a direct link in the kctx */
 	pd->stats = stats;
@@ -336,15 +334,10 @@ done:
  */
 void gpu_dvfs_kctx_term(struct kbase_context *kctx)
 {
-	struct kbase_device *kbdev = kctx->kbdev;
 	struct pixel_platform_data *pd = kctx->platform_data;
 	struct gpu_dvfs_metrics_uid_stats *stats = pd->stats;
-	unsigned long flags;
 
-	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
-	stats->active_kctx_count--;
-	WARN_ON(stats->active_kctx_count < 0);
-	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
+	WARN_ON(atomic_dec_return(&stats->active_kctx_count) < 0);
 }
 
 int gpu_dvfs_metrics_init(struct kbase_device *kbdev)
@@ -357,11 +350,14 @@ int gpu_dvfs_metrics_init(struct kbase_device *kbdev)
 
 	pc->dvfs.metrics.last_time = ktime_get_ns();
 	pc->dvfs.metrics.last_power_state = gpu_pm_get_power_state(kbdev);
+	pc->dvfs.metrics.last_level = pc->dvfs.level;
 
 	pc->dvfs.metrics.transtab = kzalloc(sizeof(int) * gpu_dvfs_metrics_transtab_size(pc),
 		GFP_KERNEL);
-	if (pc->dvfs.metrics.transtab == NULL)
+	if (pc->dvfs.metrics.transtab == NULL) {
+		mutex_unlock(&pc->dvfs.lock);
 		return -ENOMEM;
+	}
 
 	pc->dvfs.table[pc->dvfs.level].metrics.entry_count++;
 	pc->dvfs.table[pc->dvfs.level].metrics.time_last_entry =

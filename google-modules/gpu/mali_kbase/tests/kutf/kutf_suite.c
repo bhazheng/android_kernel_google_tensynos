@@ -1186,6 +1186,7 @@ static void __exit exit_kutf_core(void)
 }
 #endif /* CONFIG_DEBUG_FS */
 
+MODULE_DESCRIPTION("Arm Mali kernel unit test framework");
 MODULE_LICENSE("GPL");
 
 module_init(init_kutf_core);

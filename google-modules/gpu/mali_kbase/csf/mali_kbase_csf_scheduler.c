@@ -3175,13 +3175,15 @@ static void program_csg_slot(struct kbase_queue_group *group, s8 slot, u8 prio)
 	unsigned long flags, fw_io_flags;
 	u64 normal_suspend_buf;
 	u64 protm_suspend_buf;
-	struct kbase_csf_csg_slot *csg_slot = &kbdev->csf.scheduler.csg_slots[slot];
+	struct kbase_csf_csg_slot *csg_slot;
 	struct kbase_csf_fw_io *fw_io = &kbdev->csf.fw_io;
 
 	lockdep_assert_held(&kbdev->csf.scheduler.lock);
 
-	if (WARN_ON(slot < 0) && WARN_ON((u32)slot >= global_iface->group_num))
+	if (WARN_ON(slot < 0 || (u32)slot >= global_iface->group_num))
 		return;
+
+	csg_slot = &kbdev->csf.scheduler.csg_slots[slot];
 
 	WARN_ON(atomic_read(&csg_slot->state) != CSG_SLOT_READY);
 
@@ -6721,8 +6723,10 @@ int kbase_csf_scheduler_group_copy_suspend_buf(struct kbase_queue_group *group,
 
 	if (on_slot) {
 		DECLARE_BITMAP(slot_mask, BASEP_QUEUE_GROUP_MAX) = { 0 };
+		int slot = kbase_csf_scheduler_group_get_slot(group);
 
-		set_bit(kbase_csf_scheduler_group_get_slot(group), slot_mask);
+		if (slot >= 0)
+			set_bit(slot, slot_mask);
 
 		if (!WARN_ON(scheduler->state == SCHED_SUSPENDED))
 			suspend_queue_group(group);
@@ -7418,7 +7422,8 @@ static int kbase_csf_scheduler_kthread(void *data)
 	while (scheduler->kthread_running) {
 		if (wait_for_completion_interruptible(&scheduler->kthread_signal) != 0)
 			continue;
-		reinit_completion(&scheduler->kthread_signal);
+		while (try_wait_for_completion(&scheduler->kthread_signal))
+			;
 
 		/*
 		 * The order in which these requests are handled is based on
@@ -7469,8 +7474,12 @@ static int kbase_csf_scheduler_kthread(void *data)
 	}
 
 	/* Wait for the other thread, that signaled the exit, to call kthread_stop() */
-	while (!kthread_should_stop())
-		;
+	while (!kthread_should_stop()) {
+		set_current_state(TASK_INTERRUPTIBLE);
+		if (!kthread_should_stop())
+			schedule();
+		__set_current_state(TASK_RUNNING);
+	}
 
 	return 0;
 }
@@ -7514,7 +7523,8 @@ static int kbase_csf_scheduler_kcpuq_kthread(void *data)
 	while (scheduler->kcpuq_kthread_running) {
 		if (wait_for_completion_interruptible(&scheduler->kcpuq_kthread_signal) != 0)
 			continue;
-		reinit_completion(&scheduler->kcpuq_kthread_signal);
+		while (try_wait_for_completion(&scheduler->kcpuq_kthread_signal))
+			;
 
 		handle_pending_kcpuq_commands(scheduler);
 
@@ -7522,8 +7532,12 @@ static int kbase_csf_scheduler_kcpuq_kthread(void *data)
 	}
 
 	/* Wait for the other thread, that signaled the exit, to call kthread_stop() */
-	while (!kthread_should_stop())
-		;
+	while (!kthread_should_stop()) {
+		set_current_state(TASK_INTERRUPTIBLE);
+		if (!kthread_should_stop())
+			schedule();
+		__set_current_state(TASK_RUNNING);
+	}
 
 	return 0;
 }
@@ -7706,6 +7720,8 @@ static void kbase_csf_scheduler_pages_defer_ctrl_term(struct kbase_device *kbdev
 {
 	struct kbase_csf_protm_mem_pages_defer_ctrl *pages_defer_ctrl =
 		&kbdev->csf.scheduler.pages_defer_ctrl;
+	struct workqueue_struct *wq;
+	unsigned long irq_flags;
 
 	WARN_ONCE(atomic_read(&pages_defer_ctrl->protm_event_id) & CSF_SCHED_PROTM_EVENT_FLAGS_MASK,
 		  "Protm_event_id has pending active flags!, event_id: 0x%x",
@@ -7725,15 +7741,16 @@ static void kbase_csf_scheduler_pages_defer_ctrl_term(struct kbase_device *kbdev
 			/* Closing down, mock completion to release pools */
 			kbase_csf_scheduler_complete_protm_event(kbdev);
 			kbase_csf_scheduler_spin_unlock(kbdev, flags);
-			kbase_csf_scheduler_protm_pages_defer_work_op(kbdev);
 		}
 	}
 
-	if (pages_defer_ctrl->mem_pools_op_workq) {
-		flush_workqueue(pages_defer_ctrl->mem_pools_op_workq);
-		destroy_workqueue(pages_defer_ctrl->mem_pools_op_workq);
-		pages_defer_ctrl->mem_pools_op_workq = NULL;
-	}
+	/* The completion path queues work under the scheduler interrupt lock. */
+	kbase_csf_scheduler_spin_lock(kbdev, &irq_flags);
+	wq = pages_defer_ctrl->mem_pools_op_workq;
+	pages_defer_ctrl->mem_pools_op_workq = NULL;
+	kbase_csf_scheduler_spin_unlock(kbdev, irq_flags);
+	if (wq)
+		destroy_workqueue(wq);
 }
 
 static int kbase_csf_scheduler_pages_defer_ctrl_init(struct kbase_device *kbdev)
@@ -8011,8 +8028,7 @@ int kbase_csf_scheduler_init(struct kbase_device *kbdev)
 #endif /* !CONFIG_MALI_NO_MALI */
 
 	spin_lock_init(&scheduler->gpu_metrics_lock);
-	hrtimer_init(&scheduler->gpu_metrics_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL_SOFT);
-	scheduler->gpu_metrics_timer.function = gpu_metrics_timer_callback;
+	hrtimer_setup(&scheduler->gpu_metrics_timer, gpu_metrics_timer_callback, CLOCK_MONOTONIC, HRTIMER_MODE_REL_SOFT);
 #endif /* CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD */
 
 	atomic_set(&scheduler->gpu_idle_timer_enabled, false);
@@ -8051,8 +8067,7 @@ int kbase_csf_scheduler_early_init(struct kbase_device *kbdev)
 	KBASE_KTRACE_ADD(kbdev, SCHED_SUSPENDED, NULL, scheduler->state);
 	scheduler->csg_scheduling_period_ms = CSF_SCHEDULER_TIME_TICK_MS;
 	scheduler_doorbell_init(kbdev);
-	hrtimer_init(&scheduler->tick_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	scheduler->tick_timer.function = tick_timer_callback;
+	hrtimer_setup(&scheduler->tick_timer, tick_timer_callback, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
 	atomic_set(&scheduler->pending_sync_update_works, false);
 	spin_lock_init(&scheduler->sync_update_work_ctxs_lock);

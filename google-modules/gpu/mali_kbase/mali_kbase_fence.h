@@ -82,6 +82,7 @@ struct kbase_kcpu_dma_fence_meta {
 	struct kbase_device *kbdev;
 	u32 kctx_id;
 	char timeline_name[MAX_TIMELINE_NAME];
+	struct rcu_head rcu;
 };
 
 /**
@@ -135,7 +136,7 @@ struct dma_fence *kbase_fence_out_new(struct kbase_jd_atom *katom);
 
 static inline struct kbase_kcpu_dma_fence *kbase_kcpu_dma_fence_get(struct dma_fence *fence)
 {
-	if (fence->ops == &kbase_fence_ops)
+	if (rcu_access_pointer(fence->ops) == &kbase_fence_ops)
 		return (struct kbase_kcpu_dma_fence *)fence;
 
 	return NULL;
@@ -145,7 +146,7 @@ static inline void kbase_kcpu_dma_fence_meta_put(struct kbase_kcpu_dma_fence_met
 {
 	if (kbase_refcount_dec_and_test(&metadata->refcount)) {
 		atomic_dec(&metadata->kbdev->live_fence_metadata);
-		kfree(metadata);
+		kfree_rcu(metadata, rcu);
 	}
 }
 

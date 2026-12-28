@@ -921,4 +921,5 @@ static void __exit mali_kutf_clk_rate_trace_test_module_exit(void)
 module_init(mali_kutf_clk_rate_trace_test_module_init);
 module_exit(mali_kutf_clk_rate_trace_test_module_exit);
 
+MODULE_DESCRIPTION("Arm Mali clock rate trace test portal");
 MODULE_LICENSE("GPL");

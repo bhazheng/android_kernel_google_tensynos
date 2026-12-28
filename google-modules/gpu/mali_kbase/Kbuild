@@ -26,10 +26,10 @@ ifeq ($(shell expr $(VERSION) \>= 6), 1)
         ifeq ($(shell expr $(PATCHLEVEL) \< 13), 1)
             src:=$(if $(patsubst /%,,$(src)),$(src),$(src))
         else
-            src:=$(if $(patsubst /%,,$(src)),$(realpath $(srcroot))/$(src),$(src))
+            src:=$(if $(patsubst /%,,$(src)),$(abspath $(src)),$(src))
         endif
     else
-        src:=$(if $(patsubst /%,,$(src)),$(realpath $(srcroot))/$(src),$(src))
+        src:=$(if $(patsubst /%,,$(src)),$(abspath $(src)),$(src))
     endif
 else
     src:=$(if $(patsubst /%,,$(src)),$(src),$(src))

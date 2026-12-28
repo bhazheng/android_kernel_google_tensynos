@@ -30,7 +30,6 @@ static void sscd_release(struct device *dev)
 
 static struct sscd_platform_data sscd_pdata;
 const static struct platform_device sscd_dev_init = { .name = "mali",
-						      .driver_override = SSCD_NAME,
 						      .id = -1,
 						      .dev = {
 							      .platform_data = &sscd_pdata,
@@ -475,7 +474,7 @@ static void get_and_init_fw_core_dump(struct kbase_device *kbdev, struct sscd_se
 
 	fw_core_dump = (struct pixel_fw_core_dump *) seg->addr;
 
-	strncpy(fw_core_dump->magic, "fwcd", 4);
+	strtomem(fw_core_dump->magic, "fwcd");
 	memcpy(fw_core_dump->git_sha, fw_git_sha, BUILD_INFO_GIT_SHA_LEN);
 
 	// Dumping ELF header
@@ -722,8 +721,16 @@ int gpu_sscd_fw_log_init(struct kbase_device *kbdev, u32 level)
  */
 int gpu_sscd_init(struct kbase_device *kbdev)
 {
+	int ret;
+
 	sscd_dev = sscd_dev_init;
-	return platform_device_register(&sscd_dev);
+	device_initialize(&sscd_dev.dev);
+	ret = device_set_driver_override(&sscd_dev.dev, SSCD_NAME);
+	if (!ret)
+		ret = platform_device_add(&sscd_dev);
+	if (ret)
+		put_device(&sscd_dev.dev);
+	return ret;
 }
 
 /**

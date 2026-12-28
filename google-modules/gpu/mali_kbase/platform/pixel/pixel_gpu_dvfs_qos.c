@@ -33,6 +33,7 @@ static inline void qos_reset(struct gpu_dvfs_qos_vote *vote) {
 	if (unlikely(vote->enabled)) {
 		exynos_pm_qos_update_request_async(&vote->req, EXYNOS_PM_QOS_DEFAULT_VALUE);
 		vote->enabled = false;
+		vote->last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
 	}
 }
 
@@ -44,8 +45,11 @@ static inline void qos_reset(struct gpu_dvfs_qos_vote *vote) {
  */
 static inline void qos_set(struct gpu_dvfs_qos_vote *vote, int value) {
 	if (unlikely(value)) {
+		if (vote->enabled && vote->last_value == value)
+			return;
 		exynos_pm_qos_update_request_async(&vote->req, value);
 		vote->enabled = true;
+		vote->last_value = value;
 	}
 	else {
 		qos_reset(vote);
@@ -63,7 +67,7 @@ static inline void qos_set(struct gpu_dvfs_qos_vote *vote, int value) {
 void gpu_dvfs_qos_set(struct kbase_device *kbdev, int level)
 {
 	struct pixel_context *pc = kbdev->platform_context;
-	struct gpu_dvfs_opp opp = pc->dvfs.table[level];
+	const struct gpu_dvfs_opp *opp = &pc->dvfs.table[level];
 
 	lockdep_assert_held(&pc->dvfs.lock);
 
@@ -75,22 +79,22 @@ void gpu_dvfs_qos_set(struct kbase_device *kbdev, int level)
 			"QOS cpu0_min: %d\n"
 			"QOS cpu1_min: %d\n"
 			"QOS cpu2_max: %d\n",
-			opp.qos.int_min, opp.qos.mif_min, opp.qos.cpu0_min,
-			opp.qos.cpu1_min, opp.qos.cpu2_max);
+			opp->qos.int_min, opp->qos.mif_min, opp->qos.cpu0_min,
+			opp->qos.cpu1_min, opp->qos.cpu2_max);
 
-		qos_set(&pc->dvfs.qos.int_min,  opp.qos.int_min);
-		qos_set(&pc->dvfs.qos.mif_min,  opp.qos.mif_min);
-		qos_set(&pc->dvfs.qos.cpu0_min, opp.qos.cpu0_min);
-		qos_set(&pc->dvfs.qos.cpu1_min, opp.qos.cpu1_min);
-		qos_set(&pc->dvfs.qos.cpu2_max, opp.qos.cpu2_max);
+		qos_set(&pc->dvfs.qos.int_min,  opp->qos.int_min);
+		qos_set(&pc->dvfs.qos.mif_min,  opp->qos.mif_min);
+		qos_set(&pc->dvfs.qos.cpu0_min, opp->qos.cpu0_min);
+		qos_set(&pc->dvfs.qos.cpu1_min, opp->qos.cpu1_min);
+		qos_set(&pc->dvfs.qos.cpu2_max, opp->qos.cpu2_max);
 
 #ifdef CONFIG_MALI_PIXEL_GPU_BTS
-		if (opp.clk[GPU_DVFS_CLK_SHADERS] >= pc->dvfs.qos.bts.threshold &&
+		if (opp->clk[GPU_DVFS_CLK_SHADERS] >= pc->dvfs.qos.bts.threshold &&
 			!pc->dvfs.qos.bts.enabled) {
 			bts_add_scenario(pc->dvfs.qos.bts.scenario);
 			pc->dvfs.qos.bts.enabled = true;
 		} else if (pc->dvfs.qos.bts.enabled &&
-				opp.clk[GPU_DVFS_CLK_SHADERS] < pc->dvfs.qos.bts.threshold) {
+				opp->clk[GPU_DVFS_CLK_SHADERS] < pc->dvfs.qos.bts.threshold) {
 			bts_del_scenario(pc->dvfs.qos.bts.scenario);
 			pc->dvfs.qos.bts.enabled = false;
 		}
@@ -176,6 +180,16 @@ int gpu_dvfs_qos_init(struct kbase_device *kbdev)
 	exynos_pm_qos_add_request(&pc->dvfs.qos.cpu2_max.req, PM_QOS_CLUSTER2_FREQ_MAX,
 		PM_QOS_CLUSTER2_FREQ_MAX_DEFAULT_VALUE);
 
+	pc->dvfs.qos.int_min.enabled = false;
+	pc->dvfs.qos.int_min.last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
+	pc->dvfs.qos.mif_min.enabled = false;
+	pc->dvfs.qos.mif_min.last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
+	pc->dvfs.qos.cpu0_min.enabled = false;
+	pc->dvfs.qos.cpu0_min.last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
+	pc->dvfs.qos.cpu1_min.enabled = false;
+	pc->dvfs.qos.cpu1_min.last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
+	pc->dvfs.qos.cpu2_max.enabled = false;
+	pc->dvfs.qos.cpu2_max.last_value = EXYNOS_PM_QOS_DEFAULT_VALUE;
 	pc->dvfs.qos.level_last = -1;
 	pc->dvfs.qos.enabled = false;
 

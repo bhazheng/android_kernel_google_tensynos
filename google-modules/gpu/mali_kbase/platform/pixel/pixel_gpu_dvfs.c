@@ -86,9 +86,15 @@ static int gpu_dvfs_set_new_level(struct kbase_device *kbdev, int next_level)
 	lockdep_assert_held(&pc->dvfs.lock);
 
 #ifdef CONFIG_MALI_PIXEL_GPU_QOS
+	bool prev_qos_enabled = pc->dvfs.qos.enabled;
+	int prev_qos_level = pc->dvfs.qos.level_last;
+	bool qos_raised = false;
+
 	/* If we are clocking up, update QOS frequencies before GPU frequencies */
-	if (next_level < pc->dvfs.level)
+	if (next_level < pc->dvfs.level) {
 		gpu_dvfs_qos_set(kbdev, next_level);
+		qos_raised = true;
+	}
 #endif /* CONFIG_MALI_PIXEL_GPU_QOS */
 
 #if IS_ENABLED(CONFIG_EXYNOS_PD)
@@ -99,6 +105,14 @@ static int gpu_dvfs_set_new_level(struct kbase_device *kbdev, int next_level)
 #if IS_ENABLED(CONFIG_EXYNOS_PD)
 		mutex_unlock(&pc->pm.domain->access_lock);
 #endif /* CONFIG_EXYNOS_PD */
+#ifdef CONFIG_MALI_PIXEL_GPU_QOS
+		if (qos_raised) {
+			if (prev_qos_enabled && prev_qos_level >= 0)
+				gpu_dvfs_qos_set(kbdev, prev_qos_level);
+			else
+				gpu_dvfs_qos_reset(kbdev);
+		}
+#endif /* CONFIG_MALI_PIXEL_GPU_QOS */
 		return 0;
 	}
 
@@ -305,6 +319,12 @@ static void gpu_dvfs_clockdown_worker(struct work_struct *data)
 	struct kbase_device *kbdev = pc->kbdev;
 
 	mutex_lock(&pc->dvfs.lock);
+
+	/* Abort if the GPU powered back on before this worker acquired the lock */
+	if (gpu_pm_get_power_state(kbdev)) {
+		mutex_unlock(&pc->dvfs.lock);
+		return;
+	}
 
 	/* Clear any transient level locks */
 	gpu_dvfs_reset_level_lock(kbdev, GPU_DVFS_LEVEL_LOCK_COMPUTE);
@@ -564,6 +584,11 @@ static int validate_and_parse_dvfs_table(struct kbase_device *kbdev, int dvfs_ta
 	/* Get frequency -> voltage mapping */
 	for (c = 0; c < GPU_DVFS_CLK_COUNT; c++) {
 		level_count[c] = cal_dfs_get_lv_num(pc->dvfs.clks[c].cal_id);
+		if (level_count[c] <= 0 || level_count[c] > ARRAY_SIZE(vf_map[c])) {
+			dev_err(kbdev->dev, "invalid gpu%d ASV level count %d\n",
+				c, level_count[c]);
+			goto err;
+		}
 		if (!cal_dfs_get_rate_asv_table(pc->dvfs.clks[c].cal_id, vf_map[c])) {
 			dev_err(kbdev->dev, "failed to get gpu%d ASV table\n", c);
 			goto err;

@@ -385,7 +385,7 @@ enum {
 
 #if IS_ENABLED(CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD)
 /* Default value of the time interval at which GPU metrics tracepoints are emitted. */
-#define DEFAULT_GPU_METRICS_TP_EMIT_INTERVAL_NS (8000000u) /* 8 ms, or 125 Hz */
+#define DEFAULT_GPU_METRICS_TP_EMIT_INTERVAL_NS (100000000u) /* 100 ms, or 10 Hz */
 #endif
 
 #define HWCNT_BACKEND_WATCHDOG_TIMER_INTERVAL_MS ((u32)1000)
