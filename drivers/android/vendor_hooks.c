@@ -58,6 +58,7 @@
 #include <trace/hooks/topology.h>
 #include <trace/hooks/traps.h>
 #include <trace/hooks/ufshcd.h>
+#include <trace/hooks/usb.h>
 #include <trace/hooks/vmscan.h>
 #include <trace/hooks/wqlockup.h>
 /* keep-sorted end */
@@ -95,6 +96,7 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_gh_vcpu_release);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_gh_vcpu_run_return);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_gh_vm_release);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_gic_v3_set_affinity);
+EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_gs201_hardlockup);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_handle_bad_stack);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_hw_protection_shutdown);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_io_schedule_prepare);
@@ -124,6 +126,7 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_show_max_freq);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_submit_bio_post);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_submit_bio_pre);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_ufs_reprogram_all_keys);
+EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_usb_dev_suspend);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_allow_domain_state);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_alter_futex_plist_add);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_alter_mutex_list_add);
@@ -277,6 +280,7 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_ufs_update_sysfs);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_ufs_wait_for_uic_cmd);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_update_uid_stats);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_uplink_send_msg);
+EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_usb_dev_resume);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_use_amu_fie);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_watchdog_timer_softlockup);
 EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_watermark_fast_ok);

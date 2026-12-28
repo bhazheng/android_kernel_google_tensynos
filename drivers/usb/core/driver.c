@@ -29,6 +29,7 @@
 #include <linux/slab.h>
 #include <linux/export.h>
 #include <linux/usb.h>
+#include <trace/hooks/usb.h>
 #include <linux/usb/quirks.h>
 #include <linux/usb/hcd.h>
 
@@ -1421,9 +1422,14 @@ static int usb_suspend_both(struct usb_device *udev, pm_message_t msg)
 	int			i = 0, n = 0;
 	struct usb_interface	*intf;
 	bool			offload_active = false;
+	bool			bypass = false;
 
 	if (udev->state == USB_STATE_NOTATTACHED ||
 			udev->state == USB_STATE_SUSPENDED)
+		goto done;
+
+	trace_android_rvh_usb_dev_suspend(udev, msg, &bypass);
+	if (bypass)
 		goto done;
 
 	usb_offload_set_pm_locked(udev, true);
@@ -1545,12 +1551,17 @@ static int usb_resume_both(struct usb_device *udev, pm_message_t msg)
 	int			i;
 	struct usb_interface	*intf;
 	bool			offload_active = false;
+	bool			bypass = false;
 
 	if (udev->state == USB_STATE_NOTATTACHED) {
 		status = -ENODEV;
 		goto done;
 	}
 	udev->can_submit = 1;
+	trace_android_vh_usb_dev_resume(udev, msg, &bypass);
+	if (bypass && !udev->reset_resume)
+		goto done;
+
 	if (msg.event == PM_EVENT_RESUME)
 		offload_active = usb_offload_check(udev);
 

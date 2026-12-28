@@ -17,6 +17,7 @@
 #include <linux/uaccess.h>
 #include <linux/sched/task_stack.h>
 
+#include <trace/hooks/traps.h>
 #include <asm/cpufeature.h>
 #include <asm/cputype.h>
 #include <asm/daifflags.h>
@@ -262,6 +263,10 @@ void do_el1_brk64(unsigned long esr, struct pt_regs *regs)
 {
 	if (call_el1_break_hook(regs, esr) == DBG_HOOK_HANDLED)
 		return;
+
+	/* GS201 firmware enters the lockup dump path with BRK 0x801. */
+	if (IS_ENABLED(CONFIG_HARDLOCKUP_DEBUG) && esr_brk_comment(esr) == 0x801)
+		trace_android_rvh_gs201_hardlockup(regs);
 
 	die("Oops - BRK", regs, esr);
 }
