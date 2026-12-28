@@ -2382,42 +2382,45 @@ int __decon_init_resources(struct decon_device *decon)
 	int i, ret = 0;
 
 	i = of_property_match_string(np, "reg-names", "win");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		cal_log_err(decon->id, "failed to get win resource\n");
+		ret = -EINVAL;
 		goto err;
 	}
 	decon->regs.win_regs = ioremap(res.start, resource_size(&res));
-	if (IS_ERR(decon->regs.win_regs)) {
+	if (!decon->regs.win_regs) {
 		cal_log_err(decon->id, "failed decon win ioremap\n");
-		ret = PTR_ERR(decon->regs.win_regs);
+		ret = -ENOMEM;
 		goto err;
 	}
 	decon_regs_desc_init(decon->regs.win_regs, res.start, "decon_win",
 			REGS_DECON_WIN, decon->id);
 
 	i = of_property_match_string(np, "reg-names", "sub");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		cal_log_err(decon->id, "failed to get sub resource\n");
+		ret = -EINVAL;
 		goto err_win;
 	}
 	decon->regs.sub_regs = ioremap(res.start, resource_size(&res));
-	if (IS_ERR(decon->regs.sub_regs)) {
+	if (!decon->regs.sub_regs) {
 		cal_log_err(decon->id, "failed decon sub ioremap\n");
-		ret = PTR_ERR(decon->regs.sub_regs);
+		ret = -ENOMEM;
 		goto err_win;
 	}
 	decon_regs_desc_init(decon->regs.sub_regs, res.start, "decon_sub",
 			REGS_DECON_SUB, decon->id);
 
 	i = of_property_match_string(np, "reg-names", "wincon");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		cal_log_err(decon->id, "failed to get wincon resource\n");
+		ret = -EINVAL;
 		goto err_sub;
 	}
 	decon->regs.wincon_regs = ioremap(res.start, resource_size(&res));
-	if (IS_ERR(decon->regs.wincon_regs)) {
+	if (!decon->regs.wincon_regs) {
 		cal_log_err(decon->id, "failed wincon ioremap\n");
-		ret = PTR_ERR(decon->regs.wincon_regs);
+		ret = -ENOMEM;
 		goto err_sub;
 	}
 	decon_regs_desc_init(decon->regs.wincon_regs, res.start, "decon_wincon",

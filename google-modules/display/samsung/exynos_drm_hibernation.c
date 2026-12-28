@@ -77,8 +77,9 @@ int hibernation_block(struct exynos_hibernation *hiber)
 
 	block_cnt = atomic_inc_return(&hiber->block_cnt);
 	DPU_ATRACE_INT_PID("hiber_blk_cnt", block_cnt, hiber->decon->thread->pid);
-	kthread_mod_delayed_work(&hiber->decon->worker, &hiber->dwork,
-			msecs_to_jiffies(HIBERNATION_ENTRY_MIN_TIME_MS));
+	if (is_hibernation_enabled(hiber))
+		kthread_mod_delayed_work(&hiber->decon->worker, &hiber->dwork,
+				msecs_to_jiffies(HIBERNATION_ENTRY_MIN_TIME_MS));
 
 	return block_cnt;
 }
@@ -97,7 +98,7 @@ static int exynos_crtc_self_refresh_update(struct drm_crtc *crtc, bool enable, b
 {
 	struct drm_device *dev = crtc->dev;
 	struct drm_modeset_acquire_ctx ctx;
-	struct drm_atomic_state *state;
+	struct drm_atomic_commit *state;
 	struct drm_connector *conn;
 	struct drm_connector_state *conn_state;
 	struct drm_crtc_state *crtc_state;
@@ -106,7 +107,7 @@ static int exynos_crtc_self_refresh_update(struct drm_crtc *crtc, bool enable, b
 
 	drm_modeset_acquire_init(&ctx, 0);
 
-	state = drm_atomic_state_alloc(dev);
+	state = drm_atomic_commit_alloc(dev);
 	if (!state) {
 		ret = -ENOMEM;
 		goto out_drop_locks;
@@ -161,13 +162,13 @@ retry:
 
 out:
 	if (ret == -EDEADLK) {
-		drm_atomic_state_clear(state);
+		drm_atomic_commit_clear(state);
 		ret = drm_modeset_backoff(&ctx);
 		if (!ret)
 			goto retry;
 	}
 
-	drm_atomic_state_put(state);
+	drm_atomic_commit_put(state);
 
 out_drop_locks:
 	drm_modeset_drop_locks(&ctx);
@@ -426,9 +427,11 @@ exynos_hibernation_register(struct decon_device *decon)
 		hibernation->cam_op_reg = of_iomap(cam_np, 0);
 		if (!hibernation->cam_op_reg) {
 			pr_err("failed to map camera operation register\n");
-			kfree(hibernation);
+			of_node_put(cam_np);
+			devm_kfree(dev, hibernation);
 			return NULL;
 		}
+		of_node_put(cam_np);
 	}
 
 	hibernation->decon = decon;

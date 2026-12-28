@@ -687,7 +687,7 @@ dpu_bts_calc_dpp_bw(struct bts_dpp_info *dpp, u32 fps, u32 lcd_h, u32 vblank_us,
 	 * - AVG BW (KB) : sw * sh * fps * (bpp / 8) / 1000
 	 * - RT BW (KB) : AVG_BW * panel_h / dh * 1.1
 	 */
-	avg_bw = src_w * src_h * bpp / 8 * fps / 1000;
+	avg_bw = div_u64((((u64)src_w * src_h * bpp) >> 3) * fps, 1000);
 	rt_bw = mult_frac(avg_bw, lcd_h * 11, dst_h * 10);
 
 	if (dpp->rotation) {

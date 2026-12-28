@@ -24,6 +24,7 @@
 #include <linux/clk.h>
 #include <linux/console.h>
 #include <linux/errno.h>
+#include <linux/hex.h>
 #include <linux/gpio/consumer.h>
 #include <linux/irq.h>
 #include <linux/of_address.h>
@@ -37,6 +38,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/component.h>
 #include <linux/iommu.h>
+#include <linux/unaligned.h>
 
 #include <video/mipi_display.h>
 
@@ -139,7 +141,7 @@ inline void dsim_trace_msleep(u32 delay_ms)
 EXPORT_SYMBOL_GPL(dsim_trace_msleep);
 
 static struct drm_crtc *drm_encoder_get_new_crtc(struct drm_encoder *encoder,
-						 struct drm_atomic_state *state)
+						 struct drm_atomic_commit *state)
 {
 	struct drm_connector *connector;
 	const struct drm_connector_state *conn_state;
@@ -156,7 +158,7 @@ static struct drm_crtc *drm_encoder_get_new_crtc(struct drm_encoder *encoder,
 }
 
 static struct drm_crtc *drm_encoder_get_old_crtc(struct drm_encoder *encoder,
-						 struct drm_atomic_state *state)
+						 struct drm_atomic_commit *state)
 {
 	struct drm_connector *connector;
 	const struct drm_connector_state *conn_state;
@@ -217,6 +219,7 @@ static int dsim_phy_power_on(struct dsim_device *dsim)
 		ret = phy_power_on(dsim->res.phy_ex);
 		if (ret) {
 			dsim_err(dsim, "failed to enable ext dphy(%d)\n", ret);
+			phy_power_off(dsim->res.phy);
 			return ret;
 		}
 	}
@@ -359,15 +362,23 @@ static void _dsim_enable(struct dsim_device *dsim)
 	}
 }
 
-static void dsim_encoder_enable(struct drm_encoder *encoder, struct drm_atomic_state *state)
+static void dsim_encoder_enable(struct drm_encoder *encoder, struct drm_atomic_commit *state)
 {
 	struct dsim_device *dsim = encoder_to_dsim(encoder);
 	struct drm_crtc *crtc = drm_encoder_get_new_crtc(encoder, state);
-	struct drm_crtc_state *old_crtc_state = drm_atomic_get_old_crtc_state(state, crtc);
-	const struct decon_device *decon = to_exynos_crtc(crtc)->ctx;
-	struct device *supplier = decon->dev;
-	struct drm_connector *connector =
-			drm_atomic_get_new_connector_for_encoder(state, encoder);
+	struct drm_crtc_state *old_crtc_state;
+	const struct decon_device *decon;
+	struct device *supplier;
+	struct drm_connector *connector;
+
+	if (!crtc)
+		return;
+	old_crtc_state = drm_atomic_get_old_crtc_state(state, crtc);
+	if (!old_crtc_state)
+		return;
+	decon = to_exynos_crtc(crtc)->ctx;
+	supplier = decon->dev;
+	connector = drm_atomic_get_new_connector_for_encoder(state, encoder);
 
 	dsim_debug(dsim, "current state: %d\n", dsim->state);
 
@@ -546,7 +557,7 @@ static void _dsim_disable(struct dsim_device *dsim)
 	dsim_debug(dsim, "-\n");
 }
 
-static void dsim_encoder_disable(struct drm_encoder *encoder, struct drm_atomic_state *state)
+static void dsim_encoder_disable(struct drm_encoder *encoder, struct drm_atomic_commit *state)
 {
 	struct dsim_device *dsim = encoder_to_dsim(encoder);
 	struct drm_crtc *crtc = drm_encoder_get_old_crtc(encoder, state);
@@ -590,15 +601,25 @@ static void dsim_encoder_disable(struct drm_encoder *encoder, struct drm_atomic_
 		} else if (exynos_crtc_state->bypass) {
 			/* in bypass mode dsim should get fully disabled */
 			_dsim_disable(dsim);
+			mutex_lock(&dsim->state_lock);
 			dsim->state = DSIM_STATE_BYPASS;
+			mutex_unlock(&dsim->state_lock);
 		} else {
 			/* during regular self refresh just need to go into runtime idle */
 			pm_runtime_put_sync(dsim->dev);
 		}
 	} else {
+		bool was_bypass = false;
+
+		mutex_lock(&dsim->state_lock);
 		if (dsim->state == DSIM_STATE_BYPASS) {
-			pm_runtime_set_suspended(dsim->dev);
 			dsim->state = DSIM_STATE_SUSPEND;
+			was_bypass = true;
+		}
+		mutex_unlock(&dsim->state_lock);
+
+		if (was_bypass) {
+			pm_runtime_set_suspended(dsim->dev);
 		} else if (was_in_self_refresh) {
 			/* get extra ref count dropped when going into self refresh */
 			pm_runtime_get_sync(dsim->dev);
@@ -888,7 +909,7 @@ static struct dsim_pll_features *dsim_of_get_pll_features(
 	return pll_features;
 
 read_node_fail:
-	kfree(pll_features);
+	devm_kfree(dsim->dev, pll_features);
 	return NULL;
 }
 
@@ -919,6 +940,7 @@ static struct dsim_pll_params *dsim_of_get_clock_mode(struct dsim_device *dsim)
 		dsim_err(dsim, "could not find child node of dsim-modes");
 		goto err_put_mode_np;
 	}
+	of_node_put(entry);
 
 	pll_params->num_modes = of_get_child_count(mode_np);
 	if (pll_params->num_modes == 0) {
@@ -941,7 +963,7 @@ static struct dsim_pll_params *dsim_of_get_clock_mode(struct dsim_device *dsim)
 			goto err_put_entry;
 
 		if (dsim_of_parse_modes(entry, pll_param) < 0) {
-			kfree(pll_param);
+			devm_kfree(dsim->dev, pll_param);
 			continue;
 		}
 
@@ -990,7 +1012,10 @@ static int dsim_of_parse_diag(struct device_node *np, struct dsim_dphy_diag *dia
         u8 bit_range[2];
         const char *reg_base = NULL;
 
-        of_property_read_string(np, "reg-base", &reg_base);
+        if (of_property_read_string(np, "reg-base", &reg_base) || !reg_base) {
+                pr_err("%s: missing reg-base\n", __func__);
+                return -EINVAL;
+        }
         if (!strcmp(reg_base, "dphy")) {
                 diag->reg_base = REGS_DSIM_PHY;
         } else if (!strcmp(reg_base, "dphy-extra")) {
@@ -1049,6 +1074,8 @@ static void dsim_of_get_pll_diags(struct dsim_device *dsim)
         uint32_t index = 0;
 
 	np = of_parse_phandle(dev->of_node, "dphy_diag", 0);
+	if (!np)
+		return;
         dsim->config.num_dphy_diags = of_get_child_count(np);
         if (dsim->config.num_dphy_diags == 0) {
                 goto nochild;
@@ -1077,13 +1104,16 @@ static void dsim_of_get_pll_diags(struct dsim_device *dsim)
                 }
                 ++index;
         }
+        of_node_put(np);
         return;
 
 get_diag_fail:
+        of_node_put(entry);
         dsim->config.num_dphy_diags = 0;
         devm_kfree(dsim->dev, dsim->config.dphy_diags);
         dsim->config.dphy_diags = NULL;
 nochild:
+        of_node_put(np);
         return;
 }
 
@@ -1114,6 +1144,7 @@ int dsim_dphy_diag_get_reg(struct dsim_device *dsim,
 		else {
 			pr_err("%s: invalid reg_base %u\n", __func__,
 			       diag->reg_base);
+			ret = -EINVAL;
 			goto out;
 		}
 		vals[ix] = val >> diag->bit_start;
@@ -1578,6 +1609,7 @@ static bool dsim_has_graph_link_to_bridge(struct device *dsim_dev)
 	remote = of_graph_get_remote_node(dsim_dev->of_node, BRIDGE_PORT, BRIDGE_ENDPOINT);
 	if (!remote)
 		return false;
+	of_node_put(remote);
 	return true;
 }
 
@@ -1655,6 +1687,7 @@ static int dsim_add_mipi_dsi_device(struct dsim_device *dsim,
 		 * abort panel detection in that case
 		 */
 		if (of_find_property(node, "reg", NULL)) {
+			of_node_put(node);
 			if (info.node)
 				of_node_put(info.node);
 
@@ -1700,8 +1733,15 @@ static int dsim_add_mipi_dsi_device(struct dsim_device *dsim,
 			else
 				dsim->dual_dsi = DSIM_DUAL_DSI_NONE;
 		}
-		if (dsim->dual_dsi != DSIM_DUAL_DSI_SEC)
-			mipi_dsi_device_register_full(&dsim->dsi_host, &info);
+		if (dsim->dual_dsi != DSIM_DUAL_DSI_SEC) {
+			struct mipi_dsi_device *dsi;
+
+			dsi = mipi_dsi_device_register_full(&dsim->dsi_host, &info);
+			if (IS_ERR(dsi))
+				of_node_put(info.node);
+		} else {
+			of_node_put(info.node);
+		}
 
 		if (dsim->dual_dsi == DSIM_DUAL_DSI_NONE)
 			panel_usage |= BIT(idx);
@@ -1753,7 +1793,7 @@ static u32 dsim_get_panel_id(const char *name)
 		!hex2bin(panel_id, p, PANEL_ID_LENGTH)) ||
 		(strlen(p) == (LEGACY_PANEL_ID_LENGTH * 2) &&
 		!hex2bin(panel_id + 1, p, LEGACY_PANEL_ID_LENGTH))) {
-		return __builtin_bswap32(*(u32*)panel_id);
+		return get_unaligned_be32(panel_id);
 	}
 
 	return INVALID_PANEL_ID;
@@ -1783,10 +1823,12 @@ static int dsim_parse_panel_name(struct dsim_device *dsim)
 	return -ENODEV;
 }
 
-static struct drm_bridge *dsim_find_bridge_legacy(struct mipi_dsi_device *device)
+static struct drm_bridge *dsim_find_bridge_legacy(struct mipi_dsi_device *device, bool *put_bridge)
 {
 	struct drm_bridge *bridge;
-	bridge = of_drm_find_bridge(device->dev.of_node);
+
+	*put_bridge = false;
+	bridge = of_drm_find_and_get_bridge(device->dev.of_node);
 	if (!bridge) {
 		struct drm_panel *panel;
 
@@ -1800,6 +1842,7 @@ static struct drm_bridge *dsim_find_bridge_legacy(struct mipi_dsi_device *device
 							 DRM_MODE_CONNECTOR_DSI);
 		return bridge;
 	}
+	*put_bridge = true;
 	return bridge;
 }
 
@@ -1807,6 +1850,7 @@ static int dsim_attach_bridge(struct dsim_device *dsim)
 {
 	struct drm_bridge *bridge;
 	struct device_node *np;
+	bool put_bridge = false;
 	int ret;
 
 	np = dsim->dsi_device->dev.of_node;
@@ -1822,10 +1866,10 @@ static int dsim_attach_bridge(struct dsim_device *dsim)
 		}
 	} else {
 		/* compiled for unified panel but not using gs_connector */
-		bridge = dsim_find_bridge_legacy(dsim->dsi_device);
+		bridge = dsim_find_bridge_legacy(dsim->dsi_device, &put_bridge);
 	}
 #else
-	bridge = dsim_find_bridge_legacy(dsim->dsi_device);
+	bridge = dsim_find_bridge_legacy(dsim->dsi_device, &put_bridge);
 #endif
 	if (IS_ERR(bridge)) {
 		dsim_err(dsim, "failed to create panel bridge\n");
@@ -1833,10 +1877,14 @@ static int dsim_attach_bridge(struct dsim_device *dsim)
 	}
 
 	ret = drm_bridge_attach(&dsim->encoder, bridge, NULL, 0);
-	if (ret)
+	if (ret) {
 		dsim_err(dsim, "Unable to attach panel bridge\n");
-	else
+		if (put_bridge)
+			drm_bridge_put(bridge);
+	} else {
 		dsim->panel_bridge = bridge;
+		dsim->panel_bridge_ref = put_bridge;
+	}
 
 	return ret;
 }
@@ -1978,8 +2026,9 @@ static int dsim_remap_regs(struct dsim_device *dsim)
 	int i, ret = 0;
 
 	i = of_property_match_string(np, "reg-names", "dsi");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		pr_err("failed to get dsi resource\n");
+		ret = -EINVAL;
 		goto err;
 	}
 	dsim->res.regs = ioremap(res.start, resource_size(&res));
@@ -1991,9 +2040,10 @@ static int dsim_remap_regs(struct dsim_device *dsim)
 	dsim_regs_desc_init(dsim->res.regs, res.start, "dsi", REGS_DSIM_DSI, dsim->id);
 
 	i = of_property_match_string(np, "reg-names", "dphy");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		pr_err("failed to get dphy resource\n");
-		goto err;
+		ret = -EINVAL;
+		goto err_dsi;
 	}
 
 	dsim->res.phy_regs = ioremap(res.start, resource_size(&res));
@@ -2006,9 +2056,10 @@ static int dsim_remap_regs(struct dsim_device *dsim)
 			dsim->id);
 
 	i = of_property_match_string(np, "reg-names", "dphy-extra");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		pr_err("failed to get dphy resource\n");
-		goto err_dsi;
+		ret = -EINVAL;
+		goto err_phy;
 	}
 	dsim->res.phy_regs_ex = ioremap(res.start, resource_size(&res));
 	if (!dsim->res.phy_regs_ex)
@@ -2017,24 +2068,34 @@ static int dsim_remap_regs(struct dsim_device *dsim)
 			REGS_DSIM_PHY_BIAS, dsim->id);
 
 	np = of_find_compatible_node(NULL, NULL, "samsung,exynos9-disp_ss");
+	if (!np) {
+		dsim_err(dsim, "failed to find disp_ss node\n");
+		ret = -ENODEV;
+		goto err_dphy_ext;
+	}
 	i = of_property_match_string(np, "reg-names", "sys");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		dsim_err(dsim, "failed to get sys resource\n");
+		of_node_put(np);
+		ret = -EINVAL;
 		goto err_dphy_ext;
 	}
 	dsim->res.ss_reg_base = ioremap(res.start, resource_size(&res));
 	if (!dsim->res.ss_reg_base) {
 		dsim_err(dsim, "failed to map sysreg-disp address.");
+		of_node_put(np);
 		ret = -ENOMEM;
 		goto err_dphy_ext;
 	}
 	dsim_regs_desc_init(dsim->res.ss_reg_base, res.start, np->name, REGS_DSIM_SYS,
 			dsim->id);
+	of_node_put(np);
 
 	return ret;
 
 err_dphy_ext:
 	iounmap(dsim->res.phy_regs_ex);
+err_phy:
 	iounmap(dsim->res.phy_regs);
 err_dsi:
 	iounmap(dsim->res.regs);
@@ -2228,6 +2289,10 @@ static int dsim_host_detach(struct mipi_dsi_host *host,
 
 		if (bridge->funcs && bridge->funcs->detach)
 			bridge->funcs->detach(bridge);
+		if (dsim->panel_bridge_ref) {
+			drm_bridge_put(bridge);
+			dsim->panel_bridge_ref = false;
+		}
 		dsim->panel_bridge = NULL;
 	}
 	dsim->dsi_device = NULL;
@@ -2502,7 +2567,7 @@ static int dsim_write_data_locked(struct dsim_device *dsim, const struct mipi_ds
 #if IS_ENABLED(CONFIG_QUEUE_DDIC_CMD_CALL_BACK)
 	const struct drm_bridge *bridge = dsim->panel_bridge;
 	struct exynos_panel *panel = bridge ?
-		container_of((bridge), struct exynos_panel, bridge) : NULL;
+		container_of(container_of((bridge), struct drm_panel, bridge), struct exynos_panel, panel) : NULL;
 	const struct exynos_panel_funcs *funcs = (panel && panel->desc) ?
 		panel->desc->exynos_panel_func : NULL;
 #endif
@@ -2515,7 +2580,7 @@ static int dsim_write_data_locked(struct dsim_device *dsim, const struct mipi_ds
 		ret = mipi_dsi_create_packet(&packet, msg);
 		if (ret) {
 			dsim_err(dsim, "unable to create dsi packet (%d)\n", ret);
-			return 0;
+			return ret;
 		}
 
 		DPU_EVENT_LOG_CMD(dsim, msg->type, tx_buf[0], msg->tx_len);
@@ -2537,7 +2602,7 @@ static int dsim_write_data_locked(struct dsim_device *dsim, const struct mipi_ds
 		goto err;
 	}
 
-	if (((dsim->total_pend_pl + packet.payload_length) > MAX_PL_FIFO) ||
+	if (((dsim->total_pend_pl + ALIGN(packet.payload_length, 4)) > MAX_PL_FIFO) ||
 	    (dsim->total_pend_ph >= MAX_PH_FIFO)) {
 		dsim_err(dsim, "fifo would be full. ph(%u) pl(%lu) max(%d/%d)\n",
 				dsim->total_pend_ph,
@@ -2557,7 +2622,7 @@ static int dsim_write_data_locked(struct dsim_device *dsim, const struct mipi_ds
 
 	if (!is_last && packet.size &&
 	    (((dsim->total_pend_ph + 1) >= MAX_PH_FIFO) ||
-	     ((dsim->total_pend_pl + packet.payload_length) > PL_FIFO_THRESHOLD))) {
+	     ((dsim->total_pend_pl + ALIGN(packet.payload_length, 4)) > PL_FIFO_THRESHOLD))) {
 		dsim_warn(dsim, "warning. changed last command. pend pl/pl(%u,%u) new pl(%zu)\n",
 			  dsim->total_pend_ph, dsim->total_pend_pl, packet.payload_length);
 		is_last = true;
@@ -2601,6 +2666,12 @@ dsim_req_read_command(struct dsim_device *dsim, const struct mipi_dsi_msg *msg)
 {
 	struct mipi_dsi_packet packet;
 	const u8 rx_len = msg->rx_len & 0xff;
+	int ret;
+
+	/* read request */
+	ret = mipi_dsi_create_packet(&packet, msg);
+	if (ret)
+		return ret;
 
 	dsim_reg_clear_int(dsim->id, DSIM_INTSRC_SFR_PH_FIFO_EMPTY);
 	reinit_completion(&dsim->ph_wr_comp);
@@ -2609,8 +2680,6 @@ dsim_req_read_command(struct dsim_device *dsim, const struct mipi_dsi_msg *msg)
 	dsim_reg_wr_tx_header(dsim->id, MIPI_DSI_SET_MAXIMUM_RETURN_PACKET_SIZE,
 			msg->rx_len, 0, false);
 
-	/* read request */
-	mipi_dsi_create_packet(&packet, msg);
 	trace_dsi_tx(msg->type, msg->tx_buf, msg->tx_len, true, 0);
 	dsim_reg_wr_tx_header(dsim->id, packet.header[0], packet.header[1],
 						packet.header[2], true);
@@ -2667,18 +2736,20 @@ dsim_read_data(struct dsim_device *dsim, const struct mipi_dsi_msg *msg)
 	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_2BYTE:
 	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_2BYTE:
 		WARN_ON(msg->rx_len > 2);
-		rx_buf[1] = (rx_fifo >> 16) & 0xff;
+		if (msg->rx_len >= 2)
+			rx_buf[1] = (rx_fifo >> 16) & 0xff;
 		fallthrough;
 	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_1BYTE:
 	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_1BYTE:
-		rx_buf[0] = (rx_fifo >> 8) & 0xff;
+		if (msg->rx_len >= 1)
+			rx_buf[0] = (rx_fifo >> 8) & 0xff;
 		dsim_debug(dsim, "short packet was received\n");
 		rx_size = msg->rx_len;
 		break;
 	case MIPI_DSI_RX_DCS_LONG_READ_RESPONSE:
 	case MIPI_DSI_RX_GENERIC_LONG_READ_RESPONSE:
 		dsim_debug(dsim, "long packet was received\n");
-		rx_size = (rx_fifo & 0x00ffff00) >> 8;
+		rx_size = min_t(u32, (rx_fifo & 0x00ffff00) >> 8, MAX_RX_FIFO);
 
 		while (i < rx_size) {
 			const u32 rx_max =
@@ -2687,9 +2758,13 @@ dsim_read_data(struct dsim_device *dsim, const struct mipi_dsi_msg *msg)
 			rx_fifo = dsim_reg_get_rx_fifo(dsim->id);
 			dsim_debug(dsim, "payload: 0x%x i=%d max=%d\n", rx_fifo,
 					i, rx_max);
-			for (; i < rx_max; i++, rx_fifo >>= 8)
-				rx_buf[i] = rx_fifo & 0xff;
+			for (; i < rx_max; i++, rx_fifo >>= 8) {
+				if (i < msg->rx_len)
+					rx_buf[i] = rx_fifo & 0xff;
+			}
 		}
+		if (rx_size > msg->rx_len)
+			rx_size = msg->rx_len;
 		break;
 	default:
 		dsim_err(dsim, "packet format is invalid.\n");
@@ -2710,7 +2785,7 @@ dsim_read_data(struct dsim_device *dsim, const struct mipi_dsi_msg *msg)
 		} while (!dsim_reg_rx_fifo_is_empty(dsim->id) && --retry_cnt);
 	}
 
-	trace_dsi_rx(tx_buf[0], rx_buf, rx_size);
+	trace_dsi_rx((msg->tx_len && tx_buf) ? tx_buf[0] : 0, rx_buf, rx_size);
 	return rx_size;
 }
 
@@ -2988,7 +3063,7 @@ static ssize_t bist_mode_store(struct device *dev,
 				       struct device_attribute *attr,
 				       const char *buf, size_t len)
 {
-	struct dsim_device *dsim = dev_get_drvdata(dev);
+	struct dsim_device *dsim = encoder_to_dsim(dev_get_drvdata(dev));
 	int rc;
 	unsigned int bist_mode;
 	bool bist_en;
@@ -3009,14 +3084,16 @@ static ssize_t bist_mode_store(struct device *dev,
 
 	bist_en = bist_mode > 0;
 
+	mutex_lock(&dsim->state_lock);
 	if (bist_en && dsim->state == DSIM_STATE_SUSPEND)
 		_dsim_enable(dsim);
 
-	dsim_reg_set_bist(dsim->id, bist_en, bist_mode - 1);
+	dsim_reg_set_bist(dsim->id, bist_en, bist_en ? bist_mode - 1 : 0);
 	dsim->bist_mode = bist_mode;
 
 	if (!bist_en && dsim->state == DSIM_STATE_HSCLKEN)
 		_dsim_disable(dsim);
+	mutex_unlock(&dsim->state_lock);
 
 	dsim_info(dsim, "0:Disable 1:ColorBar 2:GRAY Gradient 3:UserDefined\n");
 	dsim_info(dsim, "4:Prbs7 Random (%d)\n", dsim->bist_mode);
@@ -3159,6 +3236,8 @@ err:
 static int dsim_probe(struct platform_device *pdev)
 {
 	struct dsim_device *dsim;
+	bool bist_file = false, hs_clk_file = false;
+	bool resources_inited = false, pm_enabled = false;
 	int ret;
 
 	dsim = devm_kzalloc(&pdev->dev, sizeof(*dsim), GFP_KERNEL);
@@ -3190,6 +3269,7 @@ static int dsim_probe(struct platform_device *pdev)
 	ret = dsim_init_resources(dsim);
 	if (ret)
 		goto err;
+	resources_inited = true;
 
 	if (!IS_ENABLED(CONFIG_BOARD_EMULATOR)) {
 		ret = dsim_get_pinctrl(dsim);
@@ -3200,10 +3280,14 @@ static int dsim_probe(struct platform_device *pdev)
 	ret = device_create_file(dsim->dev, &dev_attr_bist_mode);
 	if (ret < 0)
 		dsim_err(dsim, "failed to add sysfs bist_mode entries\n");
+	else
+		bist_file = true;
 
 	ret = device_create_file(dsim->dev, &dev_attr_hs_clock);
 	if (ret < 0)
 		dsim_err(dsim, "failed to add sysfs hs_clock entries\n");
+	else
+		hs_clk_file = true;
 
 	platform_set_drvdata(pdev, &dsim->encoder);
 
@@ -3229,6 +3313,7 @@ static int dsim_probe(struct platform_device *pdev)
 		pm_runtime_use_autosuspend(dsim->dev);
 		pm_runtime_set_autosuspend_delay(dsim->dev, 20);
 		pm_runtime_enable(dsim->dev);
+		pm_enabled = true;
 
 		if (!IS_ENABLED(CONFIG_BOARD_EMULATOR)) {
 			phy_init(dsim->res.phy);
@@ -3268,13 +3353,27 @@ static int dsim_probe(struct platform_device *pdev)
 	return 0;
 
 err:
+	if (pm_enabled)
+		pm_runtime_disable(dsim->dev);
+	if (hs_clk_file)
+		device_remove_file(dsim->dev, &dev_attr_hs_clock);
+	if (bist_file)
+		device_remove_file(dsim->dev, &dev_attr_bist_mode);
+	if (resources_inited) {
+		iounmap(dsim->res.ss_reg_base);
+		iounmap(dsim->res.phy_regs_ex);
+		iounmap(dsim->res.phy_regs);
+		iounmap(dsim->res.regs);
+	}
+	if (dsim->id >= 0 && dsim->id < MAX_DSI_CNT && dsim_drvdata[dsim->id] == dsim)
+		dsim_drvdata[dsim->id] = NULL;
 	dsim_err(dsim, "failed to probe exynos dsim driver\n");
 	return ret;
 }
 
 static void dsim_remove(struct platform_device *pdev)
 {
-	struct dsim_device *dsim = platform_get_drvdata(pdev);
+	struct dsim_device *dsim = encoder_to_dsim(platform_get_drvdata(pdev));
 
 	device_remove_file(dsim->dev, &dev_attr_bist_mode);
 	device_remove_file(dsim->dev, &dev_attr_hs_clock);
@@ -3288,6 +3387,12 @@ static void dsim_remove(struct platform_device *pdev)
 		mipi_dsi_host_unregister(&dsim->dsi_host);
 	}
 
+	if (dsim->panel_bridge && dsim->panel_bridge_ref) {
+		drm_bridge_put(dsim->panel_bridge);
+		dsim->panel_bridge_ref = false;
+		dsim->panel_bridge = NULL;
+	}
+
 	iounmap(dsim->res.ss_reg_base);
 	iounmap(dsim->res.phy_regs_ex);
 	iounmap(dsim->res.phy_regs);
@@ -3298,6 +3403,8 @@ static void dsim_remove(struct platform_device *pdev)
 		dsim->log = NULL;
 	}
 #endif
+	if (dsim->id >= 0 && dsim->id < MAX_DSI_CNT && dsim_drvdata[dsim->id] == dsim)
+		dsim_drvdata[dsim->id] = NULL;
 }
 
 #ifdef CONFIG_PM

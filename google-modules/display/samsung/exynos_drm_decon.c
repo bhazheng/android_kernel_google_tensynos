@@ -83,7 +83,7 @@ static void decon_seamless_mode_set(struct exynos_drm_crtc *exynos_crtc,
 				    struct drm_crtc_state *old_crtc_state);
 static int decon_request_te_irq(struct exynos_drm_crtc *exynos_crtc,
 				const struct drm_connector_state *conn_state);
-static void decon_request_tout_irq(struct decon_device *decon);
+static int decon_request_tout_irq(struct decon_device *decon);
 static bool decon_check_fs_pending_locked(struct decon_device *decon);
 
 #ifdef CONFIG_BOARD_EMULATOR
@@ -253,8 +253,10 @@ void decon_enable_tout_irq(struct decon_device *decon, bool enable)
 		   enable, atomic_read(&decon->tout_ref));
 
 	if (enable) {
-		if (atomic_inc_return(&decon->tout_ref) == 1)
-			decon_request_tout_irq(decon);
+		if (atomic_inc_return(&decon->tout_ref) == 1) {
+			if (decon_request_tout_irq(decon))
+				atomic_dec(&decon->tout_ref);
+		}
 	} else {
 		int ret = atomic_dec_if_positive(&decon->tout_ref);
 		if (!ret) {
@@ -368,7 +370,7 @@ static int decon_get_crtc_out_type(const struct drm_crtc_state *crtc_state)
 static bool has_writeback_job(struct drm_crtc_state *new_crtc_state)
 {
 	int i;
-	struct drm_atomic_state *state = new_crtc_state->state;
+	struct drm_atomic_commit *state = new_crtc_state->state;
 	struct drm_connector_state *conn_state;
 	struct drm_connector *conn;
 
@@ -555,7 +557,7 @@ static bool decon_is_seamless_possible(const struct decon_device *decon,
 static int decon_check_modeset(struct exynos_drm_crtc *exynos_crtc,
 			       struct drm_crtc_state *crtc_state)
 {
-	struct drm_atomic_state *state = crtc_state->state;
+	struct drm_atomic_commit *state = crtc_state->state;
 	const struct decon_device *decon = exynos_crtc->ctx;
 	struct exynos_drm_crtc_state *exynos_crtc_state;
 	struct drm_crtc *crtc = &exynos_crtc->base;
@@ -626,7 +628,7 @@ static int _decon_handover_check(struct exynos_drm_crtc *exynos_crtc,
 	bool found_handover_dpp = false;
 
 	if (exynos_crtc_state->planes_updated) {
-		drm_info(decon, "%s: planes updated on commit, skipping handover\n", __func__);
+		decon_info(decon, "%s: planes updated on commit, skipping handover\n", __func__);
 		return 0;
 	}
 
@@ -661,12 +663,12 @@ static int _decon_handover_check(struct exynos_drm_crtc *exynos_crtc,
 	decon_debug(decon, "%s: final win_mask=0x%lx\n", __func__, win_mask);
 
 	if (!win_mask) {
-		drm_warn(decon, "%s: handover memory defined, but no windows attached\n", __func__);
+		decon_warn(decon, "%s: handover memory defined, but no windows attached\n", __func__);
 		return -ENOENT;
 	}
 
 	if (!found_handover_dpp) {
-		drm_warn(decon, "%s: handover memory defined, but cannot find handover dpp\n",
+		decon_warn(decon, "%s: handover memory defined, but cannot find handover dpp\n",
 				__func__);
 		return -EBUSY;
 	}
@@ -747,7 +749,7 @@ static void decon_calc_hist_roi(int w, int h, int d, int r, int *x, int *y, int 
 	*side_len = 2 * half_side_len;
 }
 
-static int decon_update_lhbm_hist_roi(struct decon_device *decon, struct drm_atomic_state *state)
+static int decon_update_lhbm_hist_roi(struct decon_device *decon, struct drm_atomic_commit *state)
 {
 	struct drm_crtc_state *new_crtc_state;
 	struct gs_drm_connector_state *old_gs_connector_state, *new_gs_connector_state;
@@ -806,7 +808,7 @@ static int decon_update_lhbm_hist_roi(struct decon_device *decon, struct drm_ato
 }
 #endif
 
-static void decon_atomic_begin(struct exynos_drm_crtc *crtc, struct drm_atomic_state *state)
+static void decon_atomic_begin(struct exynos_drm_crtc *crtc, struct drm_atomic_commit *state)
 {
 	struct decon_device *decon = crtc->ctx;
 
@@ -840,7 +842,7 @@ static bool decon_is_win_used(const struct drm_crtc_state *crtc_state, int win_i
 	const struct exynos_drm_crtc_state *exynos_crtc_state = to_exynos_crtc_state(crtc_state);
 	const unsigned long win_mask = exynos_crtc_state->visible_win_mask;
 
-	if (win_id > MAX_WIN_PER_DECON)
+	if (win_id < 0 || win_id >= MAX_WIN_PER_DECON)
 		return false;
 
 	return (BIT(win_id) & win_mask) != 0;
@@ -857,7 +859,7 @@ static void decon_disable_win(struct decon_device *decon, int win_id)
 	 * disabled, not the newly requested one. Only disable the old window if it
 	 * was previously connected and it's not going to be used by any other plane.
 	 */
-	if ((win_id < MAX_WIN_PER_DECON) && !decon_is_win_used(crtc->state, win_id))
+	if ((win_id >= 0) && (win_id < MAX_WIN_PER_DECON) && !decon_is_win_used(crtc->state, win_id))
 		decon_reg_set_win_enable(decon->id, win_id, 0);
 }
 
@@ -909,7 +911,7 @@ static void decon_update_plane(struct exynos_drm_crtc *exynos_crtc,
 			    win_id, zpos, crtc_state->plane_mask);
 	}
 
-	if (WARN(win_id < 0 || win_id > MAX_WIN_PER_DECON,
+	if (WARN(win_id < 0 || win_id >= MAX_WIN_PER_DECON,
 		 "couldn't find win id (%d) for zpos=%d plane_mask=0x%x\n",
 		 win_id, zpos, crtc_state->plane_mask))
 		return;
@@ -1047,6 +1049,8 @@ static void decon_wait_earliest_process_time(
 		/* decon just be enabled */
 		te_freq = exynos_drm_mode_te_freq(&new_crtc_state->mode);
 	}
+	if (!te_freq)
+		return;
 	vsync_period_ns = mult_frac(1000, 1000 * 1000, te_freq);
 	/* set 1/4 of vsync period as variance */
 	expected_process_duration_ns = mult_frac(vsync_period_ns, 3, 4);
@@ -1073,7 +1077,7 @@ static void decon_wait_earliest_process_time(
 		}
 		DPU_ATRACE_BEGIN("wait for earliest present time (vsync:%d, delay %dus)", te_freq,
 				 delay_until_process);
-		usleep_idle_range(delay_until_process, delay_until_process + 10);
+		usleep_range_idle(delay_until_process, delay_until_process + 10);
 		DPU_ATRACE_END("wait for earliest process time");
 
 		if (ktime_to_us(ktime_sub(expected_present_time, ktime_get())) <
@@ -1388,7 +1392,7 @@ static void decon_seamless_mode_bts_update(struct decon_device *decon,
 #define DEFAULT_VBLANK_USEC	100
 
 static unsigned int decon_get_vblank_usec(const struct drm_crtc_state *crtc_state,
-					const struct drm_atomic_state *old_state)
+					const struct drm_atomic_commit *old_state)
 {
 	const struct drm_connector_state *conn_state =
 		crtc_get_phys_connector_state(old_state, crtc_state);
@@ -1414,7 +1418,7 @@ static unsigned int decon_get_vblank_usec(const struct drm_crtc_state *crtc_stat
 
 void decon_mode_bts_pre_update(struct decon_device *decon,
 				const struct drm_crtc_state *crtc_state,
-				const struct drm_atomic_state *old_state)
+				const struct drm_atomic_commit *old_state)
 {
 	const struct drm_connector_state *conn_state =
 		crtc_get_phys_connector_state(old_state, crtc_state);
@@ -1472,7 +1476,7 @@ static void decon_seamless_mode_set(struct exynos_drm_crtc *exynos_crtc,
 	struct drm_crtc *crtc = &exynos_crtc->base;
 	struct decon_device *decon = exynos_crtc->ctx;
 	struct drm_crtc_state *crtc_state = crtc->state;
-	struct drm_atomic_state *old_state = old_crtc_state->state;
+	struct drm_atomic_commit *old_state = old_crtc_state->state;
 	struct drm_connector *conn;
 	struct drm_connector_state *conn_state;
 	struct drm_display_mode *mode, *adjusted_mode;
@@ -1499,6 +1503,7 @@ static void decon_seamless_mode_set(struct exynos_drm_crtc *exynos_crtc,
 
 		bridge = drm_bridge_chain_get_first_bridge(encoder);
 		drm_bridge_chain_mode_set(bridge, mode, adjusted_mode);
+		drm_bridge_put(bridge);
 
 		if (funcs && funcs->atomic_mode_set)
 			funcs->atomic_mode_set(encoder, crtc_state, conn_state);
@@ -1621,7 +1626,7 @@ static void decon_enable(struct exynos_drm_crtc *exynos_crtc, struct drm_crtc_st
 	decon_info(decon, "%s +\n", __func__);
 
 	if (crtc_state->mode_changed || crtc_state->connectors_changed) {
-		const struct drm_atomic_state *state = old_crtc_state->state;
+		const struct drm_atomic_commit *state = old_crtc_state->state;
 		const struct drm_connector_state *conn_state =
 			crtc_get_phys_connector_state(state, crtc_state);
 
@@ -1830,7 +1835,7 @@ static void decon_wait_for_flip_done(struct exynos_drm_crtc *crtc,
 	if (old_crtc_state->active)
 		fps = min(fps, drm_mode_vrefresh(&old_crtc_state->mode));
 
-	if (!wait_for_common(&commit->flip_done, fps_timeout(fps), TASK_IDLE)) {
+	if (!wait_for_completion_timeout(&commit->flip_done, fps_timeout(fps))) {
 		unsigned long flags;
 		bool fs_irq_pending;
 
@@ -2203,7 +2208,12 @@ static int decon_parse_dt(struct decon_device *decon, struct device_node *np)
 				ret);
 	}
 
-	decon->config.urgent.dta_en = of_property_read_bool(np, "dta_en");
+	{
+		u32 dta_en = 0;
+
+		decon->config.urgent.dta_en =
+			!of_property_read_u32(np, "dta_en", &dta_en) ? !!dta_en : false;
+	}
 	if (decon->config.urgent.dta_en) {
 		ret = of_property_read_u32(np, "dta_hi_thres",
 				&decon->config.urgent.dta_hi_thres);
@@ -2354,6 +2364,10 @@ static int decon_parse_dt(struct decon_device *decon, struct device_node *np)
 		decon->bts.dfs_lv_khz[0] = 400000U; /* 400Mhz */
 		decon_warn(decon, "WARN: DPU DFS Info is not defined in DT.\n");
 	}
+	if (dfs_lv_cnt > BTS_DFS_MAX) {
+		decon_warn(decon, "clamping dfs_lv_cnt %u to %u\n", dfs_lv_cnt, BTS_DFS_MAX);
+		dfs_lv_cnt = BTS_DFS_MAX;
+	}
 	decon->bts.dfs_lv_cnt = dfs_lv_cnt;
 
 	if (!err_flag) {
@@ -2373,7 +2387,15 @@ static int decon_parse_dt(struct decon_device *decon, struct device_node *np)
 		decon_debug(decon, "max_dfs_lv_for_wb(%u)\n", decon->bts.max_dfs_lv_for_wb);
 	}
 
-	decon->dpp_cnt = of_count_phandle_with_args(np, "dpps", NULL);
+	{
+		int dpp_cnt = of_count_phandle_with_args(np, "dpps", NULL);
+
+		if (dpp_cnt < 0 || dpp_cnt > MAX_DPP_CNT || dpp_cnt > ARRAY_SIZE(decon->dpp)) {
+			decon_err(decon, "invalid dpp_cnt %d\n", dpp_cnt);
+			return -EINVAL;
+		}
+		decon->dpp_cnt = dpp_cnt;
+	}
 	for (i = 0; i < decon->dpp_cnt; ++i) {
 		dpp_np = of_parse_phandle(np, "dpps", i);
 		if (!dpp_np) {
@@ -2384,6 +2406,7 @@ static int decon_parse_dt(struct decon_device *decon, struct device_node *np)
 		decon->dpp[i] = of_find_dpp_by_node(dpp_np);
 		if (!decon->dpp[i]) {
 			decon_err(decon, "can't find dpp%d structure\n", i);
+			of_node_put(dpp_np);
 			return -EINVAL;
 		}
 
@@ -2422,8 +2445,9 @@ static int decon_remap_regs(struct decon_device *decon)
 	int i, ret = 0;
 
 	i = of_property_match_string(np, "reg-names", "main");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		decon_err(decon, "failed to get main resource\n");
+		ret = -EINVAL;
 		goto err;
 	}
 	decon->regs.regs = ioremap(res.start, resource_size(&res));
@@ -2436,17 +2460,20 @@ static int decon_remap_regs(struct decon_device *decon)
 			decon->id);
 
 	np = of_find_compatible_node(NULL, NULL, "samsung,exynos9-disp_ss");
-	if (IS_ERR_OR_NULL(np)) {
+	if (!np) {
 		decon_err(decon, "failed to find disp_ss node");
-		ret = PTR_ERR(np);
+		ret = -ENODEV;
 		goto err_main;
 	}
 	i = of_property_match_string(np, "reg-names", "sys");
-	if (of_address_to_resource(np, i, &res)) {
+	if (i < 0 || of_address_to_resource(np, i, &res)) {
 		decon_err(decon, "failed to get sys resource\n");
+		of_node_put(np);
+		ret = -EINVAL;
 		goto err_main;
 	}
 	decon->regs.ss_regs = ioremap(res.start, resource_size(&res));
+	of_node_put(np);
 	if (!decon->regs.ss_regs) {
 		decon_err(decon, "failed to map sysreg-disp address.");
 		ret = -ENOMEM;
@@ -2525,6 +2552,10 @@ static int decon_request_te_irq(struct exynos_drm_crtc *exynos_crtc,
 	else
 		return -EINVAL;
 	irq = gpio_to_irq(te_gpio);
+	if (irq < 0) {
+		decon_err(decon, "invalid TE irq (%d) for gpio %d\n", irq, te_gpio);
+		return irq;
+	}
 
 	decon_debug(decon, "TE irq number(%d)\n", irq);
 	irq_set_status_flags(irq, IRQ_DISABLE_UNLAZY);
@@ -2556,19 +2587,29 @@ end:
 	return IRQ_HANDLED;
 }
 
-static void decon_request_tout_irq(struct decon_device *decon)
+static int decon_request_tout_irq(struct decon_device *decon)
 {
 	int irq = gpio_to_irq(decon->tout_gpio);
+	int ret;
+
+	if (irq < 0) {
+		decon_warn(decon, "invalid tout (te2) irq (%d) for gpio %d\n",
+			   irq, decon->tout_gpio);
+		return irq;
+	}
 
 	irq_set_status_flags(irq, IRQ_DISABLE_UNLAZY);
-	if (!devm_request_irq(decon->dev, irq, decon_tout_irq_handler,
-			      IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
-			      "exynos-crtc-0", decon)) {
+	ret = devm_request_irq(decon->dev, irq, decon_tout_irq_handler,
+			       IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
+			       "exynos-crtc-0", decon);
+	if (!ret) {
 		decon->irq_tout = irq;
 		decon_info(decon, "requested irq for tout (te2)\n");
 	} else {
 		decon_warn(decon, "failed to request irq for tout (te2)\n");
 	}
+
+	return ret;
 }
 
 static int decon_register_irqs(struct decon_device *decon)
@@ -2612,8 +2653,8 @@ static int decon_register_irqs(struct decon_device *decon)
 
 	/* 4: DIMMING START */
 	decon->irq_ds = of_irq_get_byname(np, "dimming_start");
-	if (devm_request_irq(dev, decon->irq_ds, decon_irq_handler,
-			0, pdev->name, decon)) {
+	if (decon->irq_ds < 0 || devm_request_irq(dev, decon->irq_ds,
+			decon_irq_handler, 0, pdev->name, decon)) {
 		decon->irq_ds = -1;
 		decon_info(decon, "dimming start irq is not supported\n");
 	} else {
@@ -2622,8 +2663,8 @@ static int decon_register_irqs(struct decon_device *decon)
 
 	/* 5: DIMMING END */
 	decon->irq_de = of_irq_get_byname(np, "dimming_end");
-	if (devm_request_irq(dev, decon->irq_de, decon_irq_handler,
-			0, pdev->name, decon)) {
+	if (decon->irq_de < 0 || devm_request_irq(dev, decon->irq_de,
+			decon_irq_handler, 0, pdev->name, decon)) {
 		decon->irq_de = -1;
 		decon_info(decon, "dimming end irq is not supported\n");
 	} else {
@@ -2701,6 +2742,12 @@ static int decon_probe(struct platform_device *pdev)
 	if (ret)
 		goto err;
 
+	if (decon->id >= MAX_DECON_CNT) {
+		decon_err(decon, "invalid decon id %u\n", decon->id);
+		ret = -EINVAL;
+		goto err;
+	}
+
 	decon_drvdata[decon->id] = decon;
 
 	spin_lock_init(&decon->slock);
@@ -2708,7 +2755,7 @@ static int decon_probe(struct platform_device *pdev)
 
 	ret = decon_init_resources(decon);
 	if (ret)
-		goto err;
+		goto err_regs;
 
 	/* set drvdata */
 	platform_set_drvdata(pdev, decon);
@@ -2719,7 +2766,7 @@ static int decon_probe(struct platform_device *pdev)
 	if (IS_ERR(decon->thread)) {
 		decon_err(decon, "failed to run display thread\n");
 		ret = PTR_ERR(decon->thread);
-		goto err;
+		goto err_kthread;
 	}
 	sched_setscheduler_nocheck(decon->thread, SCHED_FIFO, &param);
 
@@ -2739,10 +2786,23 @@ static int decon_probe(struct platform_device *pdev)
 
 	ret = component_add(dev, &decon_component_ops);
 	if (ret)
-		goto err;
+		goto err_component;
 
 	decon_info(decon, "successfully probed");
+	return 0;
 
+err_component:
+	if (decon->state == DECON_STATE_HANDOVER)
+		pm_runtime_put(decon->dev);
+	pm_runtime_disable(decon->dev);
+	exynos_hibernation_destroy(decon->hibernation);
+	kthread_stop(decon->thread);
+err_kthread:
+	__decon_unmap_regs(decon);
+	iounmap(decon->regs.ss_regs);
+	iounmap(decon->regs.regs);
+err_regs:
+	decon_drvdata[decon->id] = NULL;
 err:
 	return ret;
 }
@@ -2820,11 +2880,11 @@ static int decon_runtime_resume(struct device *dev)
 static int decon_atomic_suspend(struct decon_device *decon)
 {
 	struct drm_modeset_acquire_ctx ctx;
-	struct drm_atomic_state *suspend_state;
+	struct drm_atomic_commit *suspend_state;
 	int ret = 0;
 
 	if (!decon) {
-		decon_err(decon, "%s: decon is not ready\n", __func__);
+		pr_err("%s: decon is not ready\n", __func__);
 		return -EINVAL;
 	}
 	drm_modeset_acquire_init(&ctx, 0);
@@ -2845,13 +2905,13 @@ static int decon_atomic_resume(struct decon_device *decon)
 	int ret = 0;
 
 	if (!decon) {
-		decon_err(decon, "%s: decon is not ready\n", __func__);
+		pr_err("%s: decon is not ready\n", __func__);
 		return -EINVAL;
 	}
 	drm_modeset_acquire_init(&ctx, 0);
 	if (!IS_ERR_OR_NULL(decon->suspend_state)) {
 		ret = exynos_crtc_resume(decon->suspend_state, &ctx);
-		drm_atomic_state_put(decon->suspend_state);
+		drm_atomic_commit_put(decon->suspend_state);
 	}
 	decon->suspend_state = NULL;
 	drm_modeset_drop_locks(&ctx);

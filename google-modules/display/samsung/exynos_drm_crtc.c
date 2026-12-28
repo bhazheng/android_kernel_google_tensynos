@@ -40,7 +40,7 @@ enum crtc_active_state {
 };
 
 static void exynos_drm_crtc_atomic_enable(struct drm_crtc *crtc,
-					  struct drm_atomic_state *state)
+					  struct drm_atomic_commit *state)
 {
 	struct drm_crtc_state *old_state = drm_atomic_get_old_crtc_state(state, crtc);
 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
@@ -59,7 +59,7 @@ static void exynos_drm_crtc_atomic_enable(struct drm_crtc *crtc,
 }
 
 static void exynos_drm_crtc_atomic_disable(struct drm_crtc *crtc,
-					   struct drm_atomic_state *state)
+					   struct drm_atomic_commit *state)
 {
 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
 	const enum crtc_active_state active_state =
@@ -67,6 +67,10 @@ static void exynos_drm_crtc_atomic_disable(struct drm_crtc *crtc,
 
 	if (active_state == exynos_crtc->active_state)
 		return;
+
+	/* Drain the vblank timer before DECON releases the TE interrupt. */
+	if (active_state == CRTC_STATE_INACTIVE)
+		drm_crtc_vblank_off(crtc);
 
 	if (exynos_crtc->ops->disable)
 		exynos_crtc->ops->disable(exynos_crtc);
@@ -78,9 +82,6 @@ static void exynos_drm_crtc_atomic_disable(struct drm_crtc *crtc,
 
 		crtc->state->event = NULL;
 	}
-
-	if (active_state == CRTC_STATE_INACTIVE)
-		drm_crtc_vblank_off(crtc);
 
 	exynos_crtc->active_state = active_state;
 }
@@ -154,7 +155,7 @@ static void exynos_crtc_update_lut(struct drm_crtc *crtc,
 }
 
 static int exynos_crtc_atomic_check(struct drm_crtc *crtc,
-				     struct drm_atomic_state *state)
+				     struct drm_atomic_commit *state)
 {
 	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
@@ -203,9 +204,11 @@ static int exynos_crtc_atomic_check(struct drm_crtc *crtc,
 				const struct drm_format_info *info;
 				const struct dpu_fmt *fmt_info;
 
+				if (!plane_state->fb)
+					continue;
 				info = plane_state->fb->format;
 				fmt_info = dpu_find_fmt_info(info->format);
-				if (fmt_info->bpc == 10) {
+				if (fmt_info && fmt_info->bpc == 10) {
 					max_bpc = 10;
 					break;
 				}
@@ -270,7 +273,7 @@ static int exynos_crtc_atomic_check(struct drm_crtc *crtc,
 }
 
 static void exynos_crtc_atomic_begin(struct drm_crtc *crtc,
-				     struct drm_atomic_state *state)
+				     struct drm_atomic_commit *state)
 {
 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
 
@@ -279,7 +282,7 @@ static void exynos_crtc_atomic_begin(struct drm_crtc *crtc,
 }
 
 static void exynos_crtc_atomic_flush(struct drm_crtc *crtc,
-				     struct drm_atomic_state *state)
+				     struct drm_atomic_commit *state)
 {
 	struct drm_crtc_state *old_crtc_state = drm_atomic_get_old_crtc_state(state, crtc);
 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
@@ -403,22 +406,20 @@ static void exynos_drm_crtc_destroy_state(struct drm_crtc *crtc,
 	kfree(exynos_crtc_state);
 }
 
-static void exynos_drm_crtc_reset(struct drm_crtc *crtc)
+static struct drm_crtc_state *
+exynos_drm_crtc_create_state(struct drm_crtc *crtc)
 {
 	struct exynos_drm_crtc_state *exynos_crtc_state;
 
-	if (crtc->state) {
-		exynos_drm_crtc_destroy_state(crtc, crtc->state);
-		crtc->state = NULL;
+	exynos_crtc_state = kzalloc(sizeof(*exynos_crtc_state), GFP_KERNEL);
+	if (!exynos_crtc_state) {
+		pr_err("failed to allocate exynos crtc state\n");
+		return ERR_PTR(-ENOMEM);
 	}
 
-	exynos_crtc_state = kzalloc(sizeof(*exynos_crtc_state), GFP_KERNEL);
-	if (exynos_crtc_state) {
-		exynos_crtc_state->dqe.enabled = true;
-		__drm_atomic_helper_crtc_reset(crtc, &exynos_crtc_state->base);
-	} else {
-		pr_err("failed to allocate exynos crtc state\n");
-	}
+	exynos_crtc_state->dqe.enabled = true;
+	__drm_atomic_helper_crtc_state_init(&exynos_crtc_state->base, crtc);
+	return &exynos_crtc_state->base;
 }
 
 static struct drm_crtc_state *
@@ -477,18 +478,18 @@ exynos_drm_crtc_duplicate_state(struct drm_crtc *crtc)
 	return &copy->base;
 }
 
-struct drm_atomic_state
+struct drm_atomic_commit
 *exynos_duplicate_active_crtc_state(struct drm_crtc *crtc,
 				struct drm_modeset_acquire_ctx *ctx)
 {
 	struct drm_device *dev = crtc->dev;
-	struct drm_atomic_state *state;
+	struct drm_atomic_commit *state;
 	struct drm_crtc_state *crtc_state;
 	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
 	struct decon_device *decon = exynos_crtc->ctx;
 	int err;
 
-	state = drm_atomic_state_alloc(dev);
+	state = drm_atomic_commit_alloc(dev);
 	if (!state)
 		return ERR_PTR(-ENOMEM);
 
@@ -502,7 +503,7 @@ struct drm_atomic_state
 
 	if (!crtc_state->active) {
 		if (!atomic_read(&decon->recovery.recovering)) {
-			drm_atomic_state_put(state);
+			drm_atomic_commit_put(state);
 			return NULL;
 		}
 		pr_warn("crtc[%s]: skipping duplication of inactive crtc state\n", crtc->name);
@@ -523,14 +524,14 @@ struct drm_atomic_state
 
 free_state:
 	if (err < 0) {
-		drm_atomic_state_put(state);
+		drm_atomic_commit_put(state);
 		state = ERR_PTR(err);
 	}
 
 	return state;
 }
 
-struct drm_atomic_state
+struct drm_atomic_commit
 *exynos_crtc_suspend(struct drm_crtc *crtc,
 			struct drm_modeset_acquire_ctx *ctx)
 {
@@ -539,16 +540,16 @@ struct drm_atomic_state
 	struct drm_connector_state *conn_state;
 	struct drm_plane *plane;
 	struct drm_plane_state *plane_state;
-	struct drm_atomic_state *state, *suspend_state;
+	struct drm_atomic_commit *state, *suspend_state;
 	int ret, i;
 
 	suspend_state = exynos_duplicate_active_crtc_state(crtc, ctx);
 	if (IS_ERR_OR_NULL(suspend_state))
 		return suspend_state;
 
-	state = drm_atomic_state_alloc(crtc->dev);
+	state = drm_atomic_commit_alloc(crtc->dev);
 	if (!state) {
-		drm_atomic_state_put(suspend_state);
+		drm_atomic_commit_put(suspend_state);
 		return ERR_PTR(-ENOMEM);
 	}
 	state->acquire_ctx = ctx;
@@ -590,22 +591,23 @@ retry:
 	ret = drm_atomic_commit(state);
 out:
 	if (ret == -EDEADLK) {
-		drm_atomic_state_clear(state);
-		drm_atomic_state_clear(suspend_state);
+		drm_atomic_commit_clear(state);
 		ret = drm_modeset_backoff(ctx);
 		if (!ret)
 			goto retry;
+		drm_atomic_commit_put(suspend_state);
+		suspend_state = ERR_PTR(ret);
 	} else if (ret) {
-		drm_atomic_state_put(suspend_state);
+		drm_atomic_commit_put(suspend_state);
 		suspend_state = ERR_PTR(ret);
 	}
 
-	drm_atomic_state_put(state);
+	drm_atomic_commit_put(state);
 
 	return suspend_state;
 }
 
-int exynos_crtc_resume(struct drm_atomic_state *state,
+int exynos_crtc_resume(struct drm_atomic_commit *state,
 				struct drm_modeset_acquire_ctx *ctx)
 {
 	return drm_atomic_helper_commit_duplicated_state(state, ctx);
@@ -734,10 +736,20 @@ static int exynos_drm_crtc_set_property(struct drm_crtc *crtc,
 				sizeof(struct drm_clip_rect), -1, &replaced);
 		return ret;
 	} else if (property == exynos_crtc->props.cgc_lut_fd) {
-		if (exynos_crtc_state->cgc_gem)
+		struct drm_gem_object *obj;
+
+		if (exynos_crtc_state->cgc_gem) {
 			drm_gem_object_put(exynos_crtc_state->cgc_gem);
-		exynos_crtc_state->cgc_gem = (U642I64(val) >= 0) ?
-			exynos_drm_gem_fd_to_obj(crtc->dev, U642I64(val)) : NULL;
+			exynos_crtc_state->cgc_gem = NULL;
+		}
+		if (U642I64(val) >= 0) {
+			obj = exynos_drm_gem_fd_to_obj(crtc->dev, U642I64(val));
+			if (IS_ERR_OR_NULL(obj)) {
+				pr_err("failed to import cgc lut gem object\n");
+				return obj ? PTR_ERR(obj) : -EINVAL;
+			}
+			exynos_crtc_state->cgc_gem = obj;
+		}
 		replaced = true;
 	} else if (property == exynos_crtc->props.expected_present_time) {
 		exynos_crtc_state->expected_present_time = val;
@@ -790,12 +802,24 @@ static int exynos_drm_crtc_get_property(struct drm_crtc *crtc,
 		*val = (exynos_crtc_state->partial) ?
 			exynos_crtc_state->partial->base.id : 0;
 	} else if (property == exynos_crtc->props.cgc_lut_fd) {
-		*val =  (exynos_crtc_state->cgc_gem) ?
-			dma_buf_fd(exynos_crtc_state->cgc_gem->dma_buf, 0) : 0;
+		if (exynos_crtc_state->cgc_gem && exynos_crtc_state->cgc_gem->dma_buf) {
+			struct dma_buf *dmabuf = exynos_crtc_state->cgc_gem->dma_buf;
+			int fd;
+
+			get_dma_buf(dmabuf);
+			fd = dma_buf_fd(dmabuf, 0);
+			if (fd < 0) {
+				dma_buf_put(dmabuf);
+				return fd;
+			}
+			*val = fd;
+		} else {
+			*val = 0;
+		}
 	} else if (property == exynos_crtc->props.expected_present_time) {
 		*val = exynos_crtc_state->expected_present_time;
 	} else if (property == exynos_crtc->props.rcd_plane_id) {
-		*val = decon->rcd->plane.base.base.id;
+		*val = decon->rcd ? decon->rcd->plane.base.base.id : 0;
 	} else if (property == exynos_crtc->props.histogram_roi) {
 		*val = (exynos_crtc_state->histogram_roi) ?
 			exynos_crtc_state->histogram_roi->base.id : 0;
@@ -880,7 +904,7 @@ static int exynos_drm_crtc_late_register(struct drm_crtc *crtc)
 static const struct drm_crtc_funcs exynos_crtc_funcs = {
 	.set_config		= drm_atomic_helper_set_config,
 	.page_flip		= drm_atomic_helper_page_flip,
-	.reset			= exynos_drm_crtc_reset,
+	.atomic_create_state	= exynos_drm_crtc_create_state,
 	.atomic_duplicate_state	= exynos_drm_crtc_duplicate_state,
 	.atomic_destroy_state	= exynos_drm_crtc_destroy_state,
 	.atomic_set_property	= exynos_drm_crtc_set_property,
@@ -1053,7 +1077,7 @@ static int exynos_drm_crtc_histogram_channels_property(struct exynos_drm_crtc *e
 	if (!prop)
 		return -ENOMEM;
 
-	drm_object_attach_property(&crtc->base, prop, HISTOGRAM_MAX);
+	drm_object_attach_property(&crtc->base, prop, bitmask);
 	exynos_crtc->props.histogram_channels = prop;
 
 	return 0;
@@ -1274,7 +1298,7 @@ void exynos_drm_crtc_te_handler(struct drm_crtc *crtc)
 		exynos_crtc->ops->te_handler(exynos_crtc);
 }
 
-void exynos_crtc_wait_for_flip_done(struct drm_atomic_state *old_state)
+void exynos_crtc_wait_for_flip_done(struct drm_atomic_commit *old_state)
 {
 	struct drm_crtc *crtc;
 	struct drm_crtc_state *old_crtc_state, *new_crtc_state;
@@ -1319,7 +1343,7 @@ bool exynos_crtc_needs_disable(struct drm_crtc_state *old_state,
 }
 
 void exynos_crtc_set_mode(struct drm_device *dev,
-			struct drm_atomic_state *old_state)
+			struct drm_atomic_commit *old_state)
 {
 	struct drm_crtc *crtc;
 	struct drm_crtc_state *new_crtc_state;
@@ -1349,7 +1373,7 @@ void exynos_crtc_set_mode(struct drm_device *dev,
 		struct drm_display_mode *mode, *adjusted_mode;
 		struct drm_bridge *bridge;
 
-		if (!new_conn_state->best_encoder)
+		if (!new_conn_state->best_encoder || !new_conn_state->crtc)
 			continue;
 
 		encoder = new_conn_state->best_encoder;
@@ -1377,5 +1401,6 @@ void exynos_crtc_set_mode(struct drm_device *dev,
 
 		bridge = drm_bridge_chain_get_first_bridge(encoder);
 		drm_bridge_chain_mode_set(bridge, mode, adjusted_mode);
+		drm_bridge_put(bridge);
 	}
 }

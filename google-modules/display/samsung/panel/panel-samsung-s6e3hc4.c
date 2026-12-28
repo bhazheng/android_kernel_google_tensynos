@@ -579,7 +579,7 @@ static void s6e3hc4_panel_idle_notification(struct exynos_panel *ctx,
 {
 	char event_string[64];
 	char *envp[] = { event_string, NULL };
-	struct drm_device *dev = ctx->bridge.dev;
+	struct drm_device *dev = ctx->bridge->dev;
 
 	if (vrefresh == idle_te_vrefresh)
 		return;
@@ -673,7 +673,7 @@ static bool s6e3hc4_set_self_refresh(struct exynos_panel *ctx, bool enable)
 	return true;
 }
 
-static int s6e3hc4_atomic_check(struct exynos_panel *ctx, struct drm_atomic_state *state)
+static int s6e3hc4_atomic_check(struct exynos_panel *ctx, struct drm_atomic_commit *state)
 {
 	struct drm_connector *conn = &ctx->exynos_connector.base;
 	struct drm_connector_state *new_conn_state = drm_atomic_get_new_connector_state(state, conn);
@@ -1585,11 +1585,17 @@ static void s6e3hc4_panel_init(struct exynos_panel *ctx)
 
 static int s6e3hc4_panel_probe(struct mipi_dsi_device *dsi)
 {
+	const struct exynos_panel_desc *desc;
 	struct s6e3hc4_panel *spanel;
 
-	spanel = devm_kzalloc(&dsi->dev, sizeof(*spanel), GFP_KERNEL);
-	if (!spanel)
-		return -ENOMEM;
+	desc = of_device_get_match_data(&dsi->dev);
+	if (!desc)
+		return -EINVAL;
+
+	spanel = devm_drm_panel_alloc(&dsi->dev, struct s6e3hc4_panel, base.panel,
+				      desc->panel_func, DRM_MODE_CONNECTOR_DSI);
+	if (IS_ERR(spanel))
+		return PTR_ERR(spanel);
 
 	spanel->base.op_hz = 120;
 	spanel->hw_vrefresh = 60;

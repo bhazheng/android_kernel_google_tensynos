@@ -79,6 +79,7 @@ struct dsim_device {
 	struct mipi_dsi_host dsi_host;
 	struct device *dev;
 	struct drm_bridge *panel_bridge;
+	bool panel_bridge_ref;
 	struct mipi_dsi_device *dsi_device;
 	struct device_link *dev_link;
 	bool encoder_initialized;
@@ -179,7 +180,7 @@ exynos_get_dual_dsi(enum dsim_dual_dsi dual_dsi)
 
 	for (i = 0; i < MAX_DSI_CNT; i++) {
 		dsim = dsim_drvdata[i];
-		if (dsim->dual_dsi == dual_dsi)
+		if (dsim && dsim->dual_dsi == dual_dsi)
 			return dsim;
 	}
 

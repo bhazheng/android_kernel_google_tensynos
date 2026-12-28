@@ -18,7 +18,6 @@
 #include <drm/drm_bridge.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_crtc_helper.h>
-#include <drm/drm_fb_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_fourcc_gs101.h>
 #include <drm/drm_gem_framebuffer_helper.h>
@@ -53,6 +52,7 @@ static const struct drm_framebuffer_funcs exynos_drm_fb_funcs = {
 
 static struct drm_framebuffer *
 exynos_drm_framebuffer_init(struct drm_device *dev,
+			    const struct drm_format_info *info,
 			    const struct drm_mode_fb_cmd2 *mode_cmd,
 			    struct drm_gem_object **obj,
 			    int count)
@@ -68,7 +68,7 @@ exynos_drm_framebuffer_init(struct drm_device *dev,
 	for (i = 0; i < count; i++)
 		fb->obj[i] = obj[i];
 
-	drm_helper_mode_fill_fb_struct(dev, fb, mode_cmd);
+	drm_helper_mode_fill_fb_struct(dev, fb, info, mode_cmd);
 
 	ret = drm_framebuffer_init(dev, fb, &exynos_drm_fb_funcs);
 	if (ret < 0) {
@@ -118,7 +118,7 @@ static size_t get_plane_size(const struct drm_mode_fb_cmd2 *mode_cmd, u32 idx,
 	} else {
 		height = (idx == 0) ? mode_cmd->height :
 			DIV_ROUND_UP(mode_cmd->height, info->vsub);
-		size = height * mode_cmd->pitches[idx];
+		size = (size_t)height * mode_cmd->pitches[idx];
 	}
 
 	return size;
@@ -126,12 +126,12 @@ static size_t get_plane_size(const struct drm_mode_fb_cmd2 *mode_cmd, u32 idx,
 
 static struct drm_framebuffer *
 exynos_user_fb_create(struct drm_device *dev, struct drm_file *file_priv,
+		      const struct drm_format_info *info,
 		      const struct drm_mode_fb_cmd2 *mode_cmd)
 {
-	const struct drm_format_info *info = drm_get_format_info(dev, mode_cmd);
 	struct drm_gem_object *obj[MAX_FB_BUFFER] = { 0 };
 	struct drm_framebuffer *fb;
-	size_t size;
+	size_t size = 0;
 	int i;
 	int ret;
 
@@ -165,13 +165,18 @@ exynos_user_fb_create(struct drm_device *dev, struct drm_file *file_priv,
 		}
 
 		size = get_plane_size(mode_cmd, i, info);
-		if (!size || mode_cmd->offsets[i] + size > obj[i]->size) {
-			DRM_ERROR("offsets[%d](%d) size(%zd) obj[%d]->size(%zd)\n",
-					i, mode_cmd->offsets[i], size, i,
-					obj[i]->size);
-			i++;
-			ret = -EINVAL;
-			goto err;
+		{
+			size_t end;
+
+			if (!size || check_add_overflow((size_t)mode_cmd->offsets[i], size, &end) ||
+			    end > obj[i]->size) {
+				DRM_ERROR("offsets[%d](%d) size(%zd) obj[%d]->size(%zd)\n",
+						i, mode_cmd->offsets[i], size, i,
+						obj[i]->size);
+				i++;
+				ret = -EINVAL;
+				goto err;
+			}
 		}
 	}
 
@@ -180,7 +185,7 @@ exynos_user_fb_create(struct drm_device *dev, struct drm_file *file_priv,
 	DRM_DEBUG("offset(%d), handle(%d), size(%lu)\n", mode_cmd->offsets[0],
 			mode_cmd->handles[0], size);
 
-	fb = exynos_drm_framebuffer_init(dev, mode_cmd, obj, i);
+	fb = exynos_drm_framebuffer_init(dev, info, mode_cmd, obj, i);
 	if (IS_ERR(fb)) {
 		ret = PTR_ERR(fb);
 		goto err;
@@ -197,12 +202,14 @@ err:
 }
 
 static const struct drm_format_info *
-exynos_get_format_info(const struct drm_mode_fb_cmd2 *cmd)
+exynos_get_format_info(u32 pixel_format, u64 modifier)
 {
 	const struct drm_format_info *info = NULL;
 
-	if (cmd->modifier[0] == DRM_FORMAT_MOD_SAMSUNG_COLORMAP) {
-		info = drm_format_info(cmd->pixel_format);
+	if (modifier == DRM_FORMAT_MOD_SAMSUNG_COLORMAP) {
+		info = drm_format_info(pixel_format);
+		if (!info)
+			return NULL;
 		if (info->format == DRM_FORMAT_BGRA8888)
 			return info;
 
@@ -339,7 +346,7 @@ static void wb_conn_state_to_win_config(struct dpu_bts_win_config *win_config,
 }
 
 static void exynos_atomic_bts_pre_update(struct drm_device *dev,
-					 struct drm_atomic_state *old_state)
+					 struct drm_atomic_commit *old_state)
 {
 	struct decon_device *decon;
 	struct drm_crtc *crtc;
@@ -360,7 +367,7 @@ static void exynos_atomic_bts_pre_update(struct drm_device *dev,
 				       new_plane_state, i) {
 		dpp = plane_to_dpp(to_exynos_plane(plane));
 		if (test_bit(DPP_ATTR_RCD, &dpp->attr)) {
-			if (new_plane_state->crtc) {
+			if (new_plane_state->crtc && new_plane_state->fb) {
 				decon = crtc_to_decon(new_plane_state->crtc);
 				win_config = &decon->bts.rcd_win_config.win;
 				plane_state_to_win_config(win_config, new_plane_state, dpp);
@@ -370,23 +377,22 @@ static void exynos_atomic_bts_pre_update(struct drm_device *dev,
 			}
 			continue;
 		}
-		if (new_plane_state->crtc) {
+		if (new_plane_state->crtc && new_plane_state->fb) {
 			const int zpos = new_plane_state->normalized_zpos;
 
 			decon = crtc_to_decon(new_plane_state->crtc);
-			win_config = &decon->bts.win_config[zpos];
+			if (zpos >= 0 && zpos < MAX_WIN_PER_DECON) {
+				win_config = &decon->bts.win_config[zpos];
+				plane_state_to_win_config(win_config, new_plane_state, dpp);
+			}
 
-			plane_state_to_win_config(win_config, new_plane_state, dpp);
-
-			decon->dpp[i]->dbg_dma_addr =
+			dpp->dbg_dma_addr =
 				exynos_drm_fb_dma_addr(new_plane_state->fb, 0);
 		}
 
 		if ((old_plane_state->crtc != new_plane_state->crtc) &&
 		    old_plane_state->crtc) {
-			decon = crtc_to_decon(old_plane_state->crtc);
-
-			decon->dpp[i]->dbg_dma_addr = 0;
+			dpp->dbg_dma_addr = 0;
 		}
 	}
 
@@ -466,7 +472,7 @@ static void exynos_atomic_bts_pre_update(struct drm_device *dev,
 }
 
 static void exynos_atomic_bts_post_update(struct drm_device *dev,
-					  struct drm_atomic_state *old_state)
+					  struct drm_atomic_commit *old_state)
 {
 	struct decon_device *decon;
 	struct drm_crtc *crtc;
@@ -488,16 +494,22 @@ static void exynos_atomic_bts_post_update(struct drm_device *dev,
 			 * applied in hardware for debugging purposes.
 			 * plane order == dpp channel order
 			 */
-			for (j = 0; j < MAX_PLANE; ++j) {
+			for (j = 0; j < decon->dpp_cnt; ++j) {
+				int k;
+
 				dpp = decon->dpp[j];
-				if (dpp->win_id >= MAX_PLANE)
+				if (!dpp || dpp->win_id >= MAX_WIN_PER_DECON)
 					continue;
 
-				win_config =
-					&decon->bts.win_config[dpp->win_id];
-				if (win_config->state == DPU_WIN_STATE_BUFFER &&
-						win_config->is_comp)
-					dpp->comp_src = win_config->comp_src;
+				for (k = 0; k < MAX_WIN_PER_DECON; ++k) {
+					win_config = &decon->bts.win_config[k];
+					if (win_config->state == DPU_WIN_STATE_BUFFER &&
+					    win_config->is_comp &&
+					    win_config->dpp_id == dpp->id) {
+						dpp->comp_src = win_config->comp_src;
+						break;
+					}
+				}
 			}
 
 			decon->bts.ops->update_bw(decon, true);
@@ -531,11 +543,16 @@ static int rmem_device_init(struct reserved_mem *rmem, struct device *dev)
  */
 static void rmem_device_release(struct reserved_mem *rmem, struct device *dev)
 {
-	struct page *first = phys_to_page(PAGE_ALIGN(rmem->base));
-	struct page *last = phys_to_page((rmem->base + rmem->size) & PAGE_MASK);
+	phys_addr_t start = PAGE_ALIGN(rmem->base);
+	phys_addr_t end = (rmem->base + rmem->size) & PAGE_MASK;
 	struct page *page;
+	struct page *last;
 
-	for (page = first; page != last; page++) {
+	if (start >= end)
+		return;
+
+	last = phys_to_page(end);
+	for (page = phys_to_page(start); page < last; page++) {
 		__ClearPageReserved(page);
 		set_page_count(page, 1);
 		__free_pages(page, 0);
@@ -565,6 +582,7 @@ void exynos_rmem_register(struct decon_device *decon)
 	rmem = of_reserved_mem_lookup(rmem_np);
 	if (!rmem) {
 		pr_err("failed to reserve memory lookup\n");
+		of_node_put(rmem_np);
 		return;
 	}
 
@@ -583,7 +601,7 @@ static void exynos_rmem_free(struct decon_device *decon)
 }
 
 static void
-exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_state *old_state,
+exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_commit *old_state,
 			unsigned int *disabling_crtc_mask)
 {
 	struct decon_device *decon;
@@ -639,6 +657,7 @@ exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_state *old_stat
 		 */
 		bridge = drm_bridge_chain_get_first_bridge(encoder);
 		drm_atomic_bridge_chain_disable(bridge, old_state);
+		drm_bridge_put(bridge);
 	}
 
 	for_each_oldnew_crtc_in_state(old_state, crtc, old_crtc_state,
@@ -752,6 +771,7 @@ exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_state *old_stat
 		}
 
 		drm_atomic_bridge_chain_post_disable(bridge, old_state);
+		drm_bridge_put(bridge);
 	}
 }
 
@@ -771,7 +791,7 @@ exynos_disable_outputs(struct drm_device *dev, struct drm_atomic_state *old_stat
  * PM since planes updates then only happen when the CRTC is actually enabled.
  */
 static void exynos_drm_atomic_helper_commit_modeset_disables(struct drm_device *dev,
-			struct drm_atomic_state *old_state, unsigned int *disabling_crtc_mask)
+			struct drm_atomic_commit *old_state, unsigned int *disabling_crtc_mask)
 {
 	exynos_disable_outputs(dev, old_state, disabling_crtc_mask);
 
@@ -781,7 +801,7 @@ static void exynos_drm_atomic_helper_commit_modeset_disables(struct drm_device *
 	exynos_crtc_set_mode(dev, old_state);
 }
 
-static void exynos_atomic_commit_tail(struct drm_atomic_state *old_state)
+static void exynos_atomic_commit_tail(struct drm_atomic_commit *old_state)
 {
 	int i;
 	struct drm_device *dev = old_state->dev;

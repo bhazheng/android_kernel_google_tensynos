@@ -11,6 +11,7 @@
 #include <linux/delay.h>
 
 #include <linux/delay.h>
+#include <linux/hex.h>
 
 #include "gs_panel/gs_panel_funcs_defaults.h"
 #include "gs_panel/gs_panel.h"

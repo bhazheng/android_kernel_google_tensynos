@@ -59,23 +59,33 @@ void *exynos_drm_gem_get_vaddr(struct exynos_drm_gem *exynos_gem_obj)
 {
 	struct dma_buf_attachment *attach = exynos_gem_obj->base.import_attach;
 	struct iosys_map map;
+	void *vaddr;
 	int ret;
 
 	if (WARN_ON(!attach))
 		return NULL;
 
-	if (!exynos_gem_obj->vaddr) {
+	vaddr = READ_ONCE(exynos_gem_obj->vaddr);
+	if (!vaddr) {
+		void *prev;
+
 		ret = dma_buf_vmap_unlocked(attach->dmabuf, &map);
 		if (ret) {
 			pr_err("Failed to map virtual address\n");
 			return NULL;
 		}
 
-		exynos_gem_obj->vaddr = map.vaddr;
-		pr_debug("mapped vaddr: %pK\n", exynos_gem_obj->vaddr);
+		prev = cmpxchg(&exynos_gem_obj->vaddr, NULL, map.vaddr);
+		if (prev) {
+			dma_buf_vunmap_unlocked(attach->dmabuf, &map);
+			vaddr = prev;
+		} else {
+			vaddr = map.vaddr;
+			pr_debug("mapped vaddr: %pK\n", vaddr);
+		}
 	}
 
-	return exynos_gem_obj->vaddr;
+	return vaddr;
 }
 
 static const struct vm_operations_struct exynos_drm_gem_vm_ops = {
@@ -125,6 +135,7 @@ exynos_drm_gem_prime_import_sg_table(struct drm_device *dev,
 	dma_addr = sg_dma_address(sgt->sgl);
 	if (IS_ERR_VALUE(dma_addr)) {
 		pr_err("Failed to allocate IOVM (%lld)\n", dma_addr);
+		drm_gem_object_release(&exynos_gem_obj->base);
 		kfree(exynos_gem_obj);
 		return ERR_PTR(dma_addr);
 	}
@@ -173,11 +184,8 @@ static int exynos_drm_gem_create(struct drm_device *dev, struct drm_file *filep,
 		exynos_gem_obj->flags |= flags;
 
 		ret = drm_gem_handle_create(filep, obj, gem_handle);
-		if (ret) {
+		if (ret)
 			pr_err("Failed to create a handle of GEM\n");
-			/* drop ref from import */
-			dma_buf_put(dmabuf);
-		}
 
 		/* drop ref from import - handle holds it now */
 		drm_gem_object_put(obj);
@@ -193,11 +201,20 @@ int exynos_drm_gem_dumb_create(struct drm_file *file_priv,
 			       struct drm_device *dev,
 			       struct drm_mode_create_dumb *args)
 {
+	u64 min_pitch, size;
 	unsigned int handle;
 	int ret;
 
-	args->pitch = args->width * DIV_ROUND_UP(args->bpp, 8);
-	args->size = PAGE_ALIGN(args->pitch * args->height);
+	min_pitch = (u64)args->width * DIV_ROUND_UP((u64)args->bpp, 8);
+	if (!min_pitch || min_pitch > U32_MAX)
+		return -EINVAL;
+
+	if (check_mul_overflow(min_pitch, (u64)args->height, &size) ||
+	    !size || size > SIZE_MAX - PAGE_SIZE + 1)
+		return -EINVAL;
+
+	args->pitch = (u32)min_pitch;
+	args->size = PAGE_ALIGN(size);
 
 	ret = exynos_drm_gem_create(dev, file_priv, args->size,
 				    EXYNOS_DRM_GEM_FLAG_DUMB_BUF, &handle);
@@ -290,14 +307,11 @@ static int exynos_drm_gem_offset(struct drm_device *dev, struct drm_file *filep,
 	struct drm_gem_object *obj;
 	int ret = 0;
 
-	mutex_lock(&dev->struct_mutex);
-
 	obj = drm_gem_object_lookup(filep, handle);
 	if (!obj) {
 		pr_err("Failed to lookup gem object from handle %u.\n",
 			  handle);
-		ret = -EINVAL;
-		goto unlock;
+		return -EINVAL;
 	}
 
 	ret = drm_gem_create_mmap_offset(obj);
@@ -310,8 +324,6 @@ static int exynos_drm_gem_offset(struct drm_device *dev, struct drm_file *filep,
 	*offset = drm_vma_node_offset_addr(&obj->vma_node);
 out:
 	drm_gem_object_put(obj);
-unlock:
-	mutex_unlock(&dev->struct_mutex);
 
 	return ret;
 }
