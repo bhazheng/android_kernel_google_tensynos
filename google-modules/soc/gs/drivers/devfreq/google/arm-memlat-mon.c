@@ -30,7 +30,7 @@
 #include <linux/spinlock.h>
 
 // Note: This header comes from $KERNEL_SRC/drivers/devfreq
-#include <governor.h>
+#include <linux/devfreq-governor.h>
 #include "governor_memlat.h"
 
 static DEFINE_PER_CPU(bool, is_idle);
@@ -116,6 +116,7 @@ struct memlat_mon_spec {
 
 static struct workqueue_struct *memlat_wq;
 static LIST_HEAD(cpu_grp_list);
+static DEFINE_MUTEX(cpu_grp_list_lock);
 static DEFINE_PER_CPU(struct memlat_cpu_grp*, cpu_grp_p);
 
 #define MAX_COUNT_LIM 0xFFFFFFFFFFFFFFFF
@@ -125,8 +126,14 @@ int get_ev_data(int cpu, int inst_ev, int cyc_ev, int stall_ev, int cachemiss_ev
 				      unsigned long *stall, unsigned long *cachemiss)
 {
 	struct memlat_cpu_grp *cpu_grp = per_cpu(cpu_grp_p, cpu);
-	struct memlat_mon *mons = cpu_grp->mons;
-	struct cpu_data *cpu_data = to_cpu_data(cpu_grp, cpu);
+	struct memlat_mon *mons;
+	struct cpu_data *cpu_data;
+
+	if (!cpu_grp || !cpu_grp->mons)
+		return -ENODEV;
+
+	mons = cpu_grp->mons;
+	cpu_data = to_cpu_data(cpu_grp, cpu);
 
 	if (cpu_grp->common_ev_ids[INST_IDX] != inst_ev ||
 	    cpu_grp->common_ev_ids[CYC_IDX] != cyc_ev ||
@@ -156,9 +163,10 @@ static inline void read_event(struct event_data *event)
 	if (!per_cpu(is_on, event->pevent->cpu))
 		return;
 
-	total = per_cpu(is_idle, event->pevent->cpu) ?
-		 event->total : perf_event_read_value(event->pevent, &enabled, &running);
-	ev_count = total - event->prev_count;
+	total = smp_load_acquire(per_cpu_ptr(&is_idle, event->pevent->cpu)) ?
+		READ_ONCE(event->total) :
+		perf_event_read_value(event->pevent, &enabled, &running);
+	ev_count = total >= event->prev_count ? total - event->prev_count : 0;
 	event->prev_count = total;
 	event->last_delta = ev_count;
 }
@@ -183,7 +191,31 @@ static inline void read_event_local(struct event_data *event)
 	if (ret)
 		pr_err("read event fail %d\n", ret);
 	else
-		event->total = total;
+		WRITE_ONCE(event->total, total);
+}
+
+static void read_events_local_cpu(unsigned int cpu)
+{
+	struct memlat_cpu_grp *cpu_grp = per_cpu(cpu_grp_p, cpu);
+	struct cpu_data *cpu_data;
+	struct memlat_mon *mon;
+	unsigned int i, mon_idx;
+
+	if (!cpu_grp || !cpumask_test_cpu(cpu, &cpu_grp->cpus))
+		return;
+
+	cpu_data = to_cpu_data(cpu_grp, cpu);
+	for (i = 0; i < NUM_COMMON_EVS; i++)
+		read_event_local(&cpu_data->common_evs[i]);
+
+	for (i = 0; i < cpu_grp->num_mons; i++) {
+		mon = &cpu_grp->mons[i];
+		if (!mon->is_active || !mon->miss_ev ||
+		    !cpumask_test_cpu(cpu, &mon->cpus))
+			continue;
+		mon_idx = cpu - cpumask_first(&mon->cpus);
+		read_event_local(&mon->miss_ev[mon_idx]);
+	}
 }
 
 static void vendor_update_event_cpu_idle_enter(void *data, int *state, struct cpuidle_device *dev)
@@ -191,8 +223,10 @@ static void vendor_update_event_cpu_idle_enter(void *data, int *state, struct cp
 	if (!__this_cpu_read(is_on))
 		return;
 
-	__this_cpu_write(is_idle, true);
+	/* Snapshot hardware counters before this CPU stops counting in idle. */
+	read_events_local_cpu(raw_smp_processor_id());
 	__this_cpu_write(cpu_idle_state, *state);
+	smp_store_release(this_cpu_ptr(&is_idle), true);
 }
 
 static void vendor_update_event_cpu_idle_exit(void *data, int state, struct cpuidle_device *dev)
@@ -232,10 +266,10 @@ static void update_counts(struct memlat_cpu_grp *cpu_grp)
 			common_evs[STALL_IDX].last_delta =
 				common_evs[CYC_IDX].last_delta;
 
-		cpu_data->freq = common_evs[CYC_IDX].last_delta / delta;
-		cpu_data->stall_pct = mult_frac(100,
-				common_evs[STALL_IDX].last_delta,
-				common_evs[CYC_IDX].last_delta);
+		cpu_data->freq = delta ? common_evs[CYC_IDX].last_delta / delta : 0;
+		cpu_data->stall_pct = common_evs[CYC_IDX].last_delta ?
+			mult_frac(100, common_evs[STALL_IDX].last_delta,
+				  common_evs[CYC_IDX].last_delta) : 0;
 	}
 
 	for (i = 0; i < cpu_grp->num_mons; i++) {
@@ -250,12 +284,27 @@ static void update_counts(struct memlat_cpu_grp *cpu_grp)
 		}
 	}
 
-	spin_lock(&cpu_data->pmu_lock);
-	cpu_data->inst = common_evs[INST_IDX].last_delta;
-	cpu_data->cyc = common_evs[CYC_IDX].last_delta;
-	cpu_data->stall = common_evs[STALL_IDX].last_delta;
-	cpu_data->cachemiss = mon->miss_ev[mon_idx].last_delta;
-	spin_unlock(&cpu_data->pmu_lock);
+	for_each_cpu(cpu, &cpu_grp->cpus) {
+		unsigned long cachemiss = 0;
+
+		cpu_data = to_cpu_data(cpu_grp, cpu);
+		common_evs = cpu_data->common_evs;
+		if (cpu_grp->num_mons > 0) {
+			mon = &cpu_grp->mons[0];
+			if (mon->is_active && mon->miss_ev &&
+			    cpumask_test_cpu(cpu, &mon->cpus)) {
+				mon_idx = cpu - cpumask_first(&mon->cpus);
+				cachemiss = mon->miss_ev[mon_idx].last_delta;
+			}
+		}
+
+		spin_lock(&cpu_data->pmu_lock);
+		cpu_data->inst = common_evs[INST_IDX].last_delta;
+		cpu_data->cyc = common_evs[CYC_IDX].last_delta;
+		cpu_data->stall = common_evs[STALL_IDX].last_delta;
+		cpu_data->cachemiss = cachemiss;
+		spin_unlock(&cpu_data->pmu_lock);
+	}
 }
 
 static unsigned long get_cnt(struct memlat_hwmon *hw)
@@ -334,7 +383,7 @@ static int memlat_cpuhp_up(unsigned int cpu)
 {
 	int ret = 0;
 	unsigned int i, mon_idx;
-	struct memlat_cpu_grp *cpu_grp;
+	struct memlat_cpu_grp *cpu_grp = NULL, *iter;
 	struct memlat_mon *mon;
 	struct cpu_data *cpu_data;
 	struct event_data *common_evs;
@@ -343,13 +392,17 @@ static int memlat_cpuhp_up(unsigned int cpu)
 	if (!attr)
 		return -ENOMEM;
 
-	list_for_each_entry(cpu_grp, &cpu_grp_list, node) {
-		if (!cpu_grp->initialized)
+	mutex_lock(&cpu_grp_list_lock);
+	list_for_each_entry(iter, &cpu_grp_list, node) {
+		if (!iter->initialized)
 			continue;
 
-		if (cpumask_test_cpu(cpu, &cpu_grp->cpus))
+		if (cpumask_test_cpu(cpu, &iter->cpus)) {
+			cpu_grp = iter;
 			break;
+		}
 	}
+	mutex_unlock(&cpu_grp_list_lock);
 
 	if (!cpu_grp) {
 		kfree(attr);
@@ -400,17 +453,21 @@ static int memlat_cpuhp_down(unsigned int cpu)
 {
 	int ret = 0;
 	unsigned int i, mon_idx;
-	struct memlat_cpu_grp *cpu_grp;
+	struct memlat_cpu_grp *cpu_grp = NULL, *iter;
 	struct memlat_mon *mon;
 	struct cpu_data *cpu_data;
 	struct event_data *common_evs;
 
-	list_for_each_entry(cpu_grp, &cpu_grp_list, node) {
-		if (!cpu_grp->initialized)
+	mutex_lock(&cpu_grp_list_lock);
+	list_for_each_entry(iter, &cpu_grp_list, node) {
+		if (!iter->initialized)
 			continue;
-		if (cpumask_test_cpu(cpu, &cpu_grp->cpus))
+		if (cpumask_test_cpu(cpu, &iter->cpus)) {
+			cpu_grp = iter;
 			break;
+		}
 	}
+	mutex_unlock(&cpu_grp_list_lock);
 
 	if (!cpu_grp)
 		return -EINVAL;
@@ -455,6 +512,8 @@ static int init_memlat_cpuhp(void)
 }
 
 
+static void free_common_evs(struct memlat_cpu_grp *cpu_grp);
+
 static int init_common_evs(struct memlat_cpu_grp *cpu_grp,
 			   struct perf_event_attr *attr)
 {
@@ -469,11 +528,15 @@ static int init_common_evs(struct memlat_cpu_grp *cpu_grp,
 			ret = set_event(&common_evs[i], cpu,
 					cpu_grp->common_ev_ids[i], attr);
 			if (ret)
-				break;
+				goto err_out;
 		}
 	}
 	cpu_grp->initialized = true;
 
+	return 0;
+
+err_out:
+	free_common_evs(cpu_grp);
 	return ret;
 }
 
@@ -550,10 +613,12 @@ static int start_hwmon(struct memlat_hwmon *hw)
 	if (should_init_cpu_grp) {
 		ret = init_common_evs(cpu_grp, attr);
 		if (ret)
-			goto unlock_out;
+			goto err_dec;
 
 		INIT_LIST_HEAD(&cpu_grp->node);
+		mutex_lock(&cpu_grp_list_lock);
 		list_add(&cpu_grp->node, &cpu_grp_list);
+		mutex_unlock(&cpu_grp_list_lock);
 		INIT_DEFERRABLE_WORK(&cpu_grp->work, &memlat_monitor_work);
 	}
 
@@ -564,7 +629,7 @@ static int start_hwmon(struct memlat_hwmon *hw)
 			ret = set_event(&mon->miss_ev[idx], cpu,
 					mon->miss_ev_id, attr);
 			if (ret)
-				goto unlock_out;
+				goto err_miss_ev;
 		}
 	}
 
@@ -573,8 +638,26 @@ static int start_hwmon(struct memlat_hwmon *hw)
 	if (should_init_cpu_grp)
 		queue_cpugrp_work(cpu_grp);
 
+	mutex_unlock(&cpu_grp->mons_lock);
+	kfree(attr);
 
-unlock_out:
+	return 0;
+
+err_miss_ev:
+	for_each_cpu(cpu, &mon->cpus) {
+		unsigned int idx = cpu - cpumask_first(&mon->cpus);
+
+		delete_event(&mon->miss_ev[idx]);
+	}
+	if (should_init_cpu_grp) {
+		mutex_lock(&cpu_grp_list_lock);
+		list_del(&cpu_grp->node);
+		mutex_unlock(&cpu_grp_list_lock);
+		free_common_evs(cpu_grp);
+		cpu_grp->initialized = false;
+	}
+err_dec:
+	cpu_grp->num_active_mons--;
 	mutex_unlock(&cpu_grp->mons_lock);
 	kfree(attr);
 
@@ -607,7 +690,9 @@ static void stop_hwmon(struct memlat_hwmon *hw)
 		cancel_delayed_work(&cpu_grp->work);
 		free_common_evs(cpu_grp);
 		cpu_grp->initialized=false;
+		mutex_lock(&cpu_grp_list_lock);
 		list_del(&cpu_grp->node);
+		mutex_unlock(&cpu_grp_list_lock);
 	}
 	mutex_unlock(&cpu_grp->mons_lock);
 }
@@ -768,7 +853,7 @@ static int memlat_mon_probe(struct platform_device *pdev)
 
 	if (!memlat_wq)
 		memlat_wq = alloc_workqueue("memlat_wq",
-		  __WQ_LEGACY | WQ_FREEZABLE | WQ_MEM_RECLAIM, 1);
+		  __WQ_LEGACY | WQ_FREEZABLE | WQ_MEM_RECLAIM | WQ_UNBOUND, 1);
 
 	if (!memlat_wq) {
 		dev_err(dev, "Couldn't create memlat workqueue.\n");
@@ -952,4 +1037,5 @@ static struct platform_driver arm_memlat_mon_driver = {
 };
 
 module_platform_driver(arm_memlat_mon_driver);
+MODULE_DESCRIPTION("Arm memory latency monitor");
 MODULE_LICENSE("GPL v2");

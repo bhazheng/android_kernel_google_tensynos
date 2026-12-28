@@ -10,6 +10,7 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
+#include <linux/dcache.h>
 #include <linux/debugfs.h>
 #include <linux/interrupt.h>
 #include <linux/slab.h>
@@ -234,11 +235,14 @@ DEFINE_SIMPLE_ATTRIBUTE(debug_acpm_framework_cmd_fops,
 
 static void acpm_debugfs_init(struct acpm_info *acpm)
 {
-	struct dentry *den;
+	struct dentry *den, *existing;
 
-	den = debugfs_lookup("acpm_framework", NULL);
-	if (!den)
-		den = debugfs_create_dir("acpm_framework", NULL);
+	existing = debugfs_lookup("acpm_framework", NULL);
+	if (IS_ERR(existing))
+		return;
+	den = existing ?: debugfs_create_dir("acpm_framework", NULL);
+	if (IS_ERR_OR_NULL(den))
+		return;
 
 	debugfs_create_file("ipc_loopback_test", 0644, den, acpm,
 			    &debug_ipc_loopback_test_fops);
@@ -252,6 +256,8 @@ static void acpm_debugfs_init(struct acpm_info *acpm)
 			    &debug_logb_gprio_level_fops);
 	debugfs_create_file("acpm_debug_cmd", 0644, den, acpm,
 			    &debug_acpm_framework_cmd_fops);
+	if (existing)
+		dput(existing);
 }
 
 void *memcpy_align_4(void *dest, const void *src, unsigned int n)
@@ -403,4 +409,5 @@ static void exynos_acpm_exit(void)
 }
 module_exit(exynos_acpm_exit);
 
+MODULE_DESCRIPTION("Google GS always-on power manager interface");
 MODULE_LICENSE("GPL");

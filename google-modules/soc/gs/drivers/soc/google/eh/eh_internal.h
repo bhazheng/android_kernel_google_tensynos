@@ -10,6 +10,7 @@
 
 #include <linux/eh.h>
 #include "eh_regs.h"
+#include <linux/mutex.h>
 #include <linux/spinlock_types.h>
 #include <linux/wait.h>
 #include <linux/kobject.h>
@@ -83,6 +84,11 @@ struct eh_device {
 	struct device *s2mpu;
 
 	int error_irq;
+	int error_irq_num;
+	int comp_irq_num;
+
+	struct mutex state_lock;
+	bool active;
 
 	/*
 	 * no interrupts, need to use a polling

@@ -195,7 +195,7 @@ static bool slc_version_check(struct slc_acpm_driver_data *driver_data)
 	of_node_get(driver_data->pdev->dev.of_node);
 	sub_node = of_find_node_by_name(driver_data->pdev->dev.of_node,
 					"async");
-	if (IS_ERR(sub_node) || (driver_data->version < PT_VERSION_ASYNC)) {
+	if (!sub_node || (driver_data->version < PT_VERSION_ASYNC)) {
 		dev_err(&driver_data->pdev->dev, "No asynchronous node");
 		of_node_put(sub_node);
 		return true;
@@ -212,7 +212,7 @@ static bool slc_version_check(struct slc_acpm_driver_data *driver_data)
 	dev_info(&driver_data->pdev->dev,
 			"Asynchronous notification enabled");
 
-	/* FIXME: this leaks sub_node */
+	of_node_put(sub_node);
 
 	return true;
 }
@@ -354,7 +354,8 @@ static ptid_t slc_acpm_alloc(void *data, int property_index, void *resize_data,
 		return ret;
 
 	pt_ptid_data_decode(ret, &ptid, &retnb);
-
+	if (ptid < 0 || ptid >= PT_PTID_MAX)
+		return PT_PTID_INVALID;
 
 	spin_lock_irqsave(&driver_data->sl, flags);
 	driver_data->ptids[ptid].vptid = vptid;
@@ -379,6 +380,9 @@ static ptid_t slc_acpm_mutate(void *data, ptid_t ptid, void *resize_data,
 	u32 size_bits;
 	u32 pbha;
 	u32 priority;
+
+	if (ptid < 0 || ptid >= PT_PTID_MAX)
+		return PT_PTID_INVALID;
 
 	if (!slc_version_check(driver_data))
 		return PT_PTID_INVALID;
@@ -411,6 +415,9 @@ static ptpbha_t slc_acpm_pbha(void *data, ptid_t ptid)
 	struct slc_acpm_driver_data *driver_data =
 		(struct slc_acpm_driver_data *)data;
 
+	if (ptid < 0 || ptid >= PT_PTID_MAX)
+		return 0;
+
 	return driver_data->ptids[ptid].pbha & PT_PBHA_MASK;
 }
 
@@ -421,6 +428,8 @@ static void slc_acpm_free(void *data, ptid_t ptid)
 	unsigned int arg;
 	unsigned long flags;
 
+	if (ptid < 0 || ptid >= PT_PTID_MAX)
+		return;
 	if (!slc_version_check(driver_data))
 		return;
 	arg = (unsigned int)ptid;
@@ -437,6 +446,8 @@ static void slc_acpm_enable(void *data, ptid_t ptid)
 	struct slc_acpm_driver_data *driver_data =
 				(struct slc_acpm_driver_data *)data;
 
+	if (ptid < 0 || ptid >= PT_PTID_MAX)
+		return;
 	if (!slc_version_check(driver_data))
 		return;
 	slc_acpm_apply(driver_data, ptid, false);
@@ -449,6 +460,8 @@ static void slc_acpm_disable(void *data, ptid_t ptid)
 	struct slc_acpm_driver_data *driver_data =
 				(struct slc_acpm_driver_data *)data;
 
+	if (ptid < 0 || ptid >= PT_PTID_MAX)
+		return;
 	if (!slc_version_check(driver_data))
 		return;
 	slc_acpm_apply(driver_data, ptid, true);
@@ -505,8 +518,13 @@ static int slc_acpm_probe(struct platform_device *pdev)
 
 	driver_data->driver = pt_driver_register(pdev->dev.of_node,
 			&slc_acpm_ops, driver_data);
-	if (IS_ERR(driver_data->driver))
-		return PTR_ERR(driver_data->driver);
+	if (IS_ERR(driver_data->driver)) {
+		int ret = PTR_ERR(driver_data->driver);
+
+		platform_set_drvdata(pdev, NULL);
+		kfree(driver_data);
+		return ret;
+	}
 
 	slc_debugfs_init(driver_data);
 

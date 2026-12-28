@@ -188,6 +188,7 @@ static int get_property(struct gpufreq_cooling_device *gpufreq_cdev, unsigned lo
 	if (property == GET_FREQ)
 		level = descend ? input : (max_level - input);
 
+	freq = CPUFREQ_ENTRY_INVALID;
 	cpufreq_for_each_valid_entry(pos, table) {
 		/* ignore duplicate entry */
 		if (freq == pos->frequency)
@@ -272,12 +273,16 @@ static int build_dyn_power_table(struct gpufreq_cooling_device *gpufreq_cdev,
 
 		/* Get frequency and voltage */
 		if (gpufreq_cdev->gpu_fns->get_freqs_for_level(gpufreq_cdev->gpu_drv_data,
-			num_opps - i - 1, NULL, &freq))
+			num_opps - i - 1, NULL, &freq)) {
+			kfree(power_table);
 			return -EINVAL;
+		}
 
 		if (gpufreq_cdev->gpu_fns->get_vols_for_level(gpufreq_cdev->gpu_drv_data,
-			num_opps - i - 1, NULL, &voltage_mv))
+			num_opps - i - 1, NULL, &voltage_mv)) {
+			kfree(power_table);
 			return -EINVAL;
+		}
 
 		voltage_mv /= 1000;
 
@@ -443,7 +448,7 @@ static int lookup_static_power(struct gpufreq_cooling_device *gpufreq_cdev,
 		}
 	}
 
-	if (volt_index == 0)
+	if (volt_index <= 0)
 		volt_index = 1;
 
 	if (volt_index > gpufreq_cdev->var_volt_size)
@@ -456,7 +461,7 @@ static int lookup_static_power(struct gpufreq_cooling_device *gpufreq_cdev,
 		}
 	}
 
-	if (temp_index == 0)
+	if (temp_index <= 0)
 		temp_index = 1;
 
 	if (temp_index > gpufreq_cdev->var_temp_size)
@@ -1019,7 +1024,7 @@ static struct thermal_cooling_device *__gpufreq_cooling_register(struct device_n
 	snprintf(dev_name, sizeof(dev_name), "thermal-gpufreq-%d",
 		 gpufreq_cdev->id);
 
-	cool_dev = thermal_of_cooling_device_register(np, dev_name,
+	cool_dev = thermal_of_cooling_device_register(np, 0, dev_name,
 						      gpufreq_cdev, cooling_ops);
 	if (IS_ERR(cool_dev)) {
 		pr_warn("%s: register cooling device %s failed\n", __func__,

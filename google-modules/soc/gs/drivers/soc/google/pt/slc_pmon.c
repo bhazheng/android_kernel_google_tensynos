@@ -204,6 +204,8 @@ static void slc_pmon_pmu_start(struct perf_event *event, int pmu_flags)
 {
 	dev_dbg(slc_pmon_pmu.dev, "Start perf_event [event: %llu]",
 		event->attr.config);
+	if (event->hw.config == INVALID_COUNTER)
+		return;
 	if (event->hw.state & PERF_HES_STOPPED) {
 		// Force the update of the latest accumulator value.
 		slc_acpm_update_accumulator(event->hw.config,
@@ -218,6 +220,8 @@ static void slc_pmon_pmu_stop(struct perf_event *event, int pmu_flags)
 {
 	dev_dbg(slc_pmon_pmu.dev, "Stop perf_event [event: %llu]",
 		event->attr.config);
+	if (event->hw.config == INVALID_COUNTER)
+		return;
 	if (event->hw.state & PERF_HES_STOPPED)
 		return;
 	if ((pmu_flags & PERF_EF_UPDATE) &&
@@ -424,13 +428,6 @@ static int slc_pmon_event_init(void)
 		if (!slc_pmon_state.events.event_names[i]) {
 			pr_err("Error allocating event name for id %d!",
 			       (i + 1));
-			return -ENOMEM;
-		}
-		slc_pmon_state.events.platform_pmu_event_attrs[i] = kzalloc(
-			sizeof(*slc_pmon_state.events.platform_pmu_event_attrs),
-			GFP_KERNEL);
-		if (!slc_pmon_state.events.platform_pmu_event_attrs[i]) {
-			pr_err("Error allocating event attribute %d!", i);
 			return -ENOMEM;
 		}
 		slc_pmon_state.events.platform_pmu_event_ext_attrs[i] =

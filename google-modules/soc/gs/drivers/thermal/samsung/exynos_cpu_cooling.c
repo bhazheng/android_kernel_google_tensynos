@@ -317,8 +317,10 @@ static int build_static_power_table(struct device_node *np,
 
 free_asv_coeff:
 	kfree(cpufreq_cdev->asv_coeff);
+	cpufreq_cdev->asv_coeff = NULL;
 free_var_coeff:
 	kfree(cpufreq_cdev->var_coeff);
+	cpufreq_cdev->var_coeff = NULL;
 err_mem:
 	return -ENOMEM;
 }
@@ -350,7 +352,7 @@ static int lookup_static_power(struct exynos_cpu_cooling_device *cpufreq_cdev,
 		}
 	}
 
-	if (volt_index == 0)
+	if (volt_index <= 0)
 		volt_index = 1;
 
 	if (volt_index > cpufreq_cdev->var_volt_size)
@@ -363,7 +365,7 @@ static int lookup_static_power(struct exynos_cpu_cooling_device *cpufreq_cdev,
 		}
 	}
 
-	if (temp_index == 0)
+	if (temp_index <= 0)
 		temp_index = 1;
 
 	if (temp_index > cpufreq_cdev->var_temp_size)
@@ -980,15 +982,15 @@ __exynos_cpu_cooling_register(struct device_node *np,
 	struct thermal_cooling_device_ops *cooling_ops = &exynos_cpu_cooling_ops;
 	u32 power;
 
+	if (IS_ERR_OR_NULL(policy)) {
+		pr_err("%s: cpufreq policy isn't valid: %p\n", __func__, policy);
+		return ERR_PTR(-EINVAL);
+	}
+
 	dev = get_cpu_device(policy->cpu);
 	if (unlikely(!dev)) {
 		pr_warn("No cpu device for cpu %d\n", policy->cpu);
 		return ERR_PTR(-ENODEV);
-	}
-
-	if (IS_ERR_OR_NULL(policy)) {
-		pr_err("%s: cpufreq policy isn't valid: %p\n", __func__, policy);
-		return ERR_PTR(-EINVAL);
 	}
 
 	i = cpufreq_table_count_valid_entries(policy);
@@ -1023,7 +1025,7 @@ __exynos_cpu_cooling_register(struct device_node *np,
 		goto free_idle_time;
 	}
 
-	ret = ida_simple_get(&cpufreq_ida, 0, 0, GFP_KERNEL);
+	ret = ida_alloc(&cpufreq_ida, GFP_KERNEL);
 	if (ret < 0) {
 		cdev = ERR_PTR(ret);
 		goto free_table;
@@ -1061,7 +1063,7 @@ __exynos_cpu_cooling_register(struct device_node *np,
 		goto remove_ida;
 	}
 
-	cdev = thermal_of_cooling_device_register(np, dev_name, cpufreq_cdev,
+	cdev = thermal_of_cooling_device_register(np, 0, dev_name, cpufreq_cdev,
 						  cooling_ops);
 	if (IS_ERR(cdev))
 		goto remove_qos_req;
@@ -1069,18 +1071,21 @@ __exynos_cpu_cooling_register(struct device_node *np,
 	ret = device_create_file(&cdev->device, &dev_attr_user_vote);
 	if (ret) {
 		thermal_cooling_device_unregister(cdev);
+		cdev = ERR_PTR(ret);
 		goto remove_qos_req;
 	}
 
 	ret = device_create_file(&cdev->device, &dev_attr_user_vote_bypass);
 	if (ret) {
 		thermal_cooling_device_unregister(cdev);
+		cdev = ERR_PTR(ret);
 		goto remove_qos_req;
 	}
 
 	ret = device_create_file(&cdev->device, &dev_attr_state2power_table);
 	if (ret) {
 		thermal_cooling_device_unregister(cdev);
+		cdev = ERR_PTR(ret);
 		goto remove_qos_req;
 	}
 
@@ -1109,12 +1114,15 @@ __exynos_cpu_cooling_register(struct device_node *np,
 remove_qos_req:
 	freq_qos_remove_request(&cpufreq_cdev->qos_req);
 remove_ida:
-	ida_simple_remove(&cpufreq_ida, cpufreq_cdev->id);
+	ida_free(&cpufreq_ida, cpufreq_cdev->id);
 free_table:
 	kfree(cpufreq_cdev->freq_table);
 free_idle_time:
 	kfree(cpufreq_cdev->idle_time);
 free_cdev:
+	kfree(cpufreq_cdev->var_table);
+	kfree(cpufreq_cdev->var_coeff);
+	kfree(cpufreq_cdev->asv_coeff);
 	kfree(cpufreq_cdev);
 	return cdev;
 }
@@ -1157,7 +1165,7 @@ exynos_cpufreq_cooling_register(struct device_node *np, struct cpufreq_policy *p
 		pr_err("%s: could not find tz-cooling-name\n", __func__);
 		return ERR_PTR(-EINVAL);
 	}
-	strncpy(cooling_name, name, sizeof(cooling_name));
+	strscpy_pad(cooling_name, name, sizeof(cooling_name));
 
 	if (of_property_read_bool(np, "use-em-coeff"))
 		goto regist;
@@ -1171,6 +1179,11 @@ exynos_cpufreq_cooling_register(struct device_node *np, struct cpufreq_policy *p
 		pwr_coeff = ect_gen_param_get_table(gen_block, "DTM_PWR_Coeff");
 		if (!pwr_coeff) {
 			pr_err("%s: Failed to get power coeff from ECT\n", __func__);
+			goto regist;
+		}
+		if (pwr_coeff->num_of_row <= 0 || pwr_coeff->num_of_col <= 0 ||
+		    index >= (u32)(pwr_coeff->num_of_row * pwr_coeff->num_of_col)) {
+			pr_err("%s: Invalid ect-coeff-index %u\n", __func__, index);
 			goto regist;
 		}
 		capacitance = pwr_coeff->parameter[index];

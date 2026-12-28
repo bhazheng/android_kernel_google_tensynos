@@ -249,6 +249,10 @@ static int pt_resize_thread(void *data)
 	int id;
 
 	while (!kthread_should_stop()) {
+		const char *handle_name = NULL;
+		const char *prop_name = NULL;
+		ptid_t ptid = PT_PTID_INVALID;
+
 		spin_lock_irq(&pt_internal_data.sl);
 
 		pts = pt_resize_list_next(&size);
@@ -256,25 +260,28 @@ static int pt_resize_thread(void *data)
 			handle = pts->handle;
 			resize_callback = handle->resize_callback;
 			id = ((char *)pts - (char *)handle->pts) / sizeof(handle->pts[0]);
-			resize_callback(handle->data, id, size);
 			driver = pts->driver;
-			trace_pt_resize_callback(
-				handle->node->name,
-				driver->properties->nodes[pts->property_index]->name, false,
-				(int)size, pts->ptid);
+			handle_name = handle->node->name;
+			prop_name = driver->properties->nodes[pts->property_index]->name;
+			ptid = pts->ptid;
 		}
 
 		spin_unlock_irq(&pt_internal_data.sl);
 
-		/* List was empty, wait to be notified by pt_resize_list_add */
-		if (pts == NULL) {
+		if (pts != NULL) {
+			if (resize_callback)
+				resize_callback(handle->data, id, size);
+			trace_pt_resize_callback(handle_name, prop_name, false,
+						 (int)size, ptid);
+		} else {
+			/* List was empty, wait to be notified by pt_resize_list_add */
 			int ret;
 			do {
 				ret = wait_event_interruptible(
 					pt_internal_data.resize_wq,
 					!list_empty(&pt_internal_data.resize_list) ||
 						kthread_should_stop());
-			} while (ret);
+			} while (ret && !kthread_should_stop());
 		}
 	}
 
@@ -548,6 +555,7 @@ static int pt_handle_sysctl_register(struct pt_handle *handle)
 		goto exit_free_tmp_dir_path;
 	}
 
+	handle->sysctl_table = sysctl_table;
 	kfree(tmp_dir_path);
 	return 0;
 
@@ -569,7 +577,6 @@ static void pt_handle_sysctl_unregister(struct pt_handle *handle)
 void pt_global_disable(struct pt_global *global)
 {
 	void *data;
-	int property_index;
 	unsigned long flags;
 
 	if (!global->driver)
@@ -581,14 +588,6 @@ void pt_global_disable(struct pt_global *global)
 		goto out_unlock;
 
 	data = global->driver->data;
-	property_index = global->property_index;
-	global->ptid = global->driver->ops->alloc(data,
-						  property_index,
-						  NULL,
-						  pt_resize_internal_nop);
-	if (global->ptid == PT_PTID_INVALID)
-		goto out_unlock;
-
 	global->driver->ops->disable(data, global->ptid);
 	global->driver->ops->free(data, global->ptid);
 	global->ptid = PT_PTID_INVALID;
@@ -638,7 +637,7 @@ ptpbha_t pt_pbha(struct device_node *node, int id)
 	spin_lock_irqsave(&pt_internal_data.sl, flags);
 	handle = pt_handle_search(node);
 	spin_unlock_irqrestore(&pt_internal_data.sl, flags);
-	if (!handle || id >= handle->id_cnt)
+	if (!handle || id < 0 || id >= handle->id_cnt)
 		return PT_PBHA_INVALID;
 	spin_lock_irqsave(&handle->lock, flags);
 	ptid = handle->pts[id].ptid;
@@ -696,11 +695,11 @@ ptid_t pt_client_mutate_size(struct pt_handle *handle, int old_id, int new_id, s
 	struct pt_driver *driver;
 	unsigned long flags;
 
+	pt_handle_check(handle, old_id);
+	pt_handle_check(handle, new_id);
 	driver = handle->pts[old_id].driver;
 	if (driver != handle->pts[new_id].driver)
 		return PT_PTID_INVALID;
-	pt_handle_check(handle, old_id);
-	pt_handle_check(handle, new_id);
 	spin_lock_irqsave(&handle->lock, flags);
 	if ((!handle->pts[old_id].enabled) || (handle->pts[new_id].enabled)) {
 		spin_unlock_irqrestore(&handle->lock, flags);
