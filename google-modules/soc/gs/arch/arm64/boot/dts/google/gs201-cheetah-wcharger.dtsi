@@ -8,7 +8,10 @@
 #include "gs201-pantah-wcharger.dtsi"
 
 &hsi2c_15 {
+	#address-cells = <1>;
+	#size-cells = <0>;
 	p9412@3c {
+		reg = <0x3c>;
 		fod = [AD 2E 8D 39 87 24 95 06 97 FC 9C E6 19 06 01 3C];
 		fod_epp = [AD 54 83 7A 89 44 87 46 8A 33 8D 17 32 11 01 50];
 		fod_hpp = [A2 5B 83 7F 8F 13 8D 12 87 3E 8F E1 32 11 01 50];

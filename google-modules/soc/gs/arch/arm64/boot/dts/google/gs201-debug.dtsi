@@ -93,7 +93,7 @@
 		memory-region = <&debug_kinfo_reserved>;
 	};
 
-	boot-metrics {
+	boot-metrics@2038000 {
 		compatible = "google,boot-metrics";
 
 		reg = <0x0 0x02038000 0x00001000>;
@@ -133,7 +133,7 @@
 		err_unhandled = <GO_PANIC_ID>;
 	};
 
-	coresight@2b000000 {
+	coresight {
 		compatible = "google,exynos-coresight";
 		dbg_base = <0x2b810000>, <0x2b910000>, <0x2ba10000>, <0x2bb10000>,
 			   <0x2bc10000>, <0x2bd10000>, <0x2be10000>, <0x2bf10000>;
@@ -220,41 +220,41 @@
 			offset = <0xf40000>;
 			funnel-port = <0 3>;
 		};
-		etf0@4000 {
+		etf0 {
 			device_type = "etf";
 			offset = <0x4000>;
 			funnel-port = <2 0>;
 		};
-		etf1@5000 {
+		etf1 {
 			device_type = "etf";
 			offset = <0x5000>;
 			funnel-port = <2 1>;
 		};
-		funnel0@7000 {
+		funnel0 {
 			device_type = "funnel";
 			offset = <0x7000>;
 		};
-		funnel1@8000 {
+		funnel1 {
 			device_type = "funnel";
 			offset = <0x8000>;
 		};
-		funnel2@9000 {
+		funnel2 {
 			device_type = "funnel";
 			offset = <0x9000>;
 		};
-		etr@A000 {
+		etr {
 			device_type = "etr";
 			sfr_base = <0x2b00c000 0x100>;
 			qch-offset = <0x2c>;
 			offset = <0xA000>;
 			buf-size = <0x100000>;
 		};
-		bdu@10000 {
+		bdu {
 			device_type = "bdu";
 			offset = <0x10000>;
 			funnel-port = <1 5>;
 		};
-		bdu_etf@11000 {
+		bdu_etf {
 			device_type = "bdu_etf";
 			offset = <0x11000>;
 		};
@@ -697,7 +697,7 @@
 		tmc_buf_size = <0x10000000>;
 	};
 
-	exynos-adv_tracer {
+	exynos-adv_tracer@18360000 {
 		compatible = "google,exynos-adv-tracer";
 		reg = <0x0 0x18360000 0x1000>;
 		reg-names = "mailbox";
@@ -728,8 +728,6 @@
 
 	exynos-ehld {
 		compatible = "google,exynos-ehld";
-		#address-cells = <1>;
-		#size-cells = <1>;
 		cs_base = <0x2b000000>;
 		sgi_base = <0x10450000>, <0x10470000>, <0x10490000>, <0x104b0000>,
 			   <0x104d0000>, <0x104f0000>, <0x10510000>, <0x10530000>;

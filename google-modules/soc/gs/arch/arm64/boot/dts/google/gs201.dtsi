@@ -379,7 +379,7 @@
 		interrupts = <GIC_PPI 7 (GIC_CPU_MASK_SIMPLE(8) | IRQ_TYPE_LEVEL_HIGH)>;
 	};
 
-	exynos-pm {
+	exynos-pm@180d0000 {
 		compatible = "samsung,exynos-pm";
 		reg = <0x0 0x180D0000 0x1000>,
 			<0x0 0x180E0000 0x1000>,
@@ -486,11 +486,18 @@
 		};
 	};
 
-	exynos-pmu {
-		compatible = "samsung,exynos-pmu";
-		samsung,syscon-phandle = <&pmu_system_controller>;
-		reg = <0x0 0x18060000 0x10000>;
-		reg-names = "pmu_alive";
+	pmu-if {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <1>;
+		ranges;
+
+		exynos-pmu@18060000 {
+			compatible = "samsung,exynos-pmu";
+			samsung,syscon-phandle = <&pmu_system_controller>;
+			reg = <0x0 0x18060000 0x10000>;
+			reg-names = "pmu_alive";
+		};
 	};
 
 	pmu_system_controller: system-controller@18060000 {
@@ -515,10 +522,17 @@
 		compatible = "gpio-keys";
 	};
 
-	cal_if {
-		compatible = "samsung,exynos_cal_if";
-		reg = <0x0 0x1e080000 0x8000>;
-		acpm-ipc-channel = <0>;
+	cal-if-bus {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <1>;
+		ranges;
+
+		cal_if@1e080000 {
+			compatible = "samsung,exynos_cal_if";
+			reg = <0x0 0x1e080000 0x8000>;
+			acpm-ipc-channel = <0>;
+		};
 	};
 
 	clock: clock-controller@1e080000 {
@@ -543,7 +557,7 @@
 			0x11E 0x120 0x12C>;
 	};
 
-	acpm {
+	acpm@18040000 {
 		compatible = "google,gs-acpm";
 		#address-cells = <2>;
 		#size-cells = <1>;
@@ -553,7 +567,7 @@
 		peritimer-cnt = <0xFFFF>;
 	};
 
-	acpm_ipc {
+	acpm_ipc@18210000 {
 		compatible = "google,gs-acpm-ipc";
 		#address-cells = <2>;
 		#size-cells = <1>;
@@ -696,12 +710,12 @@
 		};
 	};
 
-	acpm_mfd_bus0: acpm_mfd_bus@18100000 {
+	acpm_mfd_bus0: acpm_mfd_bus-0 {
 		compatible = "google,i2c-acpm";
 		status = "okay";
 	};
 
-	acpm_mfd_bus1: acpm_mfd_bus@18110000 {
+	acpm_mfd_bus1: acpm_mfd_bus-1 {
 		compatible = "google,i2c-acpm";
 		status = "okay";
 	};
@@ -746,7 +760,7 @@
 		usb-pm-qos-int = <200000>;
 		usb_host_device_timeout = <0x7ff>; /* Max value */
 
-		usbdrd_dwc3: dwc3 {
+		usbdrd_dwc3: dwc3@11210000 {
 			compatible = "synopsys,dwc3";
 			clocks = <&clock GATE_USB31DRD_SLV_LINK>,
 				<&clock MUX_HSI0_USB20_REF>;
@@ -1165,7 +1179,7 @@
 		#size-cells = <1>;
 		ranges;
 
-		mif_cpu0_mem_lat: devfreq_mif_cpu0_memlat@17000010 {
+		mif_cpu0_mem_lat: devfreq_mif_cpu0_memlat {
 			compatible = "memlat-devfreq";
 			cpu = <0>;
 			devfreq_type = <DEVFREQ_MIF>;
@@ -1182,7 +1196,7 @@
 
 		 };
 
-		mif_cpu1_mem_lat: devfreq_mif_cpu1_memlat@17000010 {
+		mif_cpu1_mem_lat: devfreq_mif_cpu1_memlat {
 			compatible = "memlat-devfreq";
 			cpu = <1>;
 			devfreq_type = <DEVFREQ_MIF>;
@@ -1199,7 +1213,7 @@
 
 		 };
 
-		mif_cpu2_mem_lat: devfreq_mif_cpu2_memlat@17000010 {
+		mif_cpu2_mem_lat: devfreq_mif_cpu2_memlat {
 			compatible = "memlat-devfreq";
 			cpu = <2>;
 			devfreq_type = <DEVFREQ_MIF>;
@@ -1216,7 +1230,7 @@
 
 		 };
 
-		mif_cpu3_mem_lat: devfreq_mif_cpu3_memlat@17000010 {
+		mif_cpu3_mem_lat: devfreq_mif_cpu3_memlat {
 			compatible = "memlat-devfreq";
 			cpu = <3>;
 			devfreq_type = <DEVFREQ_MIF>;
@@ -1234,7 +1248,7 @@
 		 };
 
 
-		mif_cpu4_mem_lat: devfreq_mif_cpu4_memlat@17000010 {
+		mif_cpu4_mem_lat: devfreq_mif_cpu4_memlat {
 			compatible = "memlat-devfreq";
 			cpu = <4>;
 			devfreq_type = <DEVFREQ_MIF>;
@@ -1251,7 +1265,7 @@
 
 		 };
 
-		mif_cpu5_mem_lat: devfreq_mif_cpu5_memlat@17000010 {
+		mif_cpu5_mem_lat: devfreq_mif_cpu5_memlat {
 			compatible = "memlat-devfreq";
 			cpu = <5>;
 			devfreq_type = <DEVFREQ_MIF>;
@@ -1268,7 +1282,7 @@
 
 		 };
 
-		mif_cpu6_mem_lat: devfreq_mif_cpu6_memlat@17000010 {
+		mif_cpu6_mem_lat: devfreq_mif_cpu6_memlat {
 			compatible = "memlat-devfreq";
 			cpu = <6>;
 			devfreq_type = <DEVFREQ_MIF>;
@@ -1285,7 +1299,7 @@
 
 		 };
 
-		mif_cpu7_mem_lat: devfreq_mif_cpu7_memlat@17000010 {
+		mif_cpu7_mem_lat: devfreq_mif_cpu7_memlat {
 			compatible = "memlat-devfreq";
 			cpu = <7>;
 			devfreq_type = <DEVFREQ_MIF>;

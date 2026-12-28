@@ -125,7 +125,7 @@
 			0x0B 0x7D 0x32 0x3C 0x80 0x80>;
 
 		s2mpg12-keys {
-			button@1 {
+			button-1 {
 				label = "pmic-keys: KEY_POWER";
 				linux,code = <116>;
 				wakeup = <1>;
@@ -596,62 +596,62 @@
 			max-refresh-time-ms = <(120 * 60 * 1000)>;
 
 			channels {
-				ch1: channel@0 {
+				ch1: channel-0 {
 					rail-name = "VSEN_C1";
 					channel_enabled;
 				};
 
-				ch2: channel@1 {
+				ch2: channel-1 {
 					rail-name = "VSEN_C2";
 					channel_enabled;
 				};
 
-				ch3: channel@2 {
+				ch3: channel-2 {
 					rail-name = "VSEN_C3";
 					channel_enabled;
 				};
 
-				ch4: channel@3 {
+				ch4: channel-3 {
 					rail-name = "BUCK1M";
 					channel_enabled;
 				};
 
-				ch5: channel@4 {
+				ch5: channel-4 {
 					rail-name = "BUCK2M";
 					channel_enabled;
 				};
 
-				ch6: channel@5 {
+				ch6: channel-5 {
 					rail-name = "BUCK3M";
 					channel_enabled;
 				};
 
-				ch7: channel@6 {
+				ch7: channel-6 {
 					rail-name = "BUCK4M";
 					channel_enabled;
 				};
 
-				ch8: channel@7 {
+				ch8: channel-7 {
 					rail-name = "BUCK5M";
 					channel_enabled;
 				};
 
-				ch9: channel@8 {
+				ch9: channel-8 {
 					rail-name = "BUCK8M";
 					channel_enabled;
 				};
 
-				ch10: channel@9 {
+				ch10: channel-9 {
 					rail-name = "LDO15M";
 					channel_enabled;
 				};
 
-				ch11: channel@10 {
+				ch11: channel-10 {
 					rail-name = "BUCK10M";
 					channel_enabled;
 				};
 
-				ch12: channel@11 {
+				ch12: channel-11 {
 					rail-name = "BUCK6M";
 					channel_enabled;
 				};
@@ -1258,62 +1258,62 @@
 			max-refresh-time-ms = <(120 * 60 * 1000)>;
 
 			channels {
-				ch13: channel@0 {
+				ch13: channel-0 {
 					rail-name = "VSEN_C4";
 					channel_enabled;
 				};
 
-				ch14: channel@1 {
+				ch14: channel-1 {
 					rail-name = "VSEN_C5";
 					channel_enabled;
 				};
 
-				ch15: channel@2 {
+				ch15: channel-2 {
 					rail-name = "LDO9S";
 					channel_enabled;
 				};
 
-				ch16: channel@3 {
+				ch16: channel-3 {
 					rail-name = "BUCK1S";
 					channel_enabled;
 				};
 
-				ch17: channel@4 {
+				ch17: channel-4 {
 					rail-name = "BUCK2S";
 					channel_enabled;
 				};
 
-				ch18: channel@5 {
+				ch18: channel-5 {
 					rail-name = "BUCK4S";
 					channel_enabled;
 				};
 
-				ch19: channel@6 {
+				ch19: channel-6 {
 					rail-name = "BUCK5S";
 					channel_enabled;
 				};
 
-				ch20: channel@7 {
+				ch20: channel-7 {
 					rail-name = "BUCK8S";
 					channel_enabled;
 				};
 
-				ch21: channel@8 {
+				ch21: channel-8 {
 					rail-name = "BUCK9S";
 					channel_enabled;
 				};
 
-				ch22: channel@9 {
+				ch22: channel-9 {
 					rail-name = "LDO7S";
 					channel_enabled;
 				};
 
-				ch23: channel@10 {
+				ch23: channel-10 {
 					rail-name = "LDO14S";
 					channel_enabled;
 				};
 
-				ch24: channel@11 {
+				ch24: channel-11 {
 					rail-name = "LDO2S";
 					channel_enabled;
 				};

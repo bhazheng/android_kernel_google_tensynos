@@ -36,7 +36,7 @@
 &aoc_snd_card {
 	clks {
 		sys {
-			sys@cs35l45_1 {
+			sys-cs35l45_1 {
 				comp = <&cs35l45_1>;
 				src = "BCLK";
 				/* clk id */
@@ -48,7 +48,7 @@
 				/* out clk multiple */
 				out_mul = <1>;
 			};
-			sys@cs35l45_2 {
+			sys-cs35l45_2 {
 				comp = <&cs35l45_2>;
 				src = "BCLK";
 				/* clk id */
@@ -60,7 +60,7 @@
 				/* out clk multiple */
 				out_mul = <1>;
 			};
-			sys@cs35l45_3 {
+			sys-cs35l45_3 {
 				comp = <&cs35l45_3>;
 				src = "BCLK";
 				/* clk id */
@@ -72,7 +72,7 @@
 				/* out clk multiple */
 				out_mul = <1>;
 			};
-			sys@cs40l26_codec_2 {
+			sys-cs40l26_codec_2 {
 				comp = <&cs40l26_codec_2>;
 				src = "BCLK";
 				/* clk id */
@@ -223,7 +223,6 @@
 		};
 
 		controller-data {
-			cs-gpio = <&gpp14 3 GPIO_ACTIVE_HIGH>;
 			samsung,spi-feedback-delay = <1>;
 			/* SET SPI CS CONTROL TO AUTOMATIC */
 			samsung,spi-chip-select-mode = <1>;
@@ -260,7 +259,6 @@
 		};
 
 		controller-data {
-			cs-gpio =<&gpp22 1 GPIO_ACTIVE_HIGH>;
 			samsung,spi-feedback-delay = <1>;
 			/* SET SPI CS CONTROL TO AUTOMATIC */
 			samsung,spi-chip-select-mode = <1>;
@@ -297,7 +295,6 @@
 		};
 
 		controller-data {
-			cs-gpio =<&gpp26 4 GPIO_ACTIVE_HIGH>;
 			samsung,spi-feedback-delay = <1>;
 			/* SET SPI CS CONTROL TO AUTOMATIC */
 			samsung,spi-chip-select-mode = <1>;
@@ -354,7 +351,7 @@
 
 		status = "okay";
 
-		cs40l26_codec_2: cs40l26_codec_2@snd {
+		cs40l26_codec_2: cs40l26_codec_2 {
 			#sound-dai-cells = <1>;
 			sound-name-prefix = "HR";
 			compatible = "cs40l26-codec";

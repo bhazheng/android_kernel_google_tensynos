@@ -9,7 +9,7 @@
 #include <dt-bindings/soc/google/exynos-dit.h>
 
 / {
-	dit {
+	dit@10190000 {
 		compatible = "samsung,exynos-dit";
 		status = "okay";
 

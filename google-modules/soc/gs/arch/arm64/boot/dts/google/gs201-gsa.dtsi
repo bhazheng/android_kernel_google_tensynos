@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 / {
-	gsa: gsa-ns {
+	gsa: gsa-ns@17c90000 {
 		compatible = "google,gs101-gsa-v1";
 		#address-cells = <2>;
 		#size-cells = <1>;

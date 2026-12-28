@@ -25,3 +25,8 @@
 &serial_0 {
 	status = "okay";
 };
+
+/* Production Panther denies non-secure access to the trace router. */
+&etr {
+	status = "disabled";
+};

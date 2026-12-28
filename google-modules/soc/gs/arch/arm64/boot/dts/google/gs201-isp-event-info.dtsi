@@ -21,7 +21,7 @@
 	 * CSI Interrupt Event Definitions
 	 */
 
-	csi_ctx0_csis_int0: csi-event-info@0 {
+	csi_ctx0_csis_int0: csi-event-info-0 {
 		irq-reg-space = "csis-link0";
 		irq-src-reg = <0x0 0x14>;
 		irq-reset-reg = <0x0 0x14>;
@@ -69,7 +69,7 @@
 			<CSI_CSIS_INT0_CTX0_ERR_SOT_SYNC_HS_LANE3>;
 	};
 
-	csi_ctx1_csis_int0: csi-event-info@1 {
+	csi_ctx1_csis_int0: csi-event-info-1 {
 		irq-reg-space = "csis-link1";
 		irq-src-reg = <0x0 0x14>;
 		irq-reset-reg = <0x0 0x14>;
@@ -117,7 +117,7 @@
 			<CSI_CSIS_INT0_CTX1_ERR_SOT_SYNC_HS_LANE3>;
 	};
 
-	csi_ctx2_csis_int0: csi-event-info@2 {
+	csi_ctx2_csis_int0: csi-event-info-2 {
 		irq-reg-space = "csis-link2";
 		irq-src-reg = <0x0 0x14>;
 		irq-reset-reg = <0x0 0x14>;
@@ -165,7 +165,7 @@
 			<CSI_CSIS_INT0_CTX2_ERR_SOT_SYNC_HS_LANE3>;
 	};
 
-	csi_ctx3_csis_int0: csi-event-info@3 {
+	csi_ctx3_csis_int0: csi-event-info-3 {
 		irq-reg-space = "csis-link3";
 		irq-src-reg = <0x0 0x14>;
 		irq-reset-reg = <0x0 0x14>;
@@ -213,7 +213,7 @@
 			<CSI_CSIS_INT0_CTX3_ERR_SOT_SYNC_HS_LANE3>;
 	};
 
-	csi_ctx4_csis_int0: csi-event-info@4 {
+	csi_ctx4_csis_int0: csi-event-info-4 {
 		irq-reg-space = "csis-link4";
 		irq-src-reg = <0x0 0x14>;
 		irq-reset-reg = <0x0 0x14>;
@@ -261,7 +261,7 @@
 			<CSI_CSIS_INT0_CTX4_ERR_SOT_SYNC_HS_LANE3>;
 	};
 
-	csi_ctx5_csis_int0: csi-event-info@5 {
+	csi_ctx5_csis_int0: csi-event-info-5 {
 		irq-reg-space = "csis-link5";
 		irq-src-reg = <0x0 0x14>;
 		irq-reset-reg = <0x0 0x14>;
@@ -309,7 +309,7 @@
 			<CSI_CSIS_INT0_CTX5_ERR_SOT_SYNC_HS_LANE3>;
 	};
 
-	csi_ctx6_csis_int0: csi-event-info@6 {
+	csi_ctx6_csis_int0: csi-event-info-6 {
 		irq-reg-space = "csis-link6";
 		irq-src-reg = <0x0 0x14>;
 		irq-reset-reg = <0x0 0x14>;
@@ -357,7 +357,7 @@
 			<CSI_CSIS_INT0_CTX6_ERR_SOT_SYNC_HS_LANE3>;
 	};
 
-	csi_ctx7_csis_int0: csi-event-info@7 {
+	csi_ctx7_csis_int0: csi-event-info-7 {
 		irq-reg-space = "csis-link7";
 		irq-src-reg = <0x0 0x14>;
 		irq-reset-reg = <0x0 0x14>;
@@ -405,7 +405,7 @@
 			<CSI_CSIS_INT0_CTX7_ERR_SOT_SYNC_HS_LANE3>;
 	};
 
-	csi_ctx0_csis_int1: csi-event-info@8 {
+	csi_ctx0_csis_int1: csi-event-info-8 {
 		irq-reg-space = "csis-link0";
 		irq-src-reg = <0x0 0x1c>;
 		irq-reset-reg = <0x0 0x1c>;
@@ -429,7 +429,7 @@
 			<CSI_CSIS_INT1_CTX0_VRESOL_MISMATCH>;
 	};
 
-	csi_ctx1_csis_int1: csi-event-info@9 {
+	csi_ctx1_csis_int1: csi-event-info-9 {
 		irq-reg-space = "csis-link1";
 		irq-src-reg = <0x0 0x1c>;
 		irq-reset-reg = <0x0 0x1c>;
@@ -453,7 +453,7 @@
 			<CSI_CSIS_INT1_CTX1_VRESOL_MISMATCH>;
 	};
 
-	csi_ctx2_csis_int1: csi-event-info@10 {
+	csi_ctx2_csis_int1: csi-event-info-10 {
 		irq-reg-space = "csis-link2";
 		irq-src-reg = <0x0 0x1c>;
 		irq-reset-reg = <0x0 0x1c>;
@@ -477,7 +477,7 @@
 			<CSI_CSIS_INT1_CTX2_VRESOL_MISMATCH>;
 	};
 
-	csi_ctx3_csis_int1: csi-event-info@11 {
+	csi_ctx3_csis_int1: csi-event-info-11 {
 		irq-reg-space = "csis-link3";
 		irq-src-reg = <0x0 0x1c>;
 		irq-reset-reg = <0x0 0x1c>;
@@ -501,7 +501,7 @@
 			<CSI_CSIS_INT1_CTX3_VRESOL_MISMATCH>;
 	};
 
-	csi_ctx4_csis_int1: csi-event-info@12 {
+	csi_ctx4_csis_int1: csi-event-info-12 {
 		irq-reg-space = "csis-link4";
 		irq-src-reg = <0x0 0x1c>;
 		irq-reset-reg = <0x0 0x1c>;
@@ -525,7 +525,7 @@
 			<CSI_CSIS_INT1_CTX4_VRESOL_MISMATCH>;
 	};
 
-	csi_ctx5_csis_int1: csi-event-info@13 {
+	csi_ctx5_csis_int1: csi-event-info-13 {
 		irq-reg-space = "csis-link5";
 		irq-src-reg = <0x0 0x1c>;
 		irq-reset-reg = <0x0 0x1c>;
@@ -549,7 +549,7 @@
 			<CSI_CSIS_INT1_CTX5_VRESOL_MISMATCH>;
 	};
 
-	csi_ctx6_csis_int1: csi-event-info@14 {
+	csi_ctx6_csis_int1: csi-event-info-14 {
 		irq-reg-space = "csis-link6";
 		irq-src-reg = <0x0 0x1c>;
 		irq-reset-reg = <0x0 0x1c>;
@@ -573,7 +573,7 @@
 			<CSI_CSIS_INT1_CTX6_VRESOL_MISMATCH>;
 	};
 
-	csi_ctx7_csis_int1: csi-event-info@15 {
+	csi_ctx7_csis_int1: csi-event-info-15 {
 		irq-reg-space = "csis-link7";
 		irq-src-reg = <0x0 0x1c>;
 		irq-reset-reg = <0x0 0x1c>;
@@ -597,7 +597,7 @@
 			<CSI_CSIS_INT1_CTX7_VRESOL_MISMATCH>;
 	};
 
-	csi_ctx0_fs_int: csi-event-info@16 {
+	csi_ctx0_fs_int: csi-event-info-16 {
 		irq-reg-space = "csis-link0";
 		irq-src-reg = <0x0 0x24>;
 		irq-reset-reg = <0x0 0x24>;
@@ -671,7 +671,7 @@
 			<CSI_FS_INT_CTX0_FRAME_START_CH31>;
 	};
 
-	csi_ctx1_fs_int: csi-event-info@17 {
+	csi_ctx1_fs_int: csi-event-info-17 {
 		irq-reg-space = "csis-link1";
 		irq-src-reg = <0x0 0x24>;
 		irq-reset-reg = <0x0 0x24>;
@@ -745,7 +745,7 @@
 			<CSI_FS_INT_CTX1_FRAME_START_CH31>;
 	};
 
-	csi_ctx2_fs_int: csi-event-info@18 {
+	csi_ctx2_fs_int: csi-event-info-18 {
 		irq-reg-space = "csis-link2";
 		irq-src-reg = <0x0 0x24>;
 		irq-reset-reg = <0x0 0x24>;
@@ -819,7 +819,7 @@
 			<CSI_FS_INT_CTX2_FRAME_START_CH31>;
 	};
 
-	csi_ctx3_fs_int: csi-event-info@19 {
+	csi_ctx3_fs_int: csi-event-info-19 {
 		irq-reg-space = "csis-link3";
 		irq-src-reg = <0x0 0x24>;
 		irq-reset-reg = <0x0 0x24>;
@@ -893,7 +893,7 @@
 			<CSI_FS_INT_CTX3_FRAME_START_CH31>;
 	};
 
-	csi_ctx4_fs_int: csi-event-info@20 {
+	csi_ctx4_fs_int: csi-event-info-20 {
 		irq-reg-space = "csis-link4";
 		irq-src-reg = <0x0 0x24>;
 		irq-reset-reg = <0x0 0x24>;
@@ -967,7 +967,7 @@
 			<CSI_FS_INT_CTX4_FRAME_START_CH31>;
 	};
 
-	csi_ctx5_fs_int: csi-event-info@21 {
+	csi_ctx5_fs_int: csi-event-info-21 {
 		irq-reg-space = "csis-link5";
 		irq-src-reg = <0x0 0x24>;
 		irq-reset-reg = <0x0 0x24>;
@@ -1041,7 +1041,7 @@
 			<CSI_FS_INT_CTX5_FRAME_START_CH31>;
 	};
 
-	csi_ctx6_fs_int: csi-event-info@22 {
+	csi_ctx6_fs_int: csi-event-info-22 {
 		irq-reg-space = "csis-link6";
 		irq-src-reg = <0x0 0x24>;
 		irq-reset-reg = <0x0 0x24>;
@@ -1115,7 +1115,7 @@
 			<CSI_FS_INT_CTX6_FRAME_START_CH31>;
 	};
 
-	csi_ctx7_fs_int: csi-event-info@23 {
+	csi_ctx7_fs_int: csi-event-info-23 {
 		irq-reg-space = "csis-link7";
 		irq-src-reg = <0x0 0x24>;
 		irq-reset-reg = <0x0 0x24>;
@@ -1189,7 +1189,7 @@
 			<CSI_FS_INT_CTX7_FRAME_START_CH31>;
 	};
 
-	csi_ctx0_fe_int: csi-event-info@24 {
+	csi_ctx0_fe_int: csi-event-info-24 {
 		irq-reg-space = "csis-link0";
 		irq-src-reg = <0x0 0x2c>;
 		irq-reset-reg = <0x0 0x2c>;
@@ -1263,7 +1263,7 @@
 			<CSI_FE_INT_CTX0_FRAME_END_CH31>;
 	};
 
-	csi_ctx1_fe_int: csi-event-info@25 {
+	csi_ctx1_fe_int: csi-event-info-25 {
 		irq-reg-space = "csis-link1";
 		irq-src-reg = <0x0 0x2c>;
 		irq-reset-reg = <0x0 0x2c>;
@@ -1337,7 +1337,7 @@
 			<CSI_FE_INT_CTX1_FRAME_END_CH31>;
 	};
 
-	csi_ctx2_fe_int: csi-event-info@26 {
+	csi_ctx2_fe_int: csi-event-info-26 {
 		irq-reg-space = "csis-link2";
 		irq-src-reg = <0x0 0x2c>;
 		irq-reset-reg = <0x0 0x2c>;
@@ -1411,7 +1411,7 @@
 			<CSI_FE_INT_CTX2_FRAME_END_CH31>;
 	};
 
-	csi_ctx3_fe_int: csi-event-info@27 {
+	csi_ctx3_fe_int: csi-event-info-27 {
 		irq-reg-space = "csis-link3";
 		irq-src-reg = <0x0 0x2c>;
 		irq-reset-reg = <0x0 0x2c>;
@@ -1485,7 +1485,7 @@
 			<CSI_FE_INT_CTX3_FRAME_END_CH31>;
 	};
 
-	csi_ctx4_fe_int: csi-event-info@28 {
+	csi_ctx4_fe_int: csi-event-info-28 {
 		irq-reg-space = "csis-link4";
 		irq-src-reg = <0x0 0x2c>;
 		irq-reset-reg = <0x0 0x2c>;
@@ -1559,7 +1559,7 @@
 			<CSI_FE_INT_CTX4_FRAME_END_CH31>;
 	};
 
-	csi_ctx5_fe_int: csi-event-info@29 {
+	csi_ctx5_fe_int: csi-event-info-29 {
 		irq-reg-space = "csis-link5";
 		irq-src-reg = <0x0 0x2c>;
 		irq-reset-reg = <0x0 0x2c>;
@@ -1633,7 +1633,7 @@
 			<CSI_FE_INT_CTX5_FRAME_END_CH31>;
 		};
 
-	csi_ctx6_fe_int: csi-event-info@30 {
+	csi_ctx6_fe_int: csi-event-info-30 {
 		irq-reg-space = "csis-link6";
 		irq-src-reg = <0x0 0x2c>;
 		irq-reset-reg = <0x0 0x2c>;
@@ -1707,7 +1707,7 @@
 			<CSI_FE_INT_CTX6_FRAME_END_CH31>;
 	};
 
-	csi_ctx7_fe_int: csi-event-info@31 {
+	csi_ctx7_fe_int: csi-event-info-31 {
 		irq-reg-space = "csis-link7";
 		irq-src-reg = <0x0 0x2c>;
 		irq-reset-reg = <0x0 0x2c>;
@@ -1781,7 +1781,7 @@
 			<CSI_FE_INT_CTX7_FRAME_END_CH31>;
 	};
 
-	csi_zsl_dma_ctx0_int: csi_zsl_dma-event-info@32 {
+	csi_zsl_dma_ctx0_int: csi_zsl_dma-event-info-32 {
 		irq-reg-space = "csis-dma";
 		irq-src-reg = <0x0 0x1408>;
 		irq-reset-reg = <0x0 0x1408>;
@@ -1851,7 +1851,7 @@
 			<CSI_ZSL_DMA_INT_CTX0_C2COM_SLOW_RING>;
 	};
 
-	csi_zsl_dma_ctx1_int: csi_zsl_dma-event-info@33 {
+	csi_zsl_dma_ctx1_int: csi_zsl_dma-event-info-33 {
 		irq-reg-space = "csis-dma";
 		irq-src-reg = <0x0 0x2408>;
 		irq-reset-reg = <0x0 0x2408>;
@@ -1921,7 +1921,7 @@
 			<CSI_ZSL_DMA_INT_CTX1_C2COM_SLOW_RING>;
 	};
 
-	csi_zsl_dma_ctx2_int: csi_zsl_dma-event-info@34 {
+	csi_zsl_dma_ctx2_int: csi_zsl_dma-event-info-34 {
 		irq-reg-space = "csis-dma";
 		irq-src-reg = <0x0 0x3408>;
 		irq-reset-reg = <0x0 0x3408>;
@@ -1991,7 +1991,7 @@
 			<CSI_ZSL_DMA_INT_CTX2_C2COM_SLOW_RING>;
 	};
 
-	csi_strp_dma_ctx0_int: csi_strp_dma-event-info@35 {
+	csi_strp_dma_ctx0_int: csi_strp_dma-event-info-35 {
 		irq-reg-space = "csis-dma";
 		irq-src-reg = <0x0 0x4408>;
 		irq-reset-reg = <0x0 0x4408>;
@@ -2061,7 +2061,7 @@
 			<CSI_STRP_DMA_INT_CTX0_C2COM_SLOW_RING>;
 	};
 
-	csi_strp_dma_ctx1_int: csi_strp_dma-event-info@36 {
+	csi_strp_dma_ctx1_int: csi_strp_dma-event-info-36 {
 		irq-reg-space = "csis-dma";
 		irq-src-reg = <0x0 0x5408>;
 		irq-reset-reg = <0x0 0x5408>;
@@ -2131,7 +2131,7 @@
 			<CSI_STRP_DMA_INT_CTX1_C2COM_SLOW_RING>;
 	};
 
-	csi_strp_dma_ctx2_int: csi_strp_dma-event-info@37 {
+	csi_strp_dma_ctx2_int: csi_strp_dma-event-info-37 {
 		irq-reg-space = "csis-dma";
 		irq-src-reg = <0x0 0x6408>;
 		irq-reset-reg = <0x0 0x6408>;
@@ -2201,7 +2201,7 @@
 			<CSI_STRP_DMA_INT_CTX2_C2COM_SLOW_RING>;
 	};
 
-	csi_csis_dma_ctx0_int: csi_csis_dma-event-info@38 {
+	csi_csis_dma_ctx0_int: csi_csis_dma-event-info-38 {
 		irq-reg-space = "csis-dma";
 		irq-src-reg = <0x0 0x7408>;
 		irq-reset-reg = <0x0 0x7408>;
@@ -2271,7 +2271,7 @@
 			<CSI_CSIS_DMA_INT_CTX0_C2COM_SLOW_RING>;
 	};
 
-	csi_csis_dma_ctx1_int: csi_csis_dma-event-info@39 {
+	csi_csis_dma_ctx1_int: csi_csis_dma-event-info-39 {
 		irq-reg-space = "csis-dma";
 		irq-src-reg = <0x0 0x8408>;
 		irq-reset-reg = <0x0 0x8408>;
@@ -2341,7 +2341,7 @@
 			<CSI_CSIS_DMA_INT_CTX1_C2COM_SLOW_RING>;
 	};
 
-	csi_csis_dma_ctx2_int: csi_csis_dma-event-info@40 {
+	csi_csis_dma_ctx2_int: csi_csis_dma-event-info-40 {
 		irq-reg-space = "csis-dma";
 		irq-src-reg = <0x0 0x9408>;
 		irq-reset-reg = <0x0 0x9408>;
@@ -2411,7 +2411,7 @@
 			<CSI_CSIS_DMA_INT_CTX2_C2COM_SLOW_RING>;
 	};
 
-	csi_csis_dma_ctx3_int: csi_csis_dma-event-info@41 {
+	csi_csis_dma_ctx3_int: csi_csis_dma-event-info-41 {
 		irq-reg-space = "csis-dma";
 		irq-src-reg = <0x0 0xa408>;
 		irq-reset-reg = <0x0 0xa408>;
@@ -2481,7 +2481,7 @@
 			<CSI_CSIS_DMA_INT_CTX3_C2COM_SLOW_RING>;
 	};
 
-	csi_ebuf0_int: csi_ebuf-event-info@42 {
+	csi_ebuf0_int: csi_ebuf-event-info-42 {
 		irq-reg-space = "csis-ebuf";
 		irq-src-reg = <0x0 0xd0>;
 		irq-reset-reg = <0x0 0xd8>;
@@ -2498,7 +2498,7 @@
 			<CSI_EBUF_INT_EBUF0_FAKE_FRAME_DONE>;
 	};
 
-	csi_ebuf1_int: csi_ebuf-event-info@43 {
+	csi_ebuf1_int: csi_ebuf-event-info-43 {
 		irq-reg-space = "csis-ebuf";
 		irq-src-reg = <0x0 0xd0>;
 		irq-reset-reg = <0x0 0xd8>;
@@ -2515,7 +2515,7 @@
 			<CSI_EBUF_INT_EBUF1_FAKE_FRAME_DONE>;
 	};
 
-	csi_ebuf2_int: csi_ebuf-event-info@44 {
+	csi_ebuf2_int: csi_ebuf-event-info-44 {
 		irq-reg-space = "csis-ebuf";
 		irq-src-reg = <0x0 0xd0>;
 		irq-reset-reg = <0x0 0xd8>;
@@ -2532,7 +2532,7 @@
 			<CSI_EBUF_INT_EBUF2_FAKE_FRAME_DONE>;
 	};
 
-	csi_ebuf3_int: csi_ebuf-event-info@45 {
+	csi_ebuf3_int: csi_ebuf-event-info-45 {
 		irq-reg-space = "csis-ebuf";
 		irq-src-reg = <0x0 0xd0>;
 		irq-reset-reg = <0x0 0xd8>;
@@ -2553,7 +2553,7 @@
 	 * G3AA Interrupt Event Definitions
 	 */
 
-	g3aa_ctx0_interrupts: g3aa-event-info@0 {
+	g3aa_ctx0_interrupts: g3aa-event-info-0 {
 		irq-reg-space = "g3aa";
 		irq-src-reg = <0x0 0x5c>;
 		irq-reset-reg = <0x0 0x60>;
@@ -2595,7 +2595,7 @@
 			<G3AA_INTERRUPTS_CTX0_PDAF_END_OF_FRAME>;
 	};
 
-	g3aa_ctx1_interrupts: g3aa-event-info@1 {
+	g3aa_ctx1_interrupts: g3aa-event-info-1 {
 		irq-reg-space = "g3aa";
 		irq-src-reg = <0x0 0x6c>;
 		irq-reset-reg = <0x0 0x70>;
@@ -2637,7 +2637,7 @@
 			<G3AA_INTERRUPTS_CTX1_PDAF_END_OF_FRAME>;
 	};
 
-	g3aa_ctx2_interrupts: g3aa-event-info@2 {
+	g3aa_ctx2_interrupts: g3aa-event-info-2 {
 		irq-reg-space = "g3aa";
 		irq-src-reg = <0x0 0x7c>;
 		irq-reset-reg = <0x0 0x80>;
@@ -2679,7 +2679,7 @@
 			<G3AA_INTERRUPTS_CTX2_PDAF_END_OF_FRAME>;
 	};
 
-	g3aa_error_interrupts: g3aa-event-info@3 {
+	g3aa_error_interrupts: g3aa-event-info-3 {
 		irq-reg-space = "g3aa";
 		irq-src-reg = <0x0 0x5e>;
 		irq-reset-reg = <0x0 0x62>;
@@ -2700,7 +2700,7 @@
 	/*
 	 * GDC Interrupt Event Definitions
 	 */
-	gdc_int0: gdc-event-info@0 {
+	gdc_int0: gdc-event-info-0 {
 		irq-reg-space = "gdc";
 		irq-src-reg = <0x0 0x808>;
 		irq-reset-reg = <0x0 0x80c>;
@@ -2770,7 +2770,7 @@
 			<GDC_INT0_OTF_SEQ_ID_ERROR>;
 	};
 
-	gdc_int1: gdc-event-info@1 {
+	gdc_int1: gdc-event-info-1 {
 		irq-reg-space = "gdc";
 		irq-src-reg = <0x0 0x818>;
 		irq-reset-reg = <0x0 0x81c>;
@@ -2784,7 +2784,7 @@
 			<GDC_INT1_COMP_ERR>;
 	};
 
-	gdc_cmdq_int: gdc-event-info@2 {
+	gdc_cmdq_int: gdc-event-info-2 {
 		irq-reg-space = "gdc";
 		irq-src-reg = <0x0 0x4f8>;
 		irq-reset-reg = <0x0 0x4fc>;
@@ -2803,7 +2803,7 @@
 	/*
 	 * GTNR-ALIGN Interrupt Event Definitions
 	 */
-	gtnr_align_int: gtnr_align-event-info@0 {
+	gtnr_align_int: gtnr_align-event-info-0 {
 		irq-reg-space = "tnr_align";
 		irq-src-reg = <0x0 0x40>;
 		irq-reset-reg = <0x0 0x40>;
@@ -2819,7 +2819,7 @@
 			<GTNR_ALIGN_INT_FRO_DONE>;
 	};
 
-	gtnr_align_secu_int_mute: gtnr_align-event-info@1 {
+	gtnr_align_secu_int_mute: gtnr_align-event-info-1 {
 		irq-reg-space = "tnr_align";
 		irq-src-reg = <0x0 0xc0>;
 		irq-reset-reg = <0x0 0xc8>;
@@ -2836,7 +2836,7 @@
 	/*
 	 * GTNR-MERGE Interrupt Event Definitions
 	 */
-	gtnr_merge_int0: gtnr_merge-event-info@0 {
+	gtnr_merge_int0: gtnr_merge-event-info-0 {
 		irq-reg-space = "tnr";
 		irq-src-reg = <0x0 0x808>;
 		irq-reset-reg = <0x0 0x80c>;
@@ -2906,7 +2906,7 @@
 			<GTNR_MERGE_INT0_OTF_SEQ_ID_ERROR>;
 	};
 
-	gtnr_merge_int1: gtnr_merge-event-info@1 {
+	gtnr_merge_int1: gtnr_merge-event-info-1 {
 		irq-reg-space = "tnr";
 		irq-src-reg = <0x0 0x818>;
 		irq-reset-reg = <0x0 0x81c>;
@@ -2925,7 +2925,7 @@
 			<GTNR_MERGE_INT1_SBWC_ERR_PRE0>,
 			<GTNR_MERGE_INT1_SBWC_ERR_PRE1>;
 	};
-	gtnr_merge_cmdq_int: gtnr_merge-event-info@2 {
+	gtnr_merge_cmdq_int: gtnr_merge-event-info-2 {
 		irq-reg-space = "tnr";
 		irq-src-reg = <0x0 0x4f8>;
 		irq-reset-reg = <0x0 0x4fc>;
@@ -2946,7 +2946,7 @@
 	 * IPP Interrupt Event Definitions
 	 */
 
-	ipp_ctx0_int1: ipp-event-info@0 {
+	ipp_ctx0_int1: ipp-event-info-0 {
 		irq-reg-space = "ipp0";
 		irq-src-reg = <0x0 0x20c>;
 		irq-reset-reg = <0x0 0x210>;
@@ -3018,7 +3018,7 @@
 			<IPP_INT1_CTX0_FRAME_START_BEFORE_FRAME_END_CORRUPTED>;
 	};
 
-	ipp_ctx1_int1: ipp-event-info@1 {
+	ipp_ctx1_int1: ipp-event-info-1 {
 		irq-reg-space = "ipp1";
 		irq-src-reg = <0x0 0x20c>;
 		irq-reset-reg = <0x0 0x210>;
@@ -3090,7 +3090,7 @@
 			<IPP_INT1_CTX1_FRAME_START_BEFORE_FRAME_END_CORRUPTED>;
 	};
 
-	ipp_ctx2_int1: ipp-event-info@2 {
+	ipp_ctx2_int1: ipp-event-info-2 {
 		irq-reg-space = "ipp2";
 		irq-src-reg = <0x0 0x20c>;
 		irq-reset-reg = <0x0 0x210>;
@@ -3162,7 +3162,7 @@
 			<IPP_INT1_CTX2_FRAME_START_BEFORE_FRAME_END_CORRUPTED>;
 	};
 
-	ipp_ctx0_int2: ipp-event-info@3 {
+	ipp_ctx0_int2: ipp-event-info-3 {
 		irq-reg-space = "ipp0";
 		irq-src-reg = <0x0 0x21c>;
 		irq-reset-reg = <0x0 0x220>;
@@ -3188,7 +3188,7 @@
 			<IPP_INT2_CTX0_FRO_GROUP5>;
 	};
 
-	ipp_ctx1_int2: ipp-event-info@4 {
+	ipp_ctx1_int2: ipp-event-info-4 {
 		irq-reg-space = "ipp1";
 		irq-src-reg = <0x0 0x21c>;
 		irq-reset-reg = <0x0 0x220>;
@@ -3214,7 +3214,7 @@
 			<IPP_INT2_CTX1_FRO_GROUP5>;
 	};
 
-	ipp_ctx2_int2: ipp-event-info@5 {
+	ipp_ctx2_int2: ipp-event-info-5 {
 		irq-reg-space = "ipp2";
 		irq-src-reg = <0x0 0x21c>;
 		irq-reset-reg = <0x0 0x220>;
@@ -3240,7 +3240,7 @@
 			<IPP_INT2_CTX2_FRO_GROUP5>;
 	};
 
-	ipp_fro_ctx0_int0: ipp_fro-event-info@6 {
+	ipp_fro_ctx0_int0: ipp_fro-event-info-6 {
 		irq-reg-space = "ipp0";
 		irq-src-reg = <0x0 0x3dd0>;
 		irq-reset-reg = <0x0 0x3dc4>;
@@ -3312,7 +3312,7 @@
 			<IPP_FRO_INT0_CTX0_FRAME_START_BEFORE_FRAME_END_CORRUPTED>;
 	};
 
-	ipp_fro_ctx1_int0: ipp_fro-event-info@7 {
+	ipp_fro_ctx1_int0: ipp_fro-event-info-7 {
 		irq-reg-space = "ipp1";
 		irq-src-reg = <0x0 0x3dd0>;
 		irq-reset-reg = <0x0 0x3dc4>;
@@ -3384,7 +3384,7 @@
 			<IPP_FRO_INT0_CTX1_FRAME_START_BEFORE_FRAME_END_CORRUPTED>;
 	};
 
-	ipp_fro_ctx2_int0: ipp_fro-event-info@8 {
+	ipp_fro_ctx2_int0: ipp_fro-event-info-8 {
 		irq-reg-space = "ipp2";
 		irq-src-reg = <0x0 0x3dd0>;
 		irq-reset-reg = <0x0 0x3dc4>;
@@ -3456,7 +3456,7 @@
 			<IPP_FRO_INT0_CTX2_FRAME_START_BEFORE_FRAME_END_CORRUPTED>;
 	};
 
-	ipp_fro_ctx0_int1: ipp_fro-event-info@9 {
+	ipp_fro_ctx0_int1: ipp_fro-event-info-9 {
 		irq-reg-space = "ipp0";
 		irq-src-reg = <0x0 0x3dd4>;
 		irq-reset-reg = <0x0 0x3dc8>;
@@ -3482,7 +3482,7 @@
 			<IPP_FRO_INT1_CTX0_FRO_GROUP5_INT>;
 	};
 
-	ipp_fro_ctx1_int1: ipp_fro-event-info@10 {
+	ipp_fro_ctx1_int1: ipp_fro-event-info-10 {
 		irq-reg-space = "ipp1";
 		irq-src-reg = <0x0 0x3dd4>;
 		irq-reset-reg = <0x0 0x3dc8>;
@@ -3508,7 +3508,7 @@
 			<IPP_FRO_INT1_CTX1_FRO_GROUP5_INT>;
 	};
 
-	ipp_fro_ctx2_int1: ipp_fro-event-info@11 {
+	ipp_fro_ctx2_int1: ipp_fro-event-info-11 {
 		irq-reg-space = "ipp2";
 		irq-src-reg = <0x0 0x3dd4>;
 		irq-reset-reg = <0x0 0x3dc8>;
@@ -3537,7 +3537,7 @@
 	/*
 	 * ITP Interrupt Event Definitions
 	 */
-	itp_itp_int0: itp-event-info@0 {
+	itp_itp_int0: itp-event-info-0 {
 		irq-reg-space = "itp";
 		irq-src-reg = <0x0 0x808>;
 		irq-reset-reg = <0x0 0x80c>;
@@ -3595,7 +3595,7 @@
 			<ITP_ITP_INT0_COUTFIFO0_OVERFLOW_ERROR>;
 	};
 
-	itp_itp_cmdq_int: itp-event-info@1 {
+	itp_itp_cmdq_int: itp-event-info-1 {
 		irq-reg-space = "itp";
 		irq-src-reg = <0x0 0x4f8>;
 		irq-reset-reg = <0x0 0x4fc>;
@@ -3611,7 +3611,7 @@
 			<ITP_ITP_CMDQ_INT_QUE0_OVERFLOW>;
 	};
 
-	itp_dns_int0: itp-event-info@2 {
+	itp_dns_int0: itp-event-info-2 {
 		irq-reg-space = "dns";
 		irq-src-reg = <0x0 0x808>;
 		irq-reset-reg = <0x0 0x80c>;
@@ -3673,7 +3673,7 @@
 			<ITP_DNS_INT0_DNS0_OTF_SEQ_ID_ERROR>;
 	};
 
-	itp_dns_int1: itp-event-info@3 {
+	itp_dns_int1: itp-event-info-3 {
 		irq-reg-space = "dns";
 		irq-src-reg = <0x0 0x818>;
 		irq-reset-reg = <0x0 0x81c>;
@@ -3697,7 +3697,7 @@
 			<ITP_DNS_INT1_DNS1_COUTFIFO2_OVERFLOW_ERROR>;
 	};
 
-	itp_dns_cmdq_int: itp-event-info@4 {
+	itp_dns_cmdq_int: itp-event-info-4 {
 		irq-reg-space = "dns";
 		irq-src-reg = <0x0 0x4f8>;
 		irq-reset-reg = <0x0 0x4fc>;
@@ -3713,7 +3713,7 @@
 			<ITP_DNS_CMDQ_INT_DNS_QUE0_OVERFLOW>;
 	};
 
-	itp_itsc_int0: itp-event-info@5 {
+	itp_itsc_int0: itp-event-info-5 {
 		irq-reg-space = "itsc";
 		irq-src-reg = <0x0 0x808>;
 		irq-reset-reg = <0x0 0x80c>;
@@ -3783,7 +3783,7 @@
 			<ITP_ITSC_INT0_ITSC0_OTF_SEQ_ID_ERROR>;
 	};
 
-	itp_itsc_int1: itp-event-info@6 {
+	itp_itsc_int1: itp-event-info-6 {
 		irq-reg-space = "itsc";
 		irq-src-reg = <0x0 0x818>;
 		irq-reset-reg = <0x0 0x81c>;
@@ -3795,7 +3795,7 @@
 			<ITP_ITSC_INT1_ITSC1_VOTF_LOST_FLUSH>;
 	};
 
-	itp_itsc_cmdq_int: itp-event-info@7 {
+	itp_itsc_cmdq_int: itp-event-info-7 {
 		irq-reg-space = "itsc";
 		irq-src-reg = <0x0 0x4f8>;
 		irq-reset-reg = <0x0 0x4fc>;
@@ -3814,7 +3814,7 @@
 	/*
 	 * MCSC Interrupt Event Definitions
 	 */
-	mcsc_int0: mcsc-event-info@0 {
+	mcsc_int0: mcsc-event-info-0 {
 		irq-reg-space = "mcsc";
 		irq-src-reg = <0x0 0x808>;
 		irq-reset-reg = <0x0 0x80c>;
@@ -3884,7 +3884,7 @@
 			<MCSC_INT0_OTF_SEQ_ID_ERROR>;
 	};
 
-	mcsc_int1: mcsc-event-info@1 {
+	mcsc_int1: mcsc-event-info-1 {
 		irq-reg-space = "mcsc";
 		irq-src-reg = <0x0 0x818>;
 		irq-reset-reg = <0x0 0x81c>;
@@ -3952,7 +3952,7 @@
 			<MCSC_INT1_BCHS4_FINISH>;
 	};
 
-	mcsc_cmdq_int: mcsc-event-info@2 {
+	mcsc_cmdq_int: mcsc-event-info-2 {
 		irq-reg-space = "mcsc";
 		irq-src-reg = <0x0 0x4f8>;
 		irq-reset-reg = <0x0 0x4fc>;
@@ -3972,7 +3972,7 @@
 	 * PDP Interrupt Event Definitions
 	 */
 
-	pdp_ctx0_int_src1: pdp-event-info@0 {
+	pdp_ctx0_int_src1: pdp-event-info-0 {
 		irq-reg-space = "pdp-core0";
 		irq-src-reg = <0x0 0x10c>;
 		irq-reset-reg = <0x0 0x110>;
@@ -4032,7 +4032,7 @@
 			<PDP_INT_SRC1_CTX0_COUTFIFO_G3AAY_FRAME_OUT_END_INT>;
 	};
 
-	pdp_ctx1_int_src1: pdp-event-info@1 {
+	pdp_ctx1_int_src1: pdp-event-info-1 {
 		irq-reg-space = "pdp-core1";
 		irq-src-reg = <0x0 0x10c>;
 		irq-reset-reg = <0x0 0x110>;
@@ -4092,7 +4092,7 @@
 			<PDP_INT_SRC1_CTX1_COUTFIFO_G3AAY_FRAME_OUT_END_INT>;
 	};
 
-	pdp_ctx2_int_src1: pdp-event-info@2 {
+	pdp_ctx2_int_src1: pdp-event-info-2 {
 		irq-reg-space = "pdp-core2";
 		irq-src-reg = <0x0 0x10c>;
 		irq-reset-reg = <0x0 0x110>;
@@ -4152,7 +4152,7 @@
 			<PDP_INT_SRC1_CTX2_COUTFIFO_G3AAY_FRAME_OUT_END_INT>;
 	};
 
-	pdp_ctx0_int_src2: pdp-event-info@3 {
+	pdp_ctx0_int_src2: pdp-event-info-3 {
 		irq-reg-space = "pdp-core0";
 		irq-src-reg = <0x0 0x11c>;
 		irq-reset-reg = <0x0 0x120>;
@@ -4214,7 +4214,7 @@
 			<PDP_INT_SRC2_CTX0_COUTFIFO_G3AAY_OVERFLOW_ERROR>;
 	};
 
-	pdp_ctx1_int_src2: pdp-event-info@4 {
+	pdp_ctx1_int_src2: pdp-event-info-4 {
 		irq-reg-space = "pdp-core1";
 		irq-src-reg = <0x0 0x11c>;
 		irq-reset-reg = <0x0 0x120>;
@@ -4276,7 +4276,7 @@
 			<PDP_INT_SRC2_CTX1_COUTFIFO_G3AAY_OVERFLOW_ERROR>;
 	};
 
-	pdp_ctx2_int_src2: pdp-event-info@5 {
+	pdp_ctx2_int_src2: pdp-event-info-5 {
 		irq-reg-space = "pdp-core2";
 		irq-src-reg = <0x0 0x11c>;
 		irq-reset-reg = <0x0 0x120>;
@@ -4341,7 +4341,7 @@
 	/*
 	 * SCSC Interrupt Event Definitions
 	 */
-	scsc_int0: scsc-event-info@0 {
+	scsc_int0: scsc-event-info-0 {
 		irq-reg-space = "scsc";
 		irq-src-reg = <0x0 0x808>;
 		irq-reset-reg = <0x0 0x80c>;
@@ -4411,7 +4411,7 @@
 			<SCSC_INT0_OTF_SEQ_ID_ERROR>;
 	};
 
-	scsc_int1: scsc-event-info@1 {
+	scsc_int1: scsc-event-info-1 {
 		irq-reg-space = "scsc";
 		irq-src-reg = <0x0 0x818>;
 		irq-reset-reg = <0x0 0x81c>;
@@ -4449,7 +4449,7 @@
 			<SCSC_INT1_BCHS1_FINISH>;
 	};
 
-	scsc_cmdq_int: scsc-event-info@2 {
+	scsc_cmdq_int: scsc-event-info-2 {
 		irq-reg-space = "scsc";
 		irq-src-reg = <0x0 0x4f8>;
 		irq-reset-reg = <0x0 0x4fc>;

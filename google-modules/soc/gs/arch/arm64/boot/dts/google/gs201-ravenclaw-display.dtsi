@@ -9,7 +9,7 @@
 #include "gs201-raven-display-constants.dtsi"
 
 &drmdsim0 {
-	samsung_s6e3hc3: panel@0 {
+	samsung_s6e3hc3: panel-0 {
 		compatible = "samsung,s6e3hc3";
 		label = "samsung-s6e3hc3";
 		channel = <0>;
@@ -23,7 +23,7 @@
 		vci-supply = <&m_ldo27_reg>;
 		vddi-supply = <&s_bucka_reg>;
 	};
-	panel@1 {
+	panel-1 {
 		compatible = "samsung,emul";
 		label = "samsung-emul";
 		channel = <0>;

@@ -86,7 +86,6 @@
 		pinctrl-2 = <&spi17_bus_off &spi17_cs_off &ese2_spi_rst>;
 
 		controller-data {
-			cs-gpio = <&gpa4 3 GPIO_ACTIVE_HIGH>;
 			cs-clock-delay = <10>;
 			cs-init-state = <0>;
 			samsung,spi-chip-select-mode = <0>;
@@ -110,7 +109,6 @@
 		power_mode = "ST54J";
 
 		controller-data {
-			cs-gpio = <&gpp21 3 GPIO_ACTIVE_HIGH>;
 			cs-clock-delay = <10>;
 			samsung,spi-chip-select-mode = <0>;
 		};

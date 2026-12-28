@@ -256,6 +256,7 @@
 	dbgdev-pd-aoc {
 		compatible = "samsung,exynos-pd-dbg";
 		power-domains = <&pd_aoc>;
+		status = "disabled";
 	};
 
 	dbgdev-pd-eh {
@@ -281,6 +282,7 @@
 	dbgdev-pd-hsi2 {
 		compatible = "samsung,exynos-pd-dbg";
 		power-domains = <&pd_hsi2>;
+		status = "disabled";
 	};
 
 	dbgdev-pd-dpu {
