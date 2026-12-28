@@ -7,6 +7,7 @@
 #include <trace/hooks/systrace.h>
 
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 
 #define LOAD_AVG_MAX 47742
 

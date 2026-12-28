@@ -96,7 +96,16 @@ static inline unsigned long task_runnable(struct task_struct *p)
 {
 	return READ_ONCE(p->se.avg.runnable_avg);
 }
-#include "../drivers/android/binder_internal.h"
+#ifndef CONFIG_RT_SOFTIRQ_AWARE_SCHED
+static inline bool cpu_busy_with_softirqs(int cpu)
+{
+	return false;
+}
+#endif
+
+#ifndef SCHED_WARN_ON
+#define SCHED_WARN_ON(x)	WARN_ON_ONCE(x)
+#endif
 #include <asm/atomic.h>
 
 #define UCLAMP_STATS_SLOTS  21
@@ -347,7 +356,7 @@ struct vendor_cfs_util {
 	struct sched_avg avg;
 	unsigned long util_removed;
 	unsigned long util_est;
-};
+} ____cacheline_aligned_in_smp;
 #endif
 
 struct vendor_group_list {
@@ -355,7 +364,7 @@ struct vendor_group_list {
 	raw_spinlock_t lock;
 	struct list_head *cur_iterator;
 	struct mutex iter_mutex;
-};
+} ____cacheline_aligned_in_smp;
 
 unsigned long apply_dvfs_headroom(unsigned long util, int cpu, bool tapered);
 unsigned long map_util_freq_pixel_mod(unsigned long util, unsigned long freq,
@@ -446,10 +455,10 @@ static inline unsigned long capacity_of(int cpu)
 	return cpu_rq(cpu)->cpu_capacity;
 }
 
-extern inline void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
-				    enum uclamp_id clamp_id);
-extern inline void uclamp_rq_dec_id(struct rq *rq, struct task_struct *p,
-				    enum uclamp_id clamp_id);
+void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
+		      enum uclamp_id clamp_id);
+void uclamp_rq_dec_id(struct rq *rq, struct task_struct *p,
+		      enum uclamp_id clamp_id);
 
 static inline void
 uclamp_update_active_locked(struct task_struct *p, enum uclamp_id clamp_id)
@@ -679,11 +688,11 @@ struct vendor_rq_struct {
 	atomic_t num_adpf_tasks;
 };
 
-ANDROID_VENDOR_CHECK_SIZE_ALIGN(u64 android_vendor_data1[96], struct vendor_rq_struct t);
+ANDROID_VENDOR_CHECK_SIZE_ALIGN(u64 android_oem_data1[16], struct vendor_rq_struct t);
 
 static inline struct vendor_rq_struct *get_vendor_rq_struct(struct rq *rq)
 {
-	return (struct vendor_rq_struct *)rq->android_vendor_data1;
+	return (struct vendor_rq_struct *)rq->android_oem_data1;
 }
 
 static inline bool get_adpf(struct task_struct *p, bool inherited)
@@ -909,6 +918,9 @@ static inline void init_vendor_task_struct(struct vendor_task_struct *v_tsk)
 	v_tsk->prev_sched_qos_user_defined_flag = 0;
 	init_vendor_inheritance_struct(&v_tsk->vi);
 	v_tsk->adpf_adj = 0;
+#if IS_ENABLED(CONFIG_USE_VENDOR_GROUP_UTIL)
+	v_tsk->util_est_enqueued = 0;
+#endif
 	v_tsk->real_cap_avg = 0;
 	v_tsk->real_cap_update_ns = 0;
 	v_tsk->real_cap_total_ns = 0;
@@ -934,11 +946,10 @@ extern unsigned int sysctl_sched_uclamp_max_filter_rt;
 static inline bool uclamp_can_ignore_uclamp_min(struct rq *rq,
 						struct task_struct *p)
 {
-	struct cpufreq_policy *policy;
 	struct sched_entity *se;
 	unsigned long runtime;
 
-	if (SCHED_WARN_ON(!uclamp_is_used()))
+	if (!uclamp_is_used())
 		return false;
 
 	if (!static_branch_likely(&uclamp_min_filter_enable))
@@ -977,16 +988,7 @@ static inline bool uclamp_can_ignore_uclamp_min(struct rq *rq,
 	if (!runtime)
 		return false;
 
-	/*
-	 * XXX: This can explode if the governor changes in the wrong moment.
-	 * We need to create per cpu variables and access those instead. This
-	 * will be addressed in the future.
-	 */
-	policy = cpufreq_cpu_get_raw(cpu_of(rq));
-	if (!policy)
-		return false;
-
-	if (runtime >= sysctl_sched_uclamp_min_filter_us * 1000)
+	if (runtime >= (u64)sysctl_sched_uclamp_min_filter_us * NSEC_PER_USEC)
 		return false;
 
 	return true;
@@ -1016,7 +1018,7 @@ static inline bool uclamp_can_ignore_uclamp_max(struct rq *rq,
 	struct cfs_rq *cfs_rq;
 	bool is_rt = rt_task(p);
 
-	if (SCHED_WARN_ON(!uclamp_is_used()))
+	if (!uclamp_is_used())
 		return false;
 
 	if (!static_branch_likely(&uclamp_max_filter_enable))
@@ -1124,6 +1126,14 @@ static inline bool apply_uclamp_filters(struct rq *rq, struct task_struct *p)
 	unsigned long rq_uclamp_min = rq->uclamp[UCLAMP_MIN].value;
 	unsigned long rq_uclamp_max = rq->uclamp[UCLAMP_MAX].value;
 	bool force_cpufreq_update;
+
+	/*
+	 * During the brief ARM64 jump-label transition when sched_uclamp_used
+	 * turns on, GKI uclamp_rq_inc() may not have accounted @p yet.
+	 */
+	if (unlikely(!p->uclamp[UCLAMP_MIN].active &&
+		     !p->uclamp[UCLAMP_MAX].active))
+		return false;
 
 	/*
 	 * For AUTO_UCLAMP_MAX_FLAG_GROUP the effective value should have been
@@ -1238,7 +1248,7 @@ static inline void update_adpf_counter(struct task_struct *p, bool old_adpf)
 {
 	lockdep_assert_rq_held(task_rq(p));
 
-	if (task_on_rq_queued(p)) {
+	if (task_on_rq_queued(p) && !p->se.sched_delayed) {
 		if (old_adpf && !get_adpf(p, true))
 			dec_adpf_counter(p, task_rq(p));
 		else if (!old_adpf && get_adpf(p, true))

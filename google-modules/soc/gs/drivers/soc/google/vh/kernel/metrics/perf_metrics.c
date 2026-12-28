@@ -155,12 +155,18 @@ static void update_min_latency(struct task_struct *prev, struct task_struct *nex
 
 static int irq_latency_cmp(const void *a, const void *b)
 {
-	return ((struct irq_entry *)b)->latency - ((struct irq_entry *)a)->latency;
+	s64 la = ((const struct irq_entry *)a)->latency;
+	s64 lb = ((const struct irq_entry *)b)->latency;
+
+	return (lb > la) - (lb < la);
 }
 
 static int irq_storm_count_cmp(const void *a, const void *b)
 {
-	return ((struct irq_entry *)b)->max_storm_count - ((struct irq_entry *)a)->max_storm_count;
+	s64 sa = ((const struct irq_entry *)a)->max_storm_count;
+	s64 sb = ((const struct irq_entry *)b)->max_storm_count;
+
+	return (sb > sa) - (sb < sa);
 }
 
 static int runnable_latency_cmp(const void *a, const void *b)
@@ -223,6 +229,9 @@ static void vendor_hook_resume_end(void *data, void *unused)
 static void hook_softirq_begin(void *data, unsigned int vec_nr)
 {
 	int cpu_num;
+
+	if (vec_nr >= NR_SOFTIRQS)
+		return;
 	cpu_num = raw_smp_processor_id();
 	long_irq_stat.softirq_start[cpu_num][vec_nr] = ktime_get();
 }
@@ -271,7 +280,7 @@ static void hook_irq_begin(void *data, int irq, struct irqaction *action)
 	s64 irq_start_diff_usec;
 	s64 curr_storm_count;
 	s64 curr_max_storm_count;
-	if (irq >= MAX_IRQ_NUM)
+	if (irq < 0 || irq >= MAX_IRQ_NUM)
 		return;
 	cpu_num = raw_smp_processor_id();
 
@@ -311,7 +320,7 @@ static void hook_irq_end(void *data, int irq, struct irqaction *action, int ret)
 	int cpu_num;
 	ktime_t irq_end;
 	s64 curr_max_irq;
-	if (irq >= MAX_IRQ_NUM)
+	if (irq < 0 || irq >= MAX_IRQ_NUM)
 		return;
 	cpu_num = raw_smp_processor_id();
 	irq_end = ktime_get();
@@ -590,7 +599,7 @@ static ssize_t softirq_threshold_store(struct kobject *kobj,
 {
 	s64 new_threshold_us;
 	int err = kstrtoll(buf, 10, &new_threshold_us);
-	if (!err || new_threshold_us < 0) {
+	if (err || new_threshold_us < 0) {
 		return -EINVAL;
 	}
 	long_irq_stat.long_softirq_threshold = new_threshold_us;
@@ -612,7 +621,7 @@ static ssize_t irq_threshold_store(struct kobject *kobj,
 {
 	s64 new_threshold_us;
 	int err = kstrtoll(buf, 10, &new_threshold_us);
-	if (!err || new_threshold_us < 0) {
+	if (err || new_threshold_us < 0) {
 		return -EINVAL;
 	}
 	long_irq_stat.long_irq_threshold = new_threshold_us;
@@ -634,7 +643,7 @@ static ssize_t irq_storm_threshold_store(struct kobject *kobj,
 {
 	s64 new_threshold_us;
 	int err = kstrtoll(buf, 10, &new_threshold_us);
-	if (!err || new_threshold_us < 0) {
+	if (err || new_threshold_us < 0) {
 		return -EINVAL;
 	}
 	long_irq_stat.irq_storm_threshold_us = new_threshold_us;

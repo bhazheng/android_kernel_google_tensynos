@@ -124,6 +124,10 @@ struct vendor_task_struct {
 
 	// ADPF scheduler hint value.
 	int adpf_adj;
+#if IS_ENABLED(CONFIG_USE_VENDOR_GROUP_UTIL)
+	/* Snapshot of util_est added to vendor_cfs_util on enqueue */
+	u32 util_est_enqueued;
+#endif
 	// Definition of real_cap: the current cpu_cap that a task was actually running on.
 	u64 real_cap_avg;
 	// The total durtion for real_cap calculation.
@@ -135,7 +139,7 @@ struct vendor_task_struct {
 	u64 boost_at_fork_start_ns;
 };
 
-ANDROID_VENDOR_CHECK_SIZE_ALIGN(u64 android_vendor_data1[64], struct vendor_task_struct t);
+ANDROID_VENDOR_CHECK_SIZE_ALIGN(u64 android_vendor_data1[30], struct vendor_task_struct t);
 
 static inline struct vendor_task_struct *get_vendor_task_struct(struct task_struct *p)
 {

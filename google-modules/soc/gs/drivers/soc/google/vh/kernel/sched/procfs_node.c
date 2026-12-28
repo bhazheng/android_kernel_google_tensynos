@@ -9,6 +9,9 @@
 #include <linux/cpumask.h>
 #include <linux/cpuset.h>
 #include <linux/lockdep.h>
+#include <linux/math64.h>
+#include <linux/mutex.h>
+#include <linux/overflow.h>
 #include <linux/kobject.h>
 #include <linux/sched.h>
 #include <linux/sched/cputime.h>
@@ -21,6 +24,7 @@
 #include <trace/events/power.h>
 
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 #include "sched_events.h"
 
 #if IS_ENABLED(CONFIG_UCLAMP_STATS)
@@ -47,30 +51,16 @@ static struct idle_inject_device *iidev_l;
 static struct idle_inject_device *iidev_m;
 static struct idle_inject_device *iidev_b;
 
-extern void initialize_vendor_group_property(void);
-
-extern struct vendor_group_property *get_vendor_group_property(enum vendor_group group);
-
-extern void vh_sched_setscheduler_uclamp_pixel_mod(void *data, struct task_struct *tsk,
-		int clamp_id, unsigned int value);
-
 #if IS_ENABLED(CONFIG_USE_VENDOR_GROUP_UTIL)
 int __read_mostly vendor_sched_ug_bg_auto_prio = THREAD_PRIORITY_BACKGROUND;
 
-extern void migrate_vendor_group_util(struct task_struct *p, unsigned int old, unsigned int new);
-extern struct vendor_util_group_property *get_vendor_util_group_property(
-	enum utilization_group group);
 #endif
-
-extern void update_task_prio(struct task_struct *p, struct vendor_task_struct *vp, bool val);
 
 static void apply_uclamp_change(enum vendor_group group, enum uclamp_id clamp_id);
 
 struct uclamp_se uclamp_default[UCLAMP_CNT];
 unsigned int pmu_poll_time_ms = 10;
 bool pmu_poll_enabled;
-extern int pmu_poll_enable(void);
-extern void pmu_poll_disable(void);
 
 extern unsigned int sysctl_sched_uclamp_min_filter_us;
 extern unsigned int sysctl_sched_uclamp_max_filter_divider;
@@ -78,7 +68,6 @@ extern unsigned int sysctl_sched_uclamp_max_filter_divider;
 extern char priority_task_name[LIB_PATH_LENGTH];
 extern spinlock_t priority_task_name_lock;
 
-extern int set_prefer_idle_task_name(void);
 extern char prefer_idle_task_name[LIB_PATH_LENGTH];
 extern spinlock_t prefer_idle_task_name_lock;
 
@@ -269,6 +258,8 @@ enum vendor_procfs_type {
 		}									      \
 		PROC_OPS_RW(__grp##_##__attr);
 
+static DEFINE_MUTEX(vendor_group_attr_lock);
+
 #define VENDOR_GROUP_UINT_ATTRIBUTE_CHECK(__grp, __attr, __vg, __check_func)		      \
 		static int __grp##_##__attr##_show(struct seq_file *m, void *v) 	      \
 		{									      \
@@ -291,12 +282,15 @@ enum vendor_procfs_type {
 			buf[count] = '\0';	\
 			if (kstrtouint(buf, 10, &val))					      \
 				return -EINVAL;						      \
+			mutex_lock(&vendor_group_attr_lock);				      \
 			old_val = gp->__attr;					      \
 			gp->__attr = val;						      \
 			if (check_func && !check_func(__vg)) {				      \
 				gp->__attr = old_val;					      \
+				mutex_unlock(&vendor_group_attr_lock);			      \
 				return -EINVAL;						      \
 			}								      \
+			mutex_unlock(&vendor_group_attr_lock);				      \
 			return count;							      \
 		}									      \
 		PROC_OPS_RW(__grp##_##__attr);
@@ -349,7 +343,7 @@ enum vendor_procfs_type {
 			if (copy_from_user(buf, ubuf, count))	\
 				return -EFAULT;	\
 			buf[count] = '\0';	\
-			if (kstrtoint(buf, 0, &val))					      \
+			if (kstrtouint(buf, 0, &val))					      \
 				return -EINVAL;						      \
 			if (val > 1024 && val != AUTO_UCLAMP_MAX_MAGIC)			      \
 				return -EINVAL;						      \
@@ -449,7 +443,6 @@ enum vendor_procfs_type {
 			return count;							      \
 		}									      \
 		PROC_OPS_RW(__grp##_##__attr);
-
 
 #define UTILIZATION_GROUP_UCLAMP_ATTRIBUTE(__grp, __attr, __ug, __cid)			      \
 		static int __grp##_##__attr##_show(struct seq_file *m, void *v) 	\
@@ -609,18 +602,14 @@ UTILIZATION_GROUP_UCLAMP_ATTRIBUTE(ug_bg, uclamp_max, UG_BG, UCLAMP_MAX);
 /// ******************************************************************************** ///
 /// ********************* New code section ***************************************** ///
 /// ******************************************************************************** ///
-static int update_vendor_tunables(const char *buf, int count, int type)
+static int update_vendor_tunables(char *buf, int count, int type)
 {
-	char *tok, *str1, *str2;
+	char *tok, *str2;
 	unsigned int val, tmp[CONFIG_VH_SCHED_MAX_CPU_NR];
 	int index = 0;
 	unsigned int *updated_tunables;
 
-	str1 = kstrndup(buf, count, GFP_KERNEL);
-	str2 = str1;
-
-	if (!str2)
-		return -ENOMEM;
+	str2 = buf;
 
 	while (1) {
 		tok = strsep(&str2, " ");
@@ -676,7 +665,7 @@ static int update_vendor_tunables(const char *buf, int count, int type)
 			if (type != TEO_UTIL_THRESHOLD)
 				updated_tunables[index] = tmp[0];
 			else
-				teo_cpu_set_util_threshold(index, tmp[pixel_cpu_to_cluster[index]]);
+				teo_cpu_set_util_threshold(index, tmp[0]);
 		}
 	} else if (index == pixel_cluster_num) {
 		for (index = 0; index < pixel_cpu_num; index++) {
@@ -687,7 +676,7 @@ static int update_vendor_tunables(const char *buf, int count, int type)
 		}
 	} else if (index == pixel_cpu_num) {
 		if (type != TEO_UTIL_THRESHOLD)
-			memcpy(updated_tunables, tmp, sizeof(tmp));
+			memcpy(updated_tunables, tmp, sizeof(*updated_tunables) * pixel_cpu_num);
 		else
 			for (index = 0; index < pixel_cpu_num; index++)
 				teo_cpu_set_util_threshold(index, tmp[index]);
@@ -695,10 +684,8 @@ static int update_vendor_tunables(const char *buf, int count, int type)
 		goto fail;
 	}
 
-	kfree(str1);
 	return count;
 fail:
-	kfree(str1);
 	return -EINVAL;
 }
 
@@ -713,17 +700,51 @@ inline void __reset_task_affinity(struct task_struct *p)
 	set_cpus_allowed_ptr(p, &out_mask);
 }
 
+static void reset_matching_tasks_affinity(enum vendor_group group, bool all)
+{
+	struct task_struct *p, *t;
+	struct task_struct **tasks;
+	int cap = 0, n = 0, i;
+
+	rcu_read_lock();
+	for_each_process_thread(p, t) {
+		if (all || get_vendor_group(t) == group)
+			cap++;
+	}
+	rcu_read_unlock();
+
+	if (cap <= 0)
+		return;
+
+	tasks = kmalloc_array(cap, sizeof(*tasks), GFP_KERNEL);
+	if (!tasks)
+		return;
+
+	rcu_read_lock();
+	for_each_process_thread(p, t) {
+		if (n >= cap)
+			break;
+		if (all || get_vendor_group(t) == group) {
+			get_task_struct(t);
+			tasks[n++] = t;
+		}
+	}
+	rcu_read_unlock();
+
+	for (i = 0; i < n; i++) {
+		__reset_task_affinity(tasks[i]);
+		put_task_struct(tasks[i]);
+	}
+
+	kfree(tasks);
+}
+
 /*
  * Reset cpumask to task's cpuset for all tasks in the system.
  */
 static inline void reset_sched_setaffinity(void)
 {
-	struct task_struct *p, *t;
-
-	rcu_read_lock();
-	for_each_process_thread(p, t)
-		__reset_task_affinity(t);
-	rcu_read_unlock();
+	reset_matching_tasks_affinity(0, true);
 }
 
 /*
@@ -731,17 +752,10 @@ static inline void reset_sched_setaffinity(void)
  */
 static inline bool reset_group_sched_setaffinity(enum vendor_group group)
 {
-	struct task_struct *p, *t;
-
 	if (!vg[group].disable_sched_setaffinity)
 		return true;
 
-	rcu_read_lock();
-	for_each_process_thread(p, t) {
-		if (get_vendor_group(t) == group)
-			__reset_task_affinity(t);
-	}
-	rcu_read_unlock();
+	reset_matching_tasks_affinity(group, false);
 
 	return true;
 }
@@ -1016,7 +1030,7 @@ static int update_adpf(const char *buf, bool val)
 	vp = get_vendor_task_struct(p);
 	rq = task_rq_lock(p, &rf);
 
-	old_adpf = !!(vp->sched_qos_user_defined_flag & BIT(SCHED_QOS_ADPF_BIT));
+	old_adpf = get_adpf(p, true);
 
 	if (val)
 		set_bit(SCHED_QOS_ADPF_BIT, &vp->sched_qos_user_defined_flag);
@@ -1146,31 +1160,27 @@ static int update_prefer_high_cap(const char *buf, bool val)
 /*
  * To set per task rampup multiplier, write the format of pid:multiplier.
  */
-static int update_rampup_multiplier_set(const char *buf, int count)
+static int update_rampup_multiplier_set(char *buf, int count)
 {
 	struct vendor_task_struct *vp;
 	struct task_struct *p;
 	pid_t pid;
 	unsigned int multiplier;
-	char *str1, *str2, *pid_str, *multiplier_str;
+	char *str2, *pid_str, *multiplier_str;
 	int ret = 0;
 
-	str1 = kstrndup(buf, count, GFP_KERNEL);
-	if (!str1)
-		return -ENOMEM;
-
-	str2 = str1;
+	str2 = buf;
 	pid_str = strsep(&str2, ":");
 	multiplier_str = str2;
 
 	if (pid_str == NULL || multiplier_str == NULL) {
 		ret = -EINVAL;
-		goto error_free;
+		goto error_out;
 	}
 
 	if (kstrtouint(pid_str, 0, &pid) || kstrtouint(multiplier_str, 0, &multiplier)) {
 		ret = -EINVAL;
-		goto error_free;
+		goto error_out;
 	}
 
 	rcu_read_lock();
@@ -1195,8 +1205,7 @@ error_put_task:
 	put_task_struct(p);
 error_unlock:
 	rcu_read_unlock();
-error_free:
-	kfree(str1);
+error_out:
 
 	return ret;
 }
@@ -1290,10 +1299,11 @@ static int update_sched_qos_profiles(const char *buf, enum vendor_sched_qos prof
 	}
 
 	vp = get_vendor_task_struct(p);
-	vp->sched_qos_profile = profile;
-	vp->prev_sched_qos_user_defined_flag = vp->sched_qos_user_defined_flag;
 
 	rq = task_rq_lock(p, &rf);
+
+	vp->sched_qos_profile = profile;
+	vp->prev_sched_qos_user_defined_flag = vp->sched_qos_user_defined_flag;
 
 	old_adpf = get_adpf(p, true);
 	/*
@@ -1440,15 +1450,38 @@ static int update_vendor_group(const char *buf, enum vendor_group_attribute vta,
 	case VTA_TASK_GROUP:
 		update_vendor_group_attribute(p, new);
 		break;
-	case VTA_PROC_GROUP:
+	case VTA_PROC_GROUP: {
+		struct task_struct **tasks;
+		int cap = 0, n = 0, i;
+
 		rcu_read_lock();
-		for_each_thread(p, t) {
-			get_task_struct(t);
-			update_vendor_group_attribute(t, new);
-			put_task_struct(t);
-		}
+		for_each_thread(p, t)
+			cap++;
 		rcu_read_unlock();
+
+		if (cap > 0) {
+			tasks = kmalloc_array(cap, sizeof(*tasks), GFP_KERNEL);
+			if (!tasks) {
+				put_task_struct(p);
+				return -ENOMEM;
+			}
+			rcu_read_lock();
+			for_each_thread(p, t) {
+				if (n >= cap)
+					break;
+				get_task_struct(t);
+				tasks[n++] = t;
+			}
+			rcu_read_unlock();
+
+			for (i = 0; i < n; i++) {
+				update_vendor_group_attribute(tasks[i], new);
+				put_task_struct(tasks[i]);
+			}
+			kfree(tasks);
+		}
 		break;
+	}
 	default:
 		break;
 	}
@@ -1461,26 +1494,32 @@ static int update_vendor_group(const char *buf, enum vendor_group_attribute vta,
 static void apply_adpf_adj_change(struct task_struct *p, int adj)
 {
 	int ucmax, ucmin, pct, pct2util;
+	u64 real_cap_avg;
 	unsigned long irqflags;
 	struct rq_flags rf;
 	struct rq *rq;
 	struct vendor_task_struct *vtp;
 
 	vtp = get_vendor_task_struct(p);
+	raw_spin_lock_irqsave(&vtp->lock, irqflags);
 	vtp->adpf_adj = adj;
+	real_cap_avg = vtp->real_cap_avg;
+	vtp->real_cap_avg = 0;
+	vtp->real_cap_total_ns = 0;
+	raw_spin_unlock_irqrestore(&vtp->lock, irqflags);
 
 	// Reserved 11 bits for uclamp min and max and 10 bits for percentage hint.
 	ucmin = adj & 0x7FF;
 	ucmax = (adj >> 11) & 0x7FF;
 	pct = (adj >> 22) & 0x3FF;
-	pct2util = vtp->real_cap_avg * pct / 100;
+	pct2util = (int)min_t(u64, div_u64(real_cap_avg * pct, 100), SCHED_CAPACITY_SCALE);
 
 	ucmin = max(ucmin, pct2util);
 	ucmin = min(ucmin, ucmax);
+	ucmin = clamp(ucmin, 0, (int)SCHED_CAPACITY_SCALE);
 
 	rq = task_rq_lock(p, &rf);
 
-	ucmin = min(ucmin, (int)SCHED_CAPACITY_SCALE);
 	if (p->uclamp[UCLAMP_MIN].active) {
 		uclamp_rq_dec_id(rq, p, UCLAMP_MIN);
 		uclamp_se_set(&p->uclamp_req[UCLAMP_MIN], ucmin, true);
@@ -1491,11 +1530,6 @@ static void apply_adpf_adj_change(struct task_struct *p, int adj)
 	vh_sched_setscheduler_uclamp_pixel_mod(NULL, p, UCLAMP_MIN, ucmin);
 
 	task_rq_unlock(rq, p, &rf);
-
-	raw_spin_lock_irqsave(&vtp->lock, irqflags);
-	vtp->real_cap_avg = 0;
-	vtp->real_cap_total_ns = 0;
-	raw_spin_unlock_irqrestore(&vtp->lock, irqflags);
 }
 
 static int update_sched_adpf_adjustment(const char *buf, int count)
@@ -1520,6 +1554,8 @@ static int update_sched_adpf_adjustment(const char *buf, int count)
 		pid_str = strsep(&tok, ":");
 		adj_str = tok;
 
+		if (!pid_str || !adj_str)
+			goto fail;
 		if (kstrtouint(pid_str, 0, &pid))
 			goto fail;
 		if (kstrtoint(adj_str, 0, &adj))
@@ -1612,12 +1648,12 @@ static int dump_task_show(struct seq_file *m, void *v)
 		uclamp_eff_min = uclamp_eff_value_pixel_mod(t, UCLAMP_MIN);
 		uclamp_eff_max = uclamp_eff_value_pixel_mod(t, UCLAMP_MAX);
 		rampup_multiplier = vp->rampup_multiplier;
-		put_task_struct(t);
 
 		seq_printf(m, "%u %s %s %u %u %u %u 0x%X %llu 0x%lx %u\n",
 			   t->pid, t->comm, grp_name, uclamp_min, uclamp_max, uclamp_eff_min,
 			   uclamp_eff_max, adpf_adj, real_cap_avg, vp->sched_qos_user_defined_flag,
 			   rampup_multiplier);
+		put_task_struct(t);
 	}
 
 	rcu_read_unlock();
@@ -1994,7 +2030,10 @@ static int uclamp_stats_show(struct seq_file *m, void *v)
 
 	seq_printf(m, "V, T(ms), %%\n");
 	for (i = 0; i < pixel_cpu_num; i++) {
+		u64 denom;
+
 		stats = &per_cpu(uclamp_stats, i);
+		denom = stats->total_time / 100;
 		seq_printf(m, "CPU %d - total time: %llu ms\n", i, stats->total_time \
 		/ NSEC_PER_MSEC);
 		seq_printf(m, "uclamp.min\n");
@@ -2002,7 +2041,7 @@ static int uclamp_stats_show(struct seq_file *m, void *v)
 		for (j = 0, index = 0; j < UCLAMP_STATS_SLOTS; j++, index += UCLAMP_STATS_STEP) {
 			seq_printf(m, "%d, %llu, %llu%%\n", index,
 					stats->time_in_state_min[j] / NSEC_PER_MSEC,
-					stats->time_in_state_min[j] / (stats->total_time / 100));
+					denom ? (stats->time_in_state_min[j] / denom) : 0);
 		}
 
 		seq_printf(m, "uclamp.max\n");
@@ -2010,7 +2049,7 @@ static int uclamp_stats_show(struct seq_file *m, void *v)
 		for (j = 0, index = 0; j < UCLAMP_STATS_SLOTS; j++, index += UCLAMP_STATS_STEP) {
 			seq_printf(m, "%d, %llu, %llu%%\n", index,
 					stats->time_in_state_max[j] / NSEC_PER_MSEC,
-					stats->time_in_state_max[j] / (stats->total_time / 100));
+					denom ? (stats->time_in_state_max[j] / denom) : 0);
 		}
 	}
 
@@ -2031,18 +2070,20 @@ static int uclamp_effective_stats_show(struct seq_file *m, void *v)
 		seq_printf(m, "CPU %d\n", i);
 		seq_printf(m, "uclamp.min\n");
 		for (j = 0, index = 0; j < UCLAMP_STATS_SLOTS; j++, index += UCLAMP_STATS_STEP) {
+			u64 denom = stats->time_in_state_min[j] / 100;
+
 			seq_printf(m, "%d, %llu, %llu%%\n", index,
 					stats->effect_time_in_state_min[j] / NSEC_PER_MSEC,
-					stats->effect_time_in_state_min[j] /
-					(stats->time_in_state_min[j] / 100));
+					denom ? (stats->effect_time_in_state_min[j] / denom) : 0);
 		}
 
 		seq_printf(m, "uclamp.max\n");
 		for (j = 0, index = 0; j < UCLAMP_STATS_SLOTS; j++, index += UCLAMP_STATS_STEP) {
+			u64 denom = stats->time_in_state_max[j] / 100;
+
 			seq_printf(m, "%d, %llu, %llu%%\n", index,
 					stats->effect_time_in_state_max[j] / NSEC_PER_MSEC,
-					stats->effect_time_in_state_max[j] /
-					(stats->time_in_state_max[j] / 100));
+					denom ? (stats->effect_time_in_state_max[j] / denom) : 0);
 		}
 	}
 
@@ -2058,21 +2099,24 @@ static int uclamp_util_diff_stats_show(struct seq_file *m, void *v)
 
 	seq_printf(m, "V, T(ms), %%\n");
 	for (i = 0; i < pixel_cpu_num; i++) {
+		u64 denom;
+
 		stats = &per_cpu(uclamp_stats, i);
+		denom = stats->total_time / 100;
 		seq_printf(m, "CPU %d - total time: %llu ms\n",
 				 i, stats->total_time / NSEC_PER_MSEC);
 		seq_printf(m, "util_diff_min\n");
 		for (j = 0, index = 0; j < UCLAMP_STATS_SLOTS; j++, index += UCLAMP_STATS_STEP) {
 			seq_printf(m, "%d, %llu, %llu%%\n", index,
 					stats->util_diff_min[j] / NSEC_PER_MSEC,
-					stats->util_diff_min[j] / (stats->total_time / 100));
+					denom ? (stats->util_diff_min[j] / denom) : 0);
 		}
 
 		seq_printf(m, "util_diff_max\n");
 		for (j = 0, index = 0; j < UCLAMP_STATS_SLOTS; j++, index -= UCLAMP_STATS_STEP) {
 			seq_printf(m, "%d, %llu, %llu%%\n", index,
 					stats->util_diff_max[j] / NSEC_PER_MSEC,
-					stats->util_diff_max[j] / (stats->total_time / 100));
+					denom ? (stats->util_diff_max[j] / denom) : 0);
 		}
 	}
 
@@ -2606,7 +2650,7 @@ static int enable_hrtick_show(struct seq_file *m, void *v)
 {
 	bool enabled;
 
-	enabled = static_key_enabled(&sched_feat_keys[__SCHED_FEAT_HRTICK]);
+	enabled = sched_feat(HRTICK);
 	seq_printf(m, "%d\n", enabled);
 	return 0;
 }
@@ -2630,10 +2674,10 @@ static ssize_t enable_hrtick_store(struct file *filp,
 
 	if (!val) {
 		sysctl_sched_features &= ~(1UL << __SCHED_FEAT_HRTICK);
-		static_key_disable(&sched_feat_keys[__SCHED_FEAT_HRTICK]);
+		static_key_disable(&sched_feat_keys[__SCHED_FEAT_HRTICK].key_true.key);
 	} else {
 		sysctl_sched_features |= 1UL << __SCHED_FEAT_HRTICK;
-		static_key_enable(&sched_feat_keys[__SCHED_FEAT_HRTICK]);
+		static_key_enable(&sched_feat_keys[__SCHED_FEAT_HRTICK].key_false.key);
 	}
 
 	return count;
@@ -2771,11 +2815,6 @@ static ssize_t sched_lib_mask_in_store(struct file *filp,
 
 PROC_OPS_RW(sched_lib_mask_in);
 
-extern ssize_t sched_lib_name_store(struct file *filp,
-				const char __user *ubuffer, size_t count,
-				loff_t *ppos);
-extern int sched_lib_name_show(struct seq_file *m, void *v);
-
 PROC_OPS_RW(sched_lib_name);
 
 extern bool disable_sched_setaffinity;
@@ -2855,7 +2894,7 @@ static ssize_t idle_inject_little_trigger_store(struct file *filp,
 	if (ret)
 		return ret;
 
-	if (val == iidev_little_started)
+	if (!!val == iidev_little_started)
 		goto out;
 
 	iidev_little_started = !!val;
@@ -2886,7 +2925,8 @@ static ssize_t idle_inject_little_run_duration_us_store(struct file *filp,
 {
 	unsigned int run_duration = 0;
 	unsigned int idle_duration = 0;
-	int val, ret;
+	unsigned int val;
+	int ret;
 
 	ret = kstrtouint_from_user(ubuf, count, 0, &val);
 	if (ret)
@@ -2916,7 +2956,8 @@ static ssize_t idle_inject_little_idle_duration_us_store(struct file *filp,
 {
 	unsigned int run_duration = 0;
 	unsigned int idle_duration = 0;
-	int val, ret;
+	unsigned int val;
+	int ret;
 
 	ret = kstrtouint_from_user(ubuf, count, 0, &val);
 	if (ret)
@@ -2934,7 +2975,8 @@ static ssize_t idle_inject_little_latency_us_store(struct file *filp,
 						const char __user *ubuf,
 						size_t count, loff_t *pos)
 {
-	int val, ret;
+	unsigned int val;
+	int ret;
 
 	ret = kstrtouint_from_user(ubuf, count, 0, &val);
 	if (ret)
@@ -2963,7 +3005,7 @@ static ssize_t idle_inject_mid_trigger_store(struct file *filp,
 	if (ret)
 		return ret;
 
-	if (val == iidev_mid_started)
+	if (!!val == iidev_mid_started)
 		goto out;
 
 	iidev_mid_started = !!val;
@@ -2994,7 +3036,8 @@ static ssize_t idle_inject_mid_run_duration_us_store(struct file *filp,
 {
 	unsigned int run_duration = 0;
 	unsigned int idle_duration = 0;
-	int val, ret;
+	unsigned int val;
+	int ret;
 
 	ret = kstrtouint_from_user(ubuf, count, 0, &val);
 	if (ret)
@@ -3024,7 +3067,8 @@ static ssize_t idle_inject_mid_idle_duration_us_store(struct file *filp,
 {
 	unsigned int run_duration = 0;
 	unsigned int idle_duration = 0;
-	int val, ret;
+	unsigned int val;
+	int ret;
 
 	ret = kstrtouint_from_user(ubuf, count, 0, &val);
 	if (ret)
@@ -3042,7 +3086,8 @@ static ssize_t idle_inject_mid_latency_us_store(struct file *filp,
 						const char __user *ubuf,
 						size_t count, loff_t *pos)
 {
-	int val, ret;
+	unsigned int val;
+	int ret;
 
 	ret = kstrtouint_from_user(ubuf, count, 0, &val);
 	if (ret)
@@ -3071,7 +3116,7 @@ static ssize_t idle_inject_big_trigger_store(struct file *filp,
 	if (ret)
 		return ret;
 
-	if (val == iidev_big_started)
+	if (!!val == iidev_big_started)
 		goto out;
 
 	iidev_big_started = !!val;
@@ -3102,7 +3147,8 @@ static ssize_t idle_inject_big_run_duration_us_store(struct file *filp,
 {
 	unsigned int run_duration = 0;
 	unsigned int idle_duration = 0;
-	int val, ret;
+	unsigned int val;
+	int ret;
 
 	ret = kstrtouint_from_user(ubuf, count, 0, &val);
 	if (ret)
@@ -3132,7 +3178,8 @@ static ssize_t idle_inject_big_idle_duration_us_store(struct file *filp,
 {
 	unsigned int run_duration = 0;
 	unsigned int idle_duration = 0;
-	int val, ret;
+	unsigned int val;
+	int ret;
 
 	ret = kstrtouint_from_user(ubuf, count, 0, &val);
 	if (ret)
@@ -3150,7 +3197,8 @@ static ssize_t idle_inject_big_latency_us_store(struct file *filp,
 						const char __user *ubuf,
 						size_t count, loff_t *pos)
 {
-	int val, ret;
+	unsigned int val;
+	int ret;
 
 	ret = kstrtouint_from_user(ubuf, count, 0, &val);
 	if (ret)
@@ -3165,7 +3213,8 @@ PROC_OPS_WO(idle_inject_big_latency_us);
 /* Sync Trigger mid and big clusters */
 static int idle_inject_sync_trigger_show(struct seq_file *m, void *v)
 {
-	seq_printf(m, "%d\n", iidev_mid_started && iidev_big_started);
+	seq_printf(m, "%d\n",
+		   iidev_little_started && iidev_mid_started && iidev_big_started);
 	return 0;
 }
 static ssize_t idle_inject_sync_trigger_store(struct file *filp,
@@ -3178,9 +3227,9 @@ static ssize_t idle_inject_sync_trigger_store(struct file *filp,
 	if (ret)
 		return ret;
 
-	if (val == iidev_little_started &&
-	    val == iidev_mid_started &&
-	    val == iidev_big_started)
+	if (!!val == iidev_little_started &&
+	    !!val == iidev_mid_started &&
+	    !!val == iidev_big_started)
 		goto out;
 
 	iidev_little_started = !!val;
@@ -3225,7 +3274,7 @@ static ssize_t cpu_skip_mask_store(struct file *filp,
 }
 PROC_OPS_RW(cpu_skip_mask);
 
-int priority_task_name_show(struct seq_file *m, void *v)
+static int priority_task_name_show(struct seq_file *m, void *v)
 {
 	unsigned long irqflags;
 
@@ -3238,7 +3287,7 @@ int priority_task_name_show(struct seq_file *m, void *v)
 /*
  * Accept multiple partial task names with comma separated
  */
-ssize_t priority_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
+static ssize_t priority_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
 				 loff_t *ppos)
 {
 	char tmp[sizeof(priority_task_name)];
@@ -3289,22 +3338,24 @@ static ssize_t priority_task_boost_value_store(struct file *filp, const char __u
 }
 PROC_OPS_RW(priority_task_boost_value);
 
-int prefer_idle_task_name_show(struct seq_file *m, void *v)
+static int prefer_idle_task_name_show(struct seq_file *m, void *v)
 {
+	unsigned long flags;
 
-	spin_lock(&prefer_idle_task_name_lock);
+	spin_lock_irqsave(&prefer_idle_task_name_lock, flags);
 	seq_printf(m, "%s\n", prefer_idle_task_name);
-	spin_unlock(&prefer_idle_task_name_lock);
+	spin_unlock_irqrestore(&prefer_idle_task_name_lock, flags);
 	return 0;
 }
 
 /*
  * Accept multiple partial task names with comma separated
  */
-ssize_t prefer_idle_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
+static ssize_t prefer_idle_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
 				 loff_t *ppos)
 {
 	char tmp[sizeof(prefer_idle_task_name)];
+	unsigned long flags;
 
 	if (count >= sizeof(prefer_idle_task_name))
 		return -EINVAL;
@@ -3313,9 +3364,9 @@ ssize_t prefer_idle_task_name_store(struct file *filp, const char __user *ubuf, 
 		return -EFAULT;
 	tmp[count] = '\0';
 
-	spin_lock(&prefer_idle_task_name_lock);
+	spin_lock_irqsave(&prefer_idle_task_name_lock, flags);
 	strscpy(prefer_idle_task_name, tmp, sizeof(prefer_idle_task_name));
-	spin_unlock(&prefer_idle_task_name_lock);
+	spin_unlock_irqrestore(&prefer_idle_task_name_lock, flags);
 
 	if (set_prefer_idle_task_name())
 		return -EINVAL;
@@ -3433,7 +3484,7 @@ static ssize_t check_tgid_type_store(struct file *filp,
 }
 PROC_OPS_WO(check_tgid_type);
 
-int boost_at_fork_task_name_show(struct seq_file *m, void *v)
+static int boost_at_fork_task_name_show(struct seq_file *m, void *v)
 {
 	unsigned long irqflags;
 
@@ -3446,7 +3497,7 @@ int boost_at_fork_task_name_show(struct seq_file *m, void *v)
 /*
  * Accepts a single value only.
  */
-ssize_t boost_at_fork_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
+static ssize_t boost_at_fork_task_name_store(struct file *filp, const char __user *ubuf, size_t count,
 				 loff_t *ppos)
 {
 	char tmp[sizeof(boost_at_fork_task_name)];
@@ -3508,7 +3559,7 @@ static ssize_t boost_at_fork_duration_store(struct file *filp,
 					    const char __user *ubuf,
 					    size_t count, loff_t *pos)
 {
-	unsigned long val;
+	unsigned long val, duration_ns;
 	char buf[MAX_PROC_SIZE];
 
 	if (count >= sizeof(buf))
@@ -3523,7 +3574,9 @@ static ssize_t boost_at_fork_duration_store(struct file *filp,
 		return -EINVAL;
 
 	/* Change from millisecond to nanosecond. */
-	vendor_sched_boost_at_fork_duration = val * 1000000;
+	if (check_mul_overflow(val, 1000000UL, &duration_ns))
+		return -ERANGE;
+	vendor_sched_boost_at_fork_duration = duration_ns;
 
 	return count;
 }
@@ -3696,7 +3749,6 @@ static struct pentry entries[] = {
 	PROC_ENTRY(check_tgid_type),
 };
 
-
 int create_procfs_node(void)
 {
 	int i;
@@ -3715,17 +3767,17 @@ int create_procfs_node(void)
 	/* create vendor group directories */
 	group_root_dir = proc_mkdir("groups", vendor_sched);
 	if (!group_root_dir)
-		goto out;
+		goto err_remove_proc;
 
 	/* create sched qos directory */
 	sched_qos_dir = proc_mkdir("sched_qos", vendor_sched);
 	if (!sched_qos_dir)
-		goto out;
+		goto err_remove_proc;
 
 	for (i = 0; i < VG_MAX; i++) {
 		group_dirs[i] = proc_mkdir(GRP_NAME[i], group_root_dir);
 		if (!group_dirs[i]) {
-			goto out;
+			goto err_remove_proc;
 		}
 	}
 
@@ -3757,9 +3809,7 @@ int create_procfs_node(void)
 					parent_directory, entries[i].fops)) {
 			pr_debug("%s(), create %s failed\n",
 					__func__, entries[i].name);
-			remove_proc_entry("vendor_sched", NULL);
-
-			goto out;
+			goto err_remove_proc;
 		}
 	}
 
@@ -3778,7 +3828,7 @@ int create_procfs_node(void)
 		cpumask_set_cpu(i, &cpumask);
 	iidev_l = idle_inject_register(&cpumask);
 	if (!iidev_l)
-		goto out;
+		goto err_remove_proc;
 	idle_inject_set_duration(iidev_l, 2000, 14000);
 	idle_inject_set_latency(iidev_l, 5000);
 
@@ -3787,7 +3837,7 @@ int create_procfs_node(void)
 		cpumask_set_cpu(i, &cpumask);
 	iidev_m = idle_inject_register(&cpumask);
 	if (!iidev_m)
-		goto out;
+		goto err_unreg_l;
 	idle_inject_set_duration(iidev_m, 2000, 14000);
 	idle_inject_set_latency(iidev_m, 5000);
 
@@ -3796,14 +3846,22 @@ int create_procfs_node(void)
 		cpumask_set_cpu(i, &cpumask);
 	iidev_b = idle_inject_register(&cpumask);
 	if (!iidev_b)
-		goto out;
+		goto err_unreg_m;
 	idle_inject_set_duration(iidev_b, 2000, 14000);
 	idle_inject_set_latency(iidev_b, 5000);
 
 	return 0;
 
+err_unreg_m:
+	idle_inject_unregister(iidev_m);
+	iidev_m = NULL;
+err_unreg_l:
+	idle_inject_unregister(iidev_l);
+	iidev_l = NULL;
+err_remove_proc:
+	remove_proc_subtree("vendor_sched", NULL);
 out:
 	return -ENOMEM;
 }
 
-MODULE_IMPORT_NS(IDLE_INJECT);
+MODULE_IMPORT_NS("IDLE_INJECT");

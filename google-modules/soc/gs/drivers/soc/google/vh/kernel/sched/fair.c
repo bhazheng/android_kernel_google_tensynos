@@ -17,6 +17,7 @@
 #include <uapi/linux/sched/types.h>
 
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 #include "sched_events.h"
 
 #if IS_ENABLED(CONFIG_PIXEL_EM)
@@ -29,12 +30,11 @@ raw_spinlock_t vendor_sched_pixel_em_lock;
 EXPORT_SYMBOL_GPL(vendor_sched_pixel_em_lock);
 #endif
 
-extern inline void update_misfit_status(struct task_struct *p, struct rq *rq);
+extern void update_misfit_status(struct task_struct *p, struct rq *rq);
 
 #if IS_ENABLED(CONFIG_USE_VENDOR_GROUP_UTIL)
 extern int ___update_load_sum(u64 now, struct sched_avg *sa,
 			  unsigned long load, unsigned long runnable, int running);
-extern void ___update_load_avg(struct sched_avg *sa, unsigned long load);
 
 static struct vendor_util_group_property ug[UG_MAX];
 struct vendor_cfs_util vendor_cfs_util[UG_MAX][CONFIG_VH_SCHED_MAX_CPU_NR];
@@ -85,7 +85,6 @@ unsigned int vh_sched_latency_ns;
 unsigned long schedutil_cpu_util_pixel_mod(int cpu, unsigned long util_cfs,
 				 unsigned long max, enum cpu_util_type type,
 				 struct task_struct *p);
-unsigned int map_scaling_freq(int cpu, unsigned int freq);
 
 extern void rvh_uclamp_eff_get_pixel_mod(void *data, struct task_struct *p, enum uclamp_id clamp_id,
 					 struct uclamp_se *uclamp_max, struct uclamp_se *uclamp_eff,
@@ -135,7 +134,7 @@ static unsigned long capacity_curr_of(int cpu)
 /* Runqueue only has SCHED_IDLE tasks enqueued */
 static int sched_idle_rq(struct rq *rq)
 {
-	return unlikely(rq->nr_running == rq->cfs.idle_h_nr_running &&
+	return unlikely(rq->nr_running == rq->cfs.h_nr_idle &&
 			rq->nr_running);
 }
 
@@ -195,17 +194,15 @@ u64 sched_slice(struct cfs_rq *cfs_rq, struct sched_entity *se)
 
 void set_next_buddy(struct sched_entity *se)
 {
-	/* a delayed entity is asleep; EEVDF never picks it as ->next */
-	if (se->sched_delayed)
+	/*
+	 * ACK 7.3 flat pick only reads ->next on the root cfs_rq and expects
+	 * a runnable, non-delayed task entity.
+	 */
+	if (SCHED_WARN_ON(!se->on_rq) || se->sched_delayed ||
+	    !entity_is_task(se) || se_is_idle(se))
 		return;
 
-	for_each_sched_entity(se) {
-		if (SCHED_WARN_ON(!se->on_rq))
-			return;
-		if (se_is_idle(se))
-			return;
-		cfs_rq_of(se)->next = se;
-	}
+	rq_of(cfs_rq_of(se))->cfs.next = se;
 }
 
 static inline unsigned int
@@ -277,7 +274,6 @@ unsigned int uclamp_rq_max_value(struct rq *rq, enum uclamp_id clamp_id,
 	return uclamp_idle_value(rq, clamp_id, clamp_value);
 }
 
-
 /*
  * When a task is enqueued on a rq, the clamp bucket currently defined by the
  * task's uclamp::bucket_id is refcounted on that rq. This also immediately
@@ -288,7 +284,7 @@ unsigned int uclamp_rq_max_value(struct rq *rq, enum uclamp_id clamp_id,
  * This "local max aggregation" allows to track the exact "requested" value
  * for each bucket when all its RUNNABLE tasks require the same clamp.
  */
-inline void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
+void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
 			     enum uclamp_id clamp_id)
 {
 	struct uclamp_rq *uc_rq = &rq->uclamp[clamp_id];
@@ -296,9 +292,6 @@ inline void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
 	struct uclamp_bucket *bucket;
 
 	lockdep_assert_rq_held(rq);
-
-	if(SCHED_WARN_ON(!uclamp_is_used()))
-		return;
 
 	/* Update task effective clamp */
 	p->uclamp[clamp_id] = uclamp_eff_get(p, clamp_id);
@@ -329,7 +322,7 @@ inline void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
  * always valid. If it's detected they are not, as defensive programming,
  * enforce the expected state and warn.
  */
-inline void uclamp_rq_dec_id(struct rq *rq, struct task_struct *p,
+void uclamp_rq_dec_id(struct rq *rq, struct task_struct *p,
 			     enum uclamp_id clamp_id)
 {
 	struct uclamp_rq *uc_rq = &rq->uclamp[clamp_id];
@@ -339,9 +332,6 @@ inline void uclamp_rq_dec_id(struct rq *rq, struct task_struct *p,
 	unsigned int rq_clamp;
 
 	lockdep_assert_rq_held(rq);
-
-	if(SCHED_WARN_ON(!uclamp_is_used()))
-		return;
 
 	/*
 	 * If sched_uclamp_used was enabled after task @p was enqueued,
@@ -404,7 +394,7 @@ prio_changed_fair(struct rq *rq, struct task_struct *p, int oldprio)
 	if (!task_on_rq_queued(p))
 		return;
 
-	if (rq->cfs.nr_running == 1)
+	if (rq->cfs.h_nr_queued == 1)
 		return;
 
 	/*
@@ -412,7 +402,7 @@ prio_changed_fair(struct rq *rq, struct task_struct *p, int oldprio)
 	 * our priority decreased, or if we are not currently running on
 	 * this runqueue and our priority is higher than the current's
 	 */
-	if (task_current(rq, p)) {
+	if (task_current_donor(rq, p)) {
 		if (p->prio > oldprio)
 			resched_curr(rq);
 	} else
@@ -544,7 +534,8 @@ void init_vendor_group_data(void)
 
 			vendor_cfs_util[group][j].avg.util_avg += READ_ONCE(p->se.avg.util_avg);
 			vendor_cfs_util[group][j].avg.util_sum += READ_ONCE(p->se.avg.util_sum);
-			vendor_cfs_util[group][j].util_est += _task_util_est(p);
+			if (!p->se.sched_delayed)
+				vendor_cfs_util[group][j].util_est += _task_util_est(p);
 		}
 		rq_unlock_irqrestore(rq, &rf);
 	}
@@ -563,11 +554,13 @@ void init_pixel_em(void)
 /* This function is called when tasks migrate among vendor groups */
 void migrate_vendor_group_util(struct task_struct *p, unsigned int old, unsigned int new)
 {
+	struct vendor_task_struct *vp = get_vendor_task_struct(p);
 	int cpu = task_cpu(p);
 	unsigned long irqflags;
 	unsigned long util_avg, util_sum;
-	unsigned long util_est;
+	unsigned long util_est = 0;
 	int old_mapping, new_mapping;
+	bool runnable_on_rq;
 
 	old_mapping = get_utilization_group(p, old);
 	new_mapping = get_utilization_group(p, new);
@@ -575,27 +568,26 @@ void migrate_vendor_group_util(struct task_struct *p, unsigned int old, unsigned
 	if (old_mapping == new_mapping)
 		return;
 
-	if (old_mapping == UG_BG) {
-		util_avg = min(vendor_cfs_util[old_mapping][cpu].avg.util_avg, p->se.avg.util_avg);
-		util_sum = min(vendor_cfs_util[old_mapping][cpu].avg.util_sum, p->se.avg.util_sum);
-
-	} else {
-		util_avg = p->se.avg.util_avg;
-		util_sum = p->se.avg.util_sum;
-	}
-
-	if (likely(sched_feat(UTIL_EST)))
-		util_est = min(vendor_cfs_util[old_mapping][cpu].util_est, _task_util_est(p));
+	runnable_on_rq = READ_ONCE(p->on_rq) && !READ_ONCE(p->se.sched_delayed);
 
 	//remove util from old group
 	raw_spin_lock_irqsave(&vendor_cfs_util[old_mapping][cpu].lock, irqflags);
 	if (old_mapping == UG_BG) {
+		util_avg = min(vendor_cfs_util[old_mapping][cpu].avg.util_avg, p->se.avg.util_avg);
+		util_sum = min(vendor_cfs_util[old_mapping][cpu].avg.util_sum, p->se.avg.util_sum);
 		vendor_cfs_util[old_mapping][cpu].avg.util_avg -= util_avg;
 		vendor_cfs_util[old_mapping][cpu].avg.util_sum -= util_sum;
+	} else {
+		util_avg = p->se.avg.util_avg;
+		util_sum = p->se.avg.util_sum;
 	}
 	if (likely(sched_feat(UTIL_EST))) {
-		if (p->on_rq)
+		if (runnable_on_rq) {
+			util_est = min_t(unsigned long,
+					 vendor_cfs_util[old_mapping][cpu].util_est,
+					 READ_ONCE(vp->util_est_enqueued));
 			vendor_cfs_util[old_mapping][cpu].util_est -= util_est;
+		}
 	}
 	raw_spin_unlock_irqrestore(&vendor_cfs_util[old_mapping][cpu].lock, irqflags);
 
@@ -606,8 +598,10 @@ void migrate_vendor_group_util(struct task_struct *p, unsigned int old, unsigned
 		vendor_cfs_util[new_mapping][cpu].avg.util_sum += util_sum;
 	}
 	if (likely(sched_feat(UTIL_EST))) {
-		if (p->on_rq)
+		if (runnable_on_rq) {
 			vendor_cfs_util[new_mapping][cpu].util_est += util_est;
+			WRITE_ONCE(vp->util_est_enqueued, util_est);
+		}
 	}
 	raw_spin_unlock_irqrestore(&vendor_cfs_util[new_mapping][cpu].lock, irqflags);
 }
@@ -618,13 +612,14 @@ static inline void update_vendor_group_util(u64 now, struct cfs_rq *cfs_rq,
 {
 	int curr_group = -1, se_group = get_utilization_group(task_of(se),
 							      get_vendor_group(task_of(se)));
+	struct sched_entity *curr = cfs_rq->h_curr;
 	struct sched_avg *sa;
 	unsigned long removed_util, irqflags;
 	u32 divider;
 
-	if (cfs_rq->curr && entity_is_task(cfs_rq->curr))
-		curr_group = get_utilization_group(task_of(cfs_rq->curr),
-						   get_vendor_group(task_of(cfs_rq->curr)));
+	if (curr && entity_is_task(curr))
+		curr_group = get_utilization_group(task_of(curr),
+						   get_vendor_group(task_of(curr)));
 
 	sa = &vendor_cfs_util[UG_BG][cfs_rq->rq->cpu].avg;
 	if (vendor_cfs_util[UG_BG][cfs_rq->rq->cpu].util_removed) {
@@ -653,7 +648,7 @@ static inline void update_vendor_group_util_blocked(u64 now, struct rq *rq)
 	struct sched_avg *sa;
 
 	sa = &vendor_cfs_util[UG_BG][rq->cpu].avg;
-	if ((available_idle_cpu(rq->cpu) || task_is_realtime(rq->curr)) &&
+	if ((available_idle_cpu(rq->cpu) || task_is_realtime(rq->donor)) &&
 	    (sa->util_avg != 0 || sa->util_sum != 0)) {
 		raw_spin_lock_irqsave(&vendor_cfs_util[UG_BG][rq->cpu].lock, irqflags);
 		if (___update_load_sum(now, sa, 0, 0, 0))
@@ -801,7 +796,7 @@ static inline unsigned long cpu_vendor_group_util_est(int cpu, bool with, struct
 
 #if IS_ENABLED(CONFIG_UCLAMP_TASK) && IS_ENABLED(CONFIG_FAIR_GROUP_SCHED)
 #if IS_ENABLED(CONFIG_USE_VENDOR_GROUP_UTIL)
-unsigned long __always_inline cpu_util_cfs_group_mod(int cpu)
+unsigned long cpu_util_cfs_group_mod(int cpu)
 {
 	if (likely(sched_feat(UTIL_EST))) {
 		return max(cpu_vendor_group_util(cpu, false, NULL),
@@ -848,7 +843,7 @@ unsigned long cpu_util_cfs_group_mod(int cpu)
 		// TODO: right now the limit of util_est is per task
 		// consider to make it per group.
 		util = max_t(unsigned long, util,
-			     READ_ONCE(rq->cfs.avg.util_est.enqueued));
+			     READ_ONCE(rq->cfs.avg.util_est));
 	}
 
 	return util;
@@ -889,8 +884,9 @@ static inline unsigned long get_group_util(int cpu, struct task_struct *p, unsig
 	if (likely(sched_feat(UTIL_EST))) {
 		unsigned long util_est = vendor_cfs_util[group][cpu].util_est;
 
-		if (subtract && unlikely(task_on_rq_queued(p) || current == p))
-		lsub_positive(&util_est, _task_util_est(p));
+		if (subtract &&
+		    unlikely((task_on_rq_queued(p) && !p->se.sched_delayed) || current == p))
+			lsub_positive(&util_est, _task_util_est(p));
 
 		util = max(util, util_est);
 	}
@@ -900,7 +896,7 @@ static inline unsigned long get_group_util(int cpu, struct task_struct *p, unsig
 #else
 static unsigned long group_util_without(int cpu, struct task_struct *p, unsigned long max)
 {
-	unsigned long util = READ_ONCE(task_group(p)->cfs_rq[cpu]->avg.util_avg);
+	unsigned long util = READ_ONCE(tg_cfs_rq(task_group(p), cpu)->avg.util_avg);
 
 	if (cpu != task_cpu(p) || !READ_ONCE(p->se.avg.last_update_time))
 		goto out;
@@ -928,7 +924,7 @@ static unsigned long cpu_util_without(int cpu, struct task_struct *p, unsigned l
 	if (likely(sched_feat(UTIL_EST))) {
 		unsigned long estimated;
 
-		if (unlikely(task_on_rq_queued(p) || current == p)) {
+		if (unlikely((task_on_rq_queued(p) && !p->se.sched_delayed) || current == p)) {
 			estimated = cpu_vendor_group_util_est(cpu, false, p);
 		} else {
 			estimated = cpu_vendor_group_util_est(cpu, false, NULL);
@@ -980,7 +976,7 @@ static unsigned long cpu_util_without(int cpu, struct task_struct *p, unsigned l
 	 */
 	if (sched_feat(UTIL_EST)) {
 		unsigned int estimated =
-			READ_ONCE(cfs_rq->avg.util_est.enqueued);
+			READ_ONCE(cfs_rq->avg.util_est);
 
 		/*
 		 * Despite the following checks we still have a small window
@@ -1091,7 +1087,6 @@ static unsigned long cpu_util_next(int cpu, struct task_struct *p, int dst_cpu)
 	else
 		util = cpu_vendor_group_util(cpu, false, NULL);
 
-
 	if (likely(sched_feat(UTIL_EST))) {
 		unsigned long estimated;
 
@@ -1150,7 +1145,7 @@ static unsigned long cpu_util_next(int cpu, struct task_struct *p, int dst_cpu)
 		util = max_t(long, READ_ONCE(rq->cfs.avg.util_avg) - unclamped_util + util, 0);
 
 	if (sched_feat(UTIL_EST)) {
-		util_est = READ_ONCE(rq->cfs.avg.util_est.enqueued);
+		util_est = READ_ONCE(rq->cfs.avg.util_est);
 
 		if (dst_cpu == cpu)
 			util_est += _task_util_est(p);
@@ -1170,8 +1165,12 @@ static inline unsigned long get_wakeup_energy(int cpu, int opp_level)
 	unsigned long irqflags;
 	raw_spin_lock_irqsave(&vendor_sched_pixel_em_lock, irqflags);
 	idle_em_snapshot = READ_ONCE(vendor_sched_pixel_idle_em);
-	if (idle_em_snapshot) {
-		energy = idle_em_snapshot->cpu_to_cluster[cpu]->idle_opps[opp_level].energy;
+	if (idle_em_snapshot && cpu >= 0 && cpu < pixel_cpu_num &&
+	    idle_em_snapshot->cpu_to_cluster[cpu]) {
+		struct pixel_em_cluster *cluster = idle_em_snapshot->cpu_to_cluster[cpu];
+
+		if (opp_level >= 0 && opp_level < cluster->num_opps)
+			energy = cluster->idle_opps[opp_level].energy;
 	}
 	raw_spin_unlock_irqrestore(&vendor_sched_pixel_em_lock, irqflags);
 	return energy;
@@ -1179,7 +1178,9 @@ static inline unsigned long get_wakeup_energy(int cpu, int opp_level)
 #endif
 
 #if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
-static void energy_voltage_scaling(unsigned long *energy)
+static void energy_voltage_scaling(unsigned long *energy,
+				   const int *voltage_levels,
+				   const unsigned long *cluster_energies)
 {
 
 	unsigned long scaled_energy;
@@ -1191,17 +1192,21 @@ static void energy_voltage_scaling(unsigned long *energy)
 		struct pixel_em_profile *profile = READ_ONCE(*profile_ptr_snapshot);
 		if (profile) {
 			struct pixel_em_cluster *source_cluster, *target_cluster;
-			int i, j;
+			int i, j, target_id;
 			unsigned long scaling_factor;
 
-			for (cluster_id = 0; cluster_id < profile->num_clusters; cluster_id++) {
+			for (cluster_id = 0; cluster_id < profile->num_clusters &&
+			     cluster_id < CONFIG_VH_SCHED_MAX_CPU_NR; cluster_id++) {
 				source_cluster = &profile->clusters[cluster_id];
 				if (source_cluster->voltage_scaling_target != -1) {
 					target_cluster = profile->cpu_to_cluster[source_cluster->
 							 voltage_scaling_target];
+					target_id = target_cluster - profile->clusters;
+					if (target_id < 0 || target_id >= CONFIG_VH_SCHED_MAX_CPU_NR)
+						continue;
 
-					i = source_cluster->voltage_level;
-					j = target_cluster->voltage_level;
+					i = voltage_levels[cluster_id];
+					j = voltage_levels[target_id];
 
 					if (i >= source_cluster->num_opps ||
 					    j >= target_cluster->num_opps)
@@ -1213,7 +1218,7 @@ static void energy_voltage_scaling(unsigned long *energy)
 					 * (source_cluster->voltage / target_cluster->voltag)^2.
 					 */
 					if (source_cluster->scaling_factor_table &&
-					    target_cluster->energy &&
+					    cluster_energies[target_id] &&
 					    (source_cluster->opps[i].voltage >
 					     target_cluster->opps[j].voltage +
 					     VOLTAGE_SCALING_THRESHOLD)) {
@@ -1222,10 +1227,10 @@ static void energy_voltage_scaling(unsigned long *energy)
 							*(source_cluster->scaling_factor_table +
 							  i * target_cluster->num_opps + j);
 
-						scaled_energy = (target_cluster->energy *
+						scaled_energy = (cluster_energies[target_id] *
 							scaling_factor) >> SCHED_CAPACITY_SHIFT;
 
-						*energy = *energy - target_cluster->energy +
+						*energy = *energy - cluster_energies[target_id] +
 							  scaled_energy;
 					}
 				}
@@ -1237,7 +1242,11 @@ static void energy_voltage_scaling(unsigned long *energy)
 
 static inline unsigned long em_cpu_energy_pixel_mod(struct em_perf_domain *pd,
 				unsigned long max_util, unsigned long sum_util, bool count_idle,
-				int dst_cpu)
+				int dst_cpu
+#if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
+				, int *voltage_levels, unsigned long *cluster_energies
+#endif
+				)
 {
 	unsigned long freq, scale_cpu;
 	struct em_perf_state *ps;
@@ -1260,6 +1269,9 @@ static inline unsigned long em_cpu_energy_pixel_mod(struct em_perf_domain *pd,
 				struct pixel_em_opp *max_opp;
 				struct pixel_em_opp *opp;
 
+				if (unlikely(!cluster->num_opps))
+					return 0;
+
 				max_opp = &cluster->opps[cluster->num_opps - 1];
 
 				freq = map_util_freq_pixel_mod(max_util,
@@ -1272,12 +1284,20 @@ static inline unsigned long em_cpu_energy_pixel_mod(struct em_perf_domain *pd,
 					if (opp->freq >= freq)
 						break;
 				}
+				i = min(i, cluster->num_opps - 1);
 
 				energy = opp->cost * sum_util;
 
 #if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
-				cluster->voltage_level = i;
-				cluster->energy = energy;
+				{
+					int cluster_id = cluster - profile->clusters;
+
+					if (cluster_id >= 0 &&
+					    cluster_id < CONFIG_VH_SCHED_MAX_CPU_NR) {
+						voltage_levels[cluster_id] = i;
+						cluster_energies[cluster_id] = energy;
+					}
+				}
 #endif
 
 				if (count_idle) {
@@ -1289,6 +1309,7 @@ static inline unsigned long em_cpu_energy_pixel_mod(struct em_perf_domain *pd,
 						if (opp->freq >= cur_freq)
 							break;
 					}
+					i = min(i, cluster->num_opps - 1);
 
 					if (check_add_overflow(energy, get_wakeup_energy(dst_cpu, i), &energy)) {
 						WARN_ON(1);
@@ -1323,6 +1344,10 @@ compute_energy(struct task_struct *p, int dst_cpu, struct perf_domain *pd, unsig
 	struct task_struct *tsk;
 	int cpu;
 	bool count_idle;
+#if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
+	int voltage_levels[CONFIG_VH_SCHED_MAX_CPU_NR] = { 0 };
+	unsigned long cluster_energies[CONFIG_VH_SCHED_MAX_CPU_NR] = { 0 };
+#endif
 
 	for (; pd; pd = pd->next) {
 		struct cpumask *pd_mask = perf_domain_span(pd);
@@ -1373,11 +1398,15 @@ compute_energy(struct task_struct *p, int dst_cpu, struct perf_domain *pd, unsig
 		count_idle = cpumask_test_cpu(dst_cpu, pd_mask) && exit_lat > C1_EXIT_LATENCY;
 
 		energy += em_cpu_energy_pixel_mod(pd->em_pd, max_util, sum_util, count_idle,
-						  dst_cpu);
+						  dst_cpu
+#if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
+						  , voltage_levels, cluster_energies
+#endif
+						  );
 	}
 
 #if IS_ENABLED(CONFIG_PIXEL_EM_VOLTAGE_SCALING)
-	energy_voltage_scaling(&energy);
+	energy_voltage_scaling(&energy, voltage_levels, cluster_energies);
 #endif
 
 	trace_sched_compute_energy(p, dst_cpu, energy);
@@ -1415,7 +1444,7 @@ static void prio_changed(struct task_struct *p, int old_prio, int new_prio)
 	update_rq_clock(rq);
 
 	queued = task_on_rq_queued(p);
-	running = task_current(rq, p);
+	running = task_current_donor(rq, p);
 
 	if (queued)
 		p->sched_class->dequeue_task(rq, p, DEQUEUE_SAVE | DEQUEUE_NOCLOCK);
@@ -1512,8 +1541,8 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 	unsigned long spare_cap, target_max_spare_cap = 0;
 	unsigned long task_importance = ((p->prio <= DEFAULT_PRIO) ? p_util_min : 0) + p_util_max;
 	unsigned int exit_lat, pd_best_exit_lat, best_exit_lat;
-	bool is_idle, task_fits, util_fits;
-	bool idle_target_found = false, importance_target_found = false;
+	bool is_idle, task_fits = false, util_fits;
+	bool importance_target_found = false;
 	bool prefer_idle = get_prefer_idle(p);
 	unsigned long capacity, wake_util, cpu_importance, pd_least_cpu_importantce;
 #if IS_ENABLED(CONFIG_USE_GROUP_THROTTLE)
@@ -1545,6 +1574,8 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 	for (; pd; pd = pd->next) {
 		unsigned long util_min = p_util_min, util_max = p_util_max;
 		unsigned long rq_util_min, rq_util_max;
+		bool idle_target_found = false;
+		bool pd_idle_fits = false, pd_unimportant_fits = false;
 		pd_max_spare_cap_running_rt = 0;
 		pd_max_spare_cap = 0;
 		pd_max_packing_spare_cap = 0;
@@ -1558,6 +1589,9 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 		pd_least_cpu_importantce = SCHED_CAPACITY_SCALE << 2;
 
 		for_each_cpu_and(i, perf_domain_span(pd), valid_mask ? valid_mask : p->cpus_ptr) {
+			util_min = p_util_min;
+			util_max = p_util_max;
+
 			if (i >= pixel_cpu_num)
 				break;
 
@@ -1611,7 +1645,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 			 * on the ith cpu
 			 */
 			if (get_vendor_task_struct(p)->auto_uclamp_max_flags)
-				util_max = p_util_max = sched_auto_uclamp_max[i];
+				util_max = sched_auto_uclamp_max[i];
 
 			/*
 			 * Skip CPUs that cannot satisfy the capacity request.
@@ -1637,7 +1671,6 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 
 			util_fits = util_fits_cpu(wake_util, util_min, util_max, i);
 
-
 			cfs_load = cpu_load(cpu_rq(i));
 			if (cfs_load < min_load) {
 				min_load = cfs_load;
@@ -1656,6 +1689,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 					/* The first idle cpu will always fall into this case. */
 					if (exit_lat < pd_best_exit_lat) {
 						pd_best_idle_cpu = i;
+						pd_idle_fits = task_fits;
 						pd_best_exit_lat = exit_lat;
 					} else if (exit_lat == pd_best_exit_lat) {
 						/*
@@ -1663,8 +1697,10 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 						 * the last cpu if pd_best_idle_cpu != prev_cpu.
 						 */
 						if (i == prev_cpu ||
-						    (pd_best_idle_cpu != prev_cpu && this_cpu % 2))
+						    (pd_best_idle_cpu != prev_cpu && this_cpu % 2)) {
 							pd_best_idle_cpu = i;
+							pd_idle_fits = task_fits;
+						}
 					}
 
 					idle_target_found = true;
@@ -1679,7 +1715,8 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 				if (idle_target_found)
 					continue;
 
-				if (prefer_fit && task_fits && cpu_curr(i)->prio < MAX_RT_PRIO) {
+				if (prefer_fit && task_fits &&
+				    rcu_dereference(cpu_rq(i)->donor)->prio < MAX_RT_PRIO) {
 					if (spare_cap >= pd_max_spare_cap_running_rt) {
 						pd_max_spare_cap_running_rt = spare_cap;
 						pd_max_spare_cap_running_rt_cpu = i;
@@ -1694,6 +1731,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 						pd_least_cpu_importantce = cpu_importance;
 						pd_max_unimportant_spare_cap = spare_cap;
 						pd_most_unimportant_cpu = i;
+						pd_unimportant_fits = task_fits;
 						importance_target_found = true;
 
 						/* Only keep the highest cpu */
@@ -1709,6 +1747,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 						if (spare_cap >= pd_max_unimportant_spare_cap) {
 							pd_max_unimportant_spare_cap = spare_cap;
 							pd_most_unimportant_cpu = i;
+							pd_unimportant_fits = task_fits;
 							importance_target_found = true;
 
 							/* Only keep the highest cpu */
@@ -1833,7 +1872,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 
 		/* set the best_idle_cpu of each cluster */
 		if (pd_best_idle_cpu != -1) {
-			if (task_fits) {
+			if (pd_idle_fits) {
 				cpumask_set_cpu(pd_best_idle_cpu, &cm[IDLE_FIT]);
 			} else {
 				cpumask_set_cpu(pd_best_idle_cpu, &cm[IDLE_UNFIT]);
@@ -1842,7 +1881,7 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 
 		/* set the best_important_cpu of each cluster */
 		if (pd_most_unimportant_cpu != -1) {
-			if (task_fits) {
+			if (pd_unimportant_fits) {
 				cpumask_set_cpu(pd_most_unimportant_cpu, &cm[UNIMPORTANT_FIT]);
 			} else {
 				cpumask_set_cpu(pd_most_unimportant_cpu, &cm[UNIMPORTANT_UNFIT]);
@@ -1863,7 +1902,8 @@ int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 		cpumask_or(&cm[IDLE_UNPREFERRED], &cm[IDLE_FIT], &cm[IDLE_UNFIT]);
 		cpumask_andnot(&cm[IDLE_UNPREFERRED], &cm[IDLE_UNPREFERRED], preferred_idle_mask);
 		// If there is no fit idle CPU in preferred_idle_mask, ignore it
-		if (task_fits_capacity(p, cpumask_last(preferred_idle_mask)))
+		if (!cpumask_empty(preferred_idle_mask) &&
+		    task_fits_capacity(p, cpumask_last(preferred_idle_mask)))
 			cpumask_and(&cm[IDLE_FIT], &cm[IDLE_FIT], preferred_idle_mask);
 		cpumask_and(&cm[IDLE_UNFIT], &cm[IDLE_UNFIT], preferred_idle_mask);
 	}
@@ -2033,30 +2073,35 @@ unsigned long map_util_freq_pixel_mod(unsigned long util, unsigned long freq,
 				bool efficient = true;
 				int i;
 
-				if (!static_branch_likely(&use_em_for_freq_mapping)) {
+				if (unlikely(!cluster || !cluster->num_opps)) {
 					freq = freq * util / cap;
-					freq = map_scaling_freq(cpu, freq);
-				}
+				} else {
+					if (!static_branch_likely(&use_em_for_freq_mapping)) {
+						freq = freq * util / cap;
+						freq = map_scaling_freq(cpu, freq);
+					}
 
-				for (i = 0; i < cluster->num_opps; i++) {
-					opp = &cluster->opps[i];
+					for (i = 0; i < cluster->num_opps; i++) {
+						opp = &cluster->opps[i];
+
+						if (static_branch_likely(&skip_inefficient_opps_enable))
+							efficient = !opp->inefficient;
+
+						if (static_branch_likely(&use_em_for_freq_mapping)) {
+							if (opp->capacity >= util && efficient)
+								break;
+						} else {
+							if (opp->freq >= freq && efficient)
+								break;
+						}
+					}
+					opp = &cluster->opps[min(i, cluster->num_opps - 1)];
 
 					if (static_branch_likely(&skip_inefficient_opps_enable))
-						efficient = !opp->inefficient;
+						SCHED_WARN_ON(opp->inefficient);
 
-					if (static_branch_likely(&use_em_for_freq_mapping)) {
-						if (opp->capacity >= util && efficient)
-							break;
-					} else {
-						if (opp->freq >= freq && efficient)
-							break;
-					}
+					freq = opp->freq;
 				}
-
-				if (static_branch_likely(&skip_inefficient_opps_enable))
-					SCHED_WARN_ON(opp->inefficient);
-
-				freq = opp->freq;
 			}
 		}
 	}
@@ -2607,8 +2652,15 @@ static struct task_struct *detach_important_task(struct rq *src_rq, int dst_cpu)
 		if (!cpumask_test_cpu(dst_cpu, p->cpus_ptr))
 			continue;
 
-		if (task_on_cpu(src_rq, p))
+		if (task_on_cpu(src_rq, p) || task_current_donor(src_rq, p) ||
+		    p->se.sched_delayed || task_is_blocked(p) ||
+		    is_migration_disabled(p))
 			continue;
+
+#if IS_ENABLED(CONFIG_FAIR_GROUP_SCHED) && IS_ENABLED(CONFIG_CFS_BANDWIDTH)
+		if (READ_ONCE(tg_cfs_rq(task_group(p), dst_cpu)->throttle_count))
+			continue;
+#endif
 
 		if (is_binder_task(p))
 			continue;
@@ -2756,12 +2808,12 @@ void sched_newidle_balance_pixel_mod(void *data, struct rq *this_rq, struct rq_f
 		}
 
 		/* we assume rt task will release cpu soon */
-		if (src_rq->curr->prio < MAX_RT_PRIO) {
+		if (src_rq->donor->prio < MAX_RT_PRIO) {
 			rq_unlock_irqrestore(src_rq, &src_rf);
 			continue;
 		}
 
-		if (cpu_importnace <= DEFAULT_IMPRATANCE_THRESHOLD || !src_rq->cfs.nr_running) {
+		if (cpu_importnace <= DEFAULT_IMPRATANCE_THRESHOLD || !src_rq->cfs.nr_queued) {
 			rq_unlock_irqrestore(src_rq, &src_rf);
 			continue;
 		}
@@ -2789,11 +2841,11 @@ void sched_newidle_balance_pixel_mod(void *data, struct rq *this_rq, struct rq_f
 	 * have been enqueued in the meantime. Since we're not going idle,
 	 * pretend we pulled a task.
 	 */
-	if (this_rq->cfs.h_nr_running && !*pulled_task)
+	if (this_rq->cfs.h_nr_queued && !*pulled_task)
 		*pulled_task = 1;
 
 	/* Is there a task of a high priority class? */
-	if (this_rq->nr_running != this_rq->cfs.h_nr_running)
+	if (this_rq->nr_running != this_rq->cfs.h_nr_queued)
 		*pulled_task = -1;
 
 	if (*pulled_task)
@@ -2868,6 +2920,10 @@ void rvh_enqueue_task_fair_pixel_mod(void *data, struct rq *rq, struct task_stru
 	if (!static_branch_unlikely(&enqueue_dequeue_ready))
 		return;
 
+	/* Still-delayed tasks (e.g. ENQUEUE_RESTORE) are not runnable. */
+	if (p->se.sched_delayed)
+		return;
+
 	if (!task_on_rq_migrating(p)) {
 		u64 dequeue_time_ns = sched_clock() - vp->last_dequeue;
 		bool dequeued_enough = dequeue_time_ns >= NSEC_PER_MSEC;
@@ -2906,9 +2962,11 @@ void rvh_enqueue_task_fair_pixel_mod(void *data, struct rq *rq, struct task_stru
 #if IS_ENABLED(CONFIG_USE_VENDOR_GROUP_UTIL)
 	if (likely(sched_feat(UTIL_EST))) {
 		int group = get_utilization_group(p, get_vendor_group(p));
+		u32 util_est = _task_util_est(p);
 
 		raw_spin_lock_irqsave(&vendor_cfs_util[group][rq->cpu].lock, irqflags);
-		vendor_cfs_util[group][rq->cpu].util_est += _task_util_est(p);
+		vendor_cfs_util[group][rq->cpu].util_est += util_est;
+		WRITE_ONCE(vp->util_est_enqueued, util_est);
 		raw_spin_unlock_irqrestore(&vendor_cfs_util[group][rq->cpu].lock, irqflags);
 	}
 #endif
@@ -2934,6 +2992,10 @@ void rvh_dequeue_task_fair_pixel_mod(void *data, struct rq *rq, struct task_stru
 	if (!static_branch_unlikely(&enqueue_dequeue_ready))
 		return;
 
+	/* Delayed tasks were already accounted when entering set_delayed(). */
+	if (flags & DEQUEUE_DELAYED)
+		return;
+
 	if (!task_on_rq_migrating(p)) {
 		vp->prev_sum_exec_runtime = p->se.sum_exec_runtime;
 		vp->prev_util_dequeued = vp->util_dequeued;
@@ -2947,13 +3009,15 @@ void rvh_dequeue_task_fair_pixel_mod(void *data, struct rq *rq, struct task_stru
 #if IS_ENABLED(CONFIG_USE_VENDOR_GROUP_UTIL)
 	if (likely(sched_feat(UTIL_EST))) {
 		int group = get_utilization_group(p, get_vendor_group(p));
+		u32 util_est = READ_ONCE(vp->util_est_enqueued);
 
 		raw_spin_lock_irqsave(&vendor_cfs_util[group][rq->cpu].lock, irqflags);
-		if (!rq->cfs.h_nr_running)
+		if (!rq->cfs.h_nr_runnable)
 			vendor_cfs_util[group][rq->cpu].util_est = 0;
 		else
 			lsub_positive(&vendor_cfs_util[group][rq->cpu].util_est,
-				      _task_util_est(p));
+				      util_est);
+		WRITE_ONCE(vp->util_est_enqueued, 0);
 		raw_spin_unlock_irqrestore(&vendor_cfs_util[group][rq->cpu].lock, irqflags);
 	}
 #endif
@@ -2985,6 +3049,10 @@ static int find_target_cap(unsigned int freq, unsigned int cpu)
 	struct pixel_em_cluster *em_cluster;
 	struct task_struct *g, *p;
 	int target_cap = 0, i;
+	unsigned int first_cpu;
+
+	if (cpu >= nr_cpu_ids)
+		return -EINVAL;
 
 	profile_ptr_snapshot = READ_ONCE(vendor_sched_pixel_em_profile);
 	if (!profile_ptr_snapshot) {
@@ -2999,6 +3067,8 @@ static int find_target_cap(unsigned int freq, unsigned int cpu)
 	}
 
 	em_cluster = profile->cpu_to_cluster[cpu];
+	if (unlikely(!em_cluster || !em_cluster->num_opps))
+		return -EINVAL;
 
 	if (freq >= em_cluster->opps[em_cluster->num_opps - 1].freq)
 		target_cap = SCHED_CAPACITY_SCALE;
@@ -3018,6 +3088,12 @@ static int find_target_cap(unsigned int freq, unsigned int cpu)
 
 	if (target_cap <= 0)
 		return -EINVAL;
+
+	first_cpu = cpumask_first(&em_cluster->cpus);
+	if (first_cpu < nr_cpu_ids &&
+	    thermal_cap[first_cpu].uclamp_max == (unsigned int)target_cap &&
+	    thermal_cap[first_cpu].freq == freq)
+		return 0;
 
 	for_each_cpu(cpu, &em_cluster->cpus) {
 		pr_debug("updating CPU:%d uclamp value to :%u freq value to:%u \n",
@@ -3074,7 +3150,8 @@ void update_thermal_freq_cap(unsigned int cpu)
 		return;
 
 	mutex_lock(&thermal_cap_mutex);
-	WARN_ON(!find_target_cap(thermal_cap[cpu].freq, cpu));
+	if (thermal_cap[cpu].freq)
+		WARN_ON(find_target_cap(thermal_cap[cpu].freq, cpu));
 	mutex_unlock(&thermal_cap_mutex);
 }
 EXPORT_SYMBOL_GPL(update_thermal_freq_cap);
@@ -3083,15 +3160,30 @@ void update_task_real_cap(struct task_struct *p)
 {
 	struct vendor_task_struct *vp = get_vendor_task_struct(p);
 	u64 now = sched_clock();
-	u64 dur_ns = now - vp->real_cap_update_ns;
+	u64 dur_ns;
 	unsigned long irqflags;
 
 	raw_spin_lock_irqsave(&vp->lock, irqflags);
+	if (vp->real_cap_update_ns == 0) {
+		vp->real_cap_update_ns = now;
+		vp->real_cap_total_ns = 0;
+		raw_spin_unlock_irqrestore(&vp->lock, irqflags);
+		return;
+	}
+	if (now < vp->real_cap_update_ns) {
+		raw_spin_unlock_irqrestore(&vp->lock, irqflags);
+		return;
+	}
+	dur_ns = now - vp->real_cap_update_ns;
 	if (vp->real_cap_avg) {
 		u64 workload = vp->real_cap_avg * (vp->real_cap_total_ns >> 10)
 			+ (dur_ns >> 10) * capacity_curr_of(task_cpu(p));
+		u64 total_us;
+
 		vp->real_cap_total_ns += dur_ns;
-		vp->real_cap_avg = workload / (vp->real_cap_total_ns >> 10);
+		total_us = vp->real_cap_total_ns >> 10;
+		if (total_us)
+			vp->real_cap_avg = workload / total_us;
 	} else {
 		vp->real_cap_total_ns = dur_ns;
 		vp->real_cap_avg = capacity_curr_of(task_cpu(p));

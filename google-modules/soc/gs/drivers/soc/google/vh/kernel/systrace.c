@@ -24,4 +24,5 @@ static void systrace_exit(void)
 module_init(systrace_init);
 module_exit(systrace_exit);
 
+MODULE_DESCRIPTION("Google system trace hooks");
 MODULE_LICENSE("GPL");

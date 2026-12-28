@@ -11,6 +11,7 @@
 #include <kernel/sched/sched.h>
 
 #include "sched_priv.h"
+#include "sched_callbacks.h"
 #include "sched_events.h"
 #include <performance/gs_perf_mon/gs_perf_mon.h>
 
@@ -20,8 +21,6 @@ struct vendor_group_list vendor_group_list[VG_MAX];
 extern void update_uclamp_stats(int cpu, u64 time);
 #endif
 
-extern int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
-		cpumask_t *valid_mask);
 /*
  * Ignore uclamp_min for CFS tasks if
  *
@@ -127,38 +126,54 @@ static inline void task_tick_uclamp(struct rq *rq, struct task_struct *curr)
 {
 	bool can_ignore;
 	bool is_ignored;
-	bool reset_filters = false;
+	bool reset_min = false;
+	bool reset_max = false;
 
 	if (!uclamp_is_used())
+		return;
+
+	if (!curr->sched_class->uclamp_enabled || curr->se.sched_delayed ||
+	    !task_on_rq_queued(curr) || task_on_rq_migrating(curr))
 		return;
 
 	/*
 	 * Condition might have changed since we enqueued the task.
 	 */
 
-	can_ignore = uclamp_can_ignore_uclamp_max(rq, curr);
 	is_ignored = uclamp_is_ignore_uclamp_max(curr);
-
-	if (is_ignored && !can_ignore)
-		reset_filters = true;
-
-	can_ignore = uclamp_can_ignore_uclamp_min(rq, curr);
-	is_ignored = uclamp_is_ignore_uclamp_min(curr);
-
-	if (is_ignored && !can_ignore)
-		reset_filters = true;
-
-	if (reset_filters) {
-		uclamp_reset_ignore_uclamp_min(curr);
-		uclamp_reset_ignore_uclamp_max(curr);
-
-		uclamp_rq_inc_id(rq, curr, UCLAMP_MIN);
-		uclamp_rq_inc_id(rq, curr, UCLAMP_MAX);
+	if (is_ignored) {
+		can_ignore = uclamp_can_ignore_uclamp_max(rq, curr);
+		if (!can_ignore)
+			reset_max = true;
 	}
 
-	/* Reset clamp idle holding when there is one RUNNABLE task */
-	if (reset_filters && rq->uclamp_flags & UCLAMP_FLAG_IDLE)
-		rq->uclamp_flags &= ~UCLAMP_FLAG_IDLE;
+	is_ignored = uclamp_is_ignore_uclamp_min(curr);
+	if (is_ignored) {
+		can_ignore = uclamp_can_ignore_uclamp_min(rq, curr);
+		if (!can_ignore)
+			reset_min = true;
+	}
+
+	/*
+	 * Keep UCLAMP_MIN and UCLAMP_MAX active states paired, matching
+	 * apply_uclamp_filters(). Restoring only UCLAMP_MIN lets UCLAMP_MAX
+	 * become empty and set UCLAMP_FLAG_IDLE while UCLAMP_MIN still has
+	 * active buckets, corrupting rq->uclamp[UCLAMP_MIN].value on the next
+	 * enqueue.
+	 */
+	if (reset_min || reset_max) {
+		uclamp_reset_ignore_uclamp_min(curr);
+		if (!curr->uclamp[UCLAMP_MIN].active)
+			uclamp_rq_inc_id(rq, curr, UCLAMP_MIN);
+
+		uclamp_reset_ignore_uclamp_max(curr);
+		if (!curr->uclamp[UCLAMP_MAX].active)
+			uclamp_rq_inc_id(rq, curr, UCLAMP_MAX);
+
+		/* Reset clamp idle holding when there is one RUNNABLE task */
+		if (rq->uclamp_flags & UCLAMP_FLAG_IDLE)
+			rq->uclamp_flags &= ~UCLAMP_FLAG_IDLE;
+	}
 }
 #else
 static inline void task_tick_uclamp(struct rq *rq, struct task_struct *curr) {}
@@ -166,17 +181,46 @@ static inline void task_tick_uclamp(struct rq *rq, struct task_struct *curr) {}
 
 void vh_scheduler_tick_pixel_mod(void *data, struct rq *rq)
 {
+	struct task_struct *curr, *donor;
+	bool check_rt;
 	struct rq_flags rf;
+
 	rq_lock(rq, &rf);
-	task_tick_uclamp(rq, rq->curr);
-	__update_util_est_invariance(rq, rq->curr, true);
+	curr = rq->curr;
+	donor = rq->donor;
+	task_tick_uclamp(rq, donor);
+	if (task_on_rq_queued(donor) && !donor->se.sched_delayed)
+		__update_util_est_invariance(rq, donor, true);
+	check_rt = donor == curr && !task_is_blocked(donor) &&
+		   donor->prio > 0 && donor->prio < MAX_RT_PRIO;
 	rq_unlock(rq, &rf);
 
 	/* Check if an RT task needs to move to a better fitting CPU */
-	check_migrate_rt_task(rq, rq->curr);
+	if (check_rt)
+		check_migrate_rt_task(rq, donor);
 
-	/* Should be really done when capacity change */
-	update_auto_fits_capacity();
+	/* Only recompute when a CPU capacity or headroom mode changes */
+	{
+		static unsigned long last_cap[CONFIG_VH_SCHED_MAX_CPU_NR];
+		static bool last_auto_dvfs;
+		unsigned long cur_cap[CONFIG_VH_SCHED_MAX_CPU_NR];
+		bool cur_auto_dvfs = static_branch_likely(&auto_dvfs_headroom_enable);
+		bool changed = (cur_auto_dvfs != READ_ONCE(last_auto_dvfs));
+		int cpu;
+		int max_cpu = min(pixel_cpu_num, CONFIG_VH_SCHED_MAX_CPU_NR);
+
+		for (cpu = 0; cpu < max_cpu; cpu++) {
+			cur_cap[cpu] = capacity_orig_of(cpu);
+			if (cur_cap[cpu] != READ_ONCE(last_cap[cpu]))
+				changed = true;
+		}
+		if (unlikely(changed)) {
+			update_auto_fits_capacity();
+			for (cpu = 0; cpu < max_cpu; cpu++)
+				WRITE_ONCE(last_cap[cpu], cur_cap[cpu]);
+			WRITE_ONCE(last_auto_dvfs, cur_auto_dvfs);
+		}
+	}
 
 	/*
 	 * Update our performance counters for profiling per
@@ -191,7 +235,8 @@ void vh_sched_switch_pixel_mod(void *data, bool preempt, struct task_struct *pre
 {
 	struct rq *rq = task_rq(prev);
 
-	if (task_is_running(prev))
+	if (task_is_running(prev) && task_on_rq_queued(prev) &&
+	    !prev->se.sched_delayed && !task_is_blocked(prev))
 		__update_util_est_invariance(rq, prev, rq->nr_running > 1);
 }
 
@@ -202,6 +247,9 @@ void rvh_enqueue_task_pixel_mod(void *data, struct rq *rq, struct task_struct *p
 	int group;
 
 	if (!static_branch_unlikely(&enqueue_dequeue_ready))
+		return;
+
+	if (p->se.sched_delayed && !(flags & ENQUEUE_DELAYED))
 		return;
 
 	if (static_branch_likely(&auto_dvfs_headroom_enable)) {
@@ -236,6 +284,9 @@ void rvh_dequeue_task_pixel_mod(void *data, struct rq *rq, struct task_struct *p
 	if (!static_branch_unlikely(&enqueue_dequeue_ready))
 		return;
 
+	if (p->se.sched_delayed)
+		return;
+
 #if IS_ENABLED(CONFIG_UCLAMP_STATS)
 	if (rq->nr_running == 1)
 		update_uclamp_stats(rq->cpu, rq_clock(rq));
@@ -265,18 +316,22 @@ void rvh_set_cpus_allowed_by_task(void *data, const struct cpumask *cpu_valid_ma
 	int best_energy_cpu = -1;
 
 	cpumask_and(&valid_mask, cpu_valid_mask, new_mask);
+	if (cpumask_empty(&valid_mask) || task_is_blocked(p))
+		goto out;
 
 	/* find a cpu again for the running/runnable/waking tasks
 	 * if their current cpu are not allowed
 	 */
-	if ((p->on_cpu || p->__state == TASK_WAKING || task_on_rq_queued(p)) &&
+	if ((p->on_cpu || READ_ONCE(p->__state) == TASK_WAKING || task_on_rq_queued(p)) &&
 		!cpumask_test_cpu(task_cpu(p), new_mask)) {
 		best_energy_cpu = find_energy_efficient_cpu(p, task_cpu(p), &valid_mask);
 
-		if (best_energy_cpu != -1)
+		if (best_energy_cpu >= 0 && best_energy_cpu < nr_cpu_ids &&
+		    cpumask_test_cpu(best_energy_cpu, &valid_mask))
 			*dest_cpu = best_energy_cpu;
 	}
 
+out:
 	trace_set_cpus_allowed_by_task(p, &valid_mask, *dest_cpu);
 
 	return;
@@ -370,36 +425,9 @@ static void set_performance_inheritance(struct task_struct *p, struct task_struc
 	}
 
 	if (type == VI_RTMUTEX)
-		__task_rq_unlock(rq, &rf);
+		__task_rq_unlock(rq, p, &rf);
 	else
 		task_rq_unlock(rq, p, &rf);
-}
-
-void vh_binder_set_priority_pixel_mod(void *data, struct binder_transaction *t,
-	struct task_struct *p)
-{
-	if (!t->is_nested)
-		get_vendor_task_struct(p)->is_binder_task = true;
-
-	if (!t->from)
-		return;
-
-	set_performance_inheritance(p, current, VI_BINDER);
-}
-
-void vh_binder_restore_priority_pixel_mod(void *data, struct binder_transaction *t,
-	struct task_struct *p)
-{
-	set_performance_inheritance(p, NULL, VI_BINDER);
-}
-
-void vh_binder_proc_transaction_finish(void *data, struct binder_proc *proc,
-		struct binder_transaction *t, struct task_struct *binder_th_task,
-		bool pending_async, bool sync)
-{
-	if (binder_th_task && proc->default_priority.prio < NICE_TO_PRIO(0) &&
-		proc->default_priority.prio >= NICE_TO_PRIO(-20))
-		proc->default_priority.prio = NICE_TO_PRIO(0);
 }
 
 void rvh_rtmutex_prepare_setprio_pixel_mod(void *data, struct task_struct *p,
