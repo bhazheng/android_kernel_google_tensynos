@@ -38,7 +38,7 @@ struct be_path_cache port_array[PORT_MAX] = {
 static const struct snd_soc_dai_ops be_dai_ops;
 static struct mutex path_mutex;
 
-static int aoc_compress_new(struct snd_soc_pcm_runtime *rtd, int num);
+static int aoc_compress_new(struct snd_soc_pcm_runtime *rtd);
 
 static const uint32_t rx_ep_list[] = {
 	IDX_EP2_RX,           /* low-latency-playback */
@@ -914,9 +914,9 @@ static struct snd_soc_dai_driver aoc_dai_drv[] = {
 
 };
 
-static int aoc_compress_new(struct snd_soc_pcm_runtime *rtd, int num)
+static int aoc_compress_new(struct snd_soc_pcm_runtime *rtd)
 {
-	int ret = snd_soc_new_compress(rtd, num);
+	int ret = snd_soc_new_compress(rtd);
 	if (ret >= 0) {
 		rtd->pcm->nonatomic = true;
 	}
@@ -1228,7 +1228,7 @@ static int aoc_path_put(uint32_t ep_id, uint32_t hw_id,
 			struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_component *component =
 		snd_soc_dapm_to_component(widget->dapm);
 	struct aoc_chip *chip =
@@ -1983,7 +1983,7 @@ const struct snd_soc_dapm_widget aoc_widget[] = {
 	/* BE */
 	SND_SOC_DAPM_AIF_OUT("I2S_0_RX", "I2S_0_RX", 0, SND_SOC_NOPM, 0, 0),
 	SND_SOC_DAPM_AIF_OUT("I2S_1_RX", "I2S_1_RX", 0, SND_SOC_NOPM, 0, 0),
-	SND_SOC_DAPM_AIF_OUT("I2S_2_RX", "I2S_1_RX", 0, SND_SOC_NOPM, 0, 0),
+	SND_SOC_DAPM_AIF_OUT("I2S_2_RX", "I2S_2_RX", 0, SND_SOC_NOPM, 0, 0),
 	SND_SOC_DAPM_AIF_OUT("TDM_0_RX", "TDM_0_RX", 0, SND_SOC_NOPM, 0, 0),
 	SND_SOC_DAPM_AIF_OUT("TDM_1_RX", "TDM_1_RX", 0, SND_SOC_NOPM, 0, 0),
 	SND_SOC_DAPM_AIF_OUT("BT_RX", "BT_RX", 0, SND_SOC_NOPM, 0, 0),
@@ -2371,7 +2371,7 @@ static int aoc_of_xlate_dai_name(struct snd_soc_component *component,
 
 static int aoc_cmp_probe(struct snd_soc_component *comp)
 {
-	struct snd_soc_dapm_context *dapm = snd_soc_component_get_dapm(comp);
+	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(comp);
 	int ret;
 
 	ret = snd_soc_dapm_new_controls(dapm, aoc_widget,
@@ -2397,7 +2397,7 @@ static int aoc_cmp_probe(struct snd_soc_component *comp)
 	snd_soc_dapm_ignore_suspend(dapm, "HW_SINK");
 	snd_soc_dapm_ignore_suspend(dapm, "HW_SOURCE");
 err:
-	return 0;
+	return ret;
 }
 
 static const struct snd_soc_component_driver aoc_component = {

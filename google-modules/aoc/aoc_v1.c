@@ -152,7 +152,7 @@ int aoc_watchdog_restart(struct aoc_prvdata *prvdata,
 
 		dev_info(prvdata->dev, "waiting for aoc reset to finish\n");
 		if (wait_event_timeout(prvdata->aoc_reset_wait_queue, prvdata->aoc_reset_done,
-				       aoc_reset_timeout_ms) == 0) {
+				       msecs_to_jiffies(aoc_reset_timeout_ms)) == 0) {
 			ret = exynos_pmu_read(custom_out_offset, &custom_out);
 			dev_err(prvdata->dev,
 				"AoC reset timeout custom_out=%d, ret=%d\n", custom_out, ret);
@@ -251,9 +251,16 @@ EXPORT_SYMBOL_GPL(aoc_configure_hardware);
 
 void trigger_aoc_ramdump(struct aoc_prvdata *prvdata)
 {
-	struct mbox_chan *channel = prvdata->mbox_channels[15].channel;
+	struct mbox_chan *channel;
 	static const uint32_t command[] = { 0, 0, 0, 0, 0x0deada0c, 0, 0, 0 };
 
+	if (prvdata->aoc_mbox_channels <= 15) {
+		dev_err(prvdata->dev, "Invalid mailbox channel count %u for ramdump\n",
+			prvdata->aoc_mbox_channels);
+		return;
+	}
+
+	channel = prvdata->mbox_channels[15].channel;
 	dev_notice(prvdata->dev, "Attempting to force AoC coredump\n");
 
 	mbox_send_message(channel, (void *)&command);

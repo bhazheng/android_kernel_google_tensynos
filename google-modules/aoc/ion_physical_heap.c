@@ -18,6 +18,15 @@
 
 #define ION_PHYSICAL_ALLOCATE_FAIL -1
 
+static const struct dma_buf_ops *ion_physical_dmabuf_ops;
+
+bool is_ion_physical_dma_buf(const struct dma_buf *dmabuf)
+{
+	const struct dma_buf_ops *ops = READ_ONCE(ion_physical_dmabuf_ops);
+
+	return dmabuf && ops && dmabuf->ops == ops;
+}
+
 static int _clear_pages(struct page **pages, int num, pgprot_t pgprot)
 {
 	void *addr = vmap(pages, num, VM_MAP, pgprot);
@@ -136,6 +145,8 @@ static struct dma_buf *ion_physical_heap_allocate(struct dma_heap *heap,
 	dmabuf = samsung_export_dmabuf(buffer, fd_flags);
 	if (IS_ERR(dmabuf))
 		ion_physical_heap_buffer_free(buffer);
+	else
+		WRITE_ONCE(ion_physical_dmabuf_ops, dmabuf->ops);
 
 	return dmabuf;
 }

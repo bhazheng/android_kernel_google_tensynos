@@ -34,6 +34,7 @@ struct aoc_usb_drvdata {
 
 	struct mutex lock;
 	struct wakeup_source *ws;
+	void *cmd_buf;
 
 	struct notifier_block nb;
 

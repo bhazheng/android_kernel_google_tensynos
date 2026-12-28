@@ -503,7 +503,7 @@ static int tas25xx_setup_irq(struct tas25xx_priv *p_tas25xx)
 
 			ret = devm_request_threaded_irq(plat_data->dev,
 					p_tas25xx->devs[i]->irq_no, tas25xx_irq_handler, NULL,
-					IRQF_TRIGGER_FALLING | IRQF_ONESHOT | IRQF_SHARED,
+					IRQF_TRIGGER_FALLING | IRQF_SHARED,
 					"tas25xx", p_tas25xx);
 			if (ret) {
 				dev_err(plat_data->dev, "request_irq failed, error=%d\n", ret);

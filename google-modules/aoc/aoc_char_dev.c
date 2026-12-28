@@ -8,6 +8,7 @@
 #define pr_fmt(fmt) "aoc_char: " fmt
 
 #include <linux/fs.h>
+#include <linux/idr.h>
 #include <linux/kref.h>
 #include <linux/list.h>
 #include <linux/module.h>
@@ -23,12 +24,13 @@
 
 static int acd_major = -1;
 static int acd_major_dev;
-static unsigned int acd_next_minor; /* protected by acd_devices_lock */
+static DEFINE_IDA(acd_minor_ida);
 static struct class *acd_class;
 
 struct acd_device_entry {
 	struct device *acd_device;
 	struct aoc_service_dev *service;
+	int minor;
 	bool opened;
 	struct list_head list;
 	struct kref refcount;
@@ -106,6 +108,7 @@ static char *acd_devnode(const struct device *dev, umode_t *mode)
 static int create_character_device(struct aoc_service_dev *dev)
 {
 	int rc = 0;
+	int minor;
 	struct acd_device_entry *new_entry;
 
 	new_entry = kmalloc(sizeof(*new_entry), GFP_KERNEL);
@@ -114,9 +117,15 @@ static int create_character_device(struct aoc_service_dev *dev)
 		goto err_kmalloc;
 	}
 
+	minor = ida_alloc_range(&acd_minor_ida, 0, 255, GFP_KERNEL);
+	if (minor < 0) {
+		rc = minor;
+		goto err_ida;
+	}
+
 	mutex_lock(&acd_devices_lock);
 	new_entry->acd_device = device_create(acd_class, &dev->dev,
-					      MKDEV(acd_major, acd_next_minor), NULL,
+					      MKDEV(acd_major, minor), NULL,
 					      "acd-%s", dev_name(&dev->dev));
 	if (IS_ERR(new_entry->acd_device)) {
 		pr_err("device_create failed: %ld\n", PTR_ERR(new_entry->acd_device));
@@ -125,7 +134,7 @@ static int create_character_device(struct aoc_service_dev *dev)
 	}
 	get_device(&dev->dev);
 	new_entry->service = dev;
-	acd_next_minor++;
+	new_entry->minor = minor;
 	new_entry->opened = false;
 	kref_init(&new_entry->refcount);
 	list_add(&new_entry->list, &acd_devices_list);
@@ -134,6 +143,8 @@ static int create_character_device(struct aoc_service_dev *dev)
 
 err_device_create:
 	mutex_unlock(&acd_devices_lock);
+	ida_free(&acd_minor_ida, minor);
+err_ida:
 	kfree(new_entry);
 err_kmalloc:
 	return rc;
@@ -179,7 +190,9 @@ static int acd_release(struct inode *inode, struct file *file)
 	if (!entry)
 		return -ENODEV;
 
+	mutex_lock(&acd_devices_lock);
 	entry->opened = false;
+	mutex_unlock(&acd_devices_lock);
 	put_device(&entry->service->dev);
 	kref_put(&entry->refcount, acd_device_entry_release);
 	file->private_data = NULL;
@@ -212,6 +225,12 @@ static ssize_t acd_read(struct file *file, char __user *buf, size_t count,
 	if (!entry)
 		return -ENODEV;
 
+	if (!count)
+		return 0;
+
+	if (count > SZ_1M)
+		return -EINVAL;
+
 	buffer = kmalloc(count, GFP_KERNEL);
 	if (!buffer)
 		return -ENOMEM;
@@ -220,7 +239,10 @@ static ssize_t acd_read(struct file *file, char __user *buf, size_t count,
 		aoc_service_read(entry->service, buffer, count, should_block);
 	if (retval >= 0) {
 		leftover = copy_to_user(buf, buffer, retval);
-		retval = retval - leftover;
+		if (leftover == retval && retval > 0)
+			retval = -EFAULT;
+		else
+			retval = retval - leftover;
 	}
 
 	kfree(buffer);
@@ -239,6 +261,12 @@ static ssize_t acd_write(struct file *file, const char __user *buf,
 	if (!entry)
 		return -ENODEV;
 
+	if (!count)
+		return 0;
+
+	if (count > SZ_1M)
+		return -EINVAL;
+
 	buffer = kmalloc(count, GFP_KERNEL);
 	if (!buffer)
 		return -ENOMEM;
@@ -248,7 +276,7 @@ static ssize_t acd_write(struct file *file, const char __user *buf,
 		retval = aoc_service_write(entry->service, buffer, count,
 					   should_block);
 	} else {
-		retval = -ENOMEM;
+		retval = -EFAULT;
 	}
 
 	kfree(buffer);
@@ -261,6 +289,9 @@ static unsigned int acd_poll(struct file *file, poll_table *wait)
 	struct acd_device_entry *entry = file->private_data;
 	struct aoc_service_dev *service;
 	bool acd_device_dead;
+
+	if (!entry || !entry->service)
+		return POLLERR | POLLHUP;
 
 	acd_device_dead = entry->service->dead;
 
@@ -304,11 +335,11 @@ static int acd_remove(struct aoc_service_dev *dev)
 			list_del_init(&entry->list);
 			put_device(&entry->service->dev);
 			device_destroy(acd_class, entry->acd_device->devt);
+			ida_free(&acd_minor_ida, entry->minor);
 			kref_put(&entry->refcount, acd_device_entry_release);
 			break;
 		}
 	}
-	acd_next_minor = 0;
 	mutex_unlock(&acd_devices_lock);
 
 	return 0;
@@ -317,6 +348,7 @@ static int acd_remove(struct aoc_service_dev *dev)
 static void cleanup_resources(void)
 {
 	aoc_driver_unregister(&aoc_char_driver);
+	ida_destroy(&acd_minor_ida);
 
 	if (acd_class) {
 		class_destroy(acd_class);
@@ -342,8 +374,9 @@ static int __init acd_init(void)
 	acd_major_dev = MKDEV(acd_major, 0);
 
 	acd_class = class_create(ACD_CHARDEV_NAME);
-	if (!acd_class) {
+	if (IS_ERR(acd_class)) {
 		pr_err("Failed to create class\n");
+		acd_class = NULL;
 		goto fail;
 	}
 
@@ -368,4 +401,5 @@ static void __exit acd_exit(void)
 module_init(acd_init);
 module_exit(acd_exit);
 
+MODULE_DESCRIPTION("Google AoC character devices");
 MODULE_LICENSE("GPL v2");

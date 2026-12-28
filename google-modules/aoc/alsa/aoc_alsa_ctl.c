@@ -114,10 +114,16 @@ static int snd_aoc_ctl_get(struct snd_kcontrol *kcontrol,
 {
 	struct aoc_chip *chip = snd_kcontrol_chip(kcontrol);
 
+	if (WARN_ON(!chip))
+		return -ENODEV;
+
 	if (mutex_lock_interruptible(&chip->audio_mutex))
 		return -EINTR;
 
-	BUG_ON(!chip && !(chip->avail_substreams & AVAIL_SUBSTREAMS_MASK));
+	if (WARN_ON(!(chip->avail_substreams & AVAIL_SUBSTREAMS_MASK))) {
+		mutex_unlock(&chip->audio_mutex);
+		return -EINVAL;
+	}
 
 	if (kcontrol->private_value == PCM_PLAYBACK_VOLUME)
 		ucontrol->value.integer.value[0] = chip2alsa(chip->volume);
@@ -1413,7 +1419,8 @@ static int eraser_aec_ref_source_set(struct snd_kcontrol *kcontrol,
 	if (mutex_lock_interruptible(&chip->audio_mutex))
 		return -EINTR;
 
-	if (ucontrol->value.integer.value[0] < NUM_AEC_REF_SOURCE) {
+	if (ucontrol->value.integer.value[0] >= 0 &&
+	    ucontrol->value.integer.value[0] < NUM_AEC_REF_SOURCE) {
 		chip->eraser_aec_ref_source = ucontrol->value.integer.value[0];
 		err = aoc_eraser_aec_reference_set(chip, chip->eraser_aec_ref_source);
 		if (err < 0)
@@ -1448,7 +1455,8 @@ static int ft_aec_ref_source_set(struct snd_kcontrol *kcontrol, struct snd_ctl_e
 	if (mutex_lock_interruptible(&chip->audio_mutex))
 		return -EINTR;
 
-	if (ucontrol->value.integer.value[0] < NUM_AEC_REF_SOURCE)
+	if (ucontrol->value.integer.value[0] >= 0 &&
+	    ucontrol->value.integer.value[0] < NUM_AEC_REF_SOURCE)
 		chip->ft_aec_ref_source = ucontrol->value.integer.value[0];
 	else {
 		err = -EINVAL;

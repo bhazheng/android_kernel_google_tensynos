@@ -38,16 +38,12 @@ static void free_aoc_service_work_handler(struct work_struct *work)
 	atomic_set(&alsa_stream->cancel_work_active, 1);
 	audio_free_isr(alsa_stream->dev);
 	if (alsa_stream->pcm_period_wq) {
-		flush_workqueue(alsa_stream->pcm_period_wq);
 		destroy_workqueue(alsa_stream->pcm_period_wq);
 		alsa_stream->pcm_period_wq = NULL;
 	}
 	atomic_set(&alsa_stream->cancel_work_active, 0);
 
-	if (mutex_lock_interruptible(&chip->audio_mutex)) {
-		pr_err("ERR: interrupted while waiting for lock\n");
-		return;
-	}
+	mutex_lock(&chip->audio_mutex);
 
 	free_aoc_audio_service(rtd->dai_link->name, alsa_stream->dev);
 
@@ -72,7 +68,9 @@ static void aoc_pcm_reset_handler(aoc_aud_service_event_t evnt, void *cookies)
 {
 	struct aoc_alsa_stream *alsa_stream = (struct aoc_alsa_stream *)cookies;
 
-	if (!alsa_stream || !alsa_stream->substream) {
+	if (!alsa_stream || !alsa_stream->substream ||
+	    !alsa_stream->substream->runtime ||
+	    !alsa_stream->substream->runtime->status) {
 		pr_err("%s: no active substream pointer\n", __func__);
 		return;
 	}
@@ -138,6 +136,9 @@ void aoc_timer_stop_sync(struct aoc_alsa_stream *alsa_stream)
 bool aoc_pcm_update_pos(struct aoc_alsa_stream *alsa_stream, unsigned long consumed)
 {
 	unsigned long buffer_cnt;
+
+	if (!alsa_stream->buffer_size)
+		return false;
 
 	/* Update the pcm pointer  */
 	if (unlikely(alsa_stream->n_overflow)) {
@@ -395,8 +396,7 @@ static int snd_aoc_pcm_open(struct snd_soc_component *component,
 		alsa_stream->isr_type = INTR;
 	} else {
 		alsa_stream->timer_interval_ns = PCM_TIMER_INTERVAL_NANOSECS;
-		hrtimer_init(&(alsa_stream->hr_timer), CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-		alsa_stream->hr_timer.function = &aoc_pcm_hrtimer_irq_handler;
+		hrtimer_setup(&(alsa_stream->hr_timer), aoc_pcm_hrtimer_irq_handler, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 		alsa_stream->isr_type = TIMER;
 	}
 
@@ -418,7 +418,6 @@ out:
 	if (alsa_stream) {
 		cancel_work_sync(&alsa_stream->free_aoc_service_work);
 		if (alsa_stream->pcm_period_wq) {
-			flush_workqueue(alsa_stream->pcm_period_wq);
 			destroy_workqueue(alsa_stream->pcm_period_wq);
 			alsa_stream->pcm_period_wq = NULL;
 		}
@@ -440,26 +439,23 @@ static int snd_aoc_pcm_close(struct snd_soc_component *component,
 	int err;
 
 	pr_debug("%s: name %s substream %p", __func__, rtd->dai_link->name, substream);
+	free_aoc_audio_service(rtd->dai_link->name, alsa_stream->dev);
+	cancel_work_sync(&alsa_stream->free_aoc_service_work);
 	aoc_timer_stop_sync(alsa_stream);
 	atomic_set(&alsa_stream->cancel_work_active, 1);
 	audio_free_isr(alsa_stream->dev);
 	if (alsa_stream->pcm_period_wq) {
-		flush_workqueue(alsa_stream->pcm_period_wq);
 		destroy_workqueue(alsa_stream->pcm_period_wq);
 		alsa_stream->pcm_period_wq = NULL;
 	}
 	atomic_set(&alsa_stream->cancel_work_active, 0);
 
-	if (mutex_lock_interruptible(&chip->audio_mutex)) {
-		pr_err("ERR: interrupted while waiting for lock\n");
-		return -EINTR;
-	}
+	mutex_lock(&chip->audio_mutex);
 
 	runtime = substream->runtime;
 	alsa_stream = runtime->private_data;
 
 	pr_debug("alsa pcm close\n");
-	free_aoc_audio_service(rtd->dai_link->name, alsa_stream->dev);
 	alsa_stream->dev = NULL;
 	/*
 	* Call stop if it's still running. This happens when app
@@ -489,8 +485,6 @@ static int snd_aoc_pcm_close(struct snd_soc_component *component,
 	* runtime->private_free callback we registered in *_open above
    	*/
 	mutex_unlock(&chip->audio_mutex);
-
-	cancel_work_sync(&alsa_stream->free_aoc_service_work);
 
 	return 0;
 }
@@ -642,6 +636,7 @@ static int snd_aoc_pcm_trigger(struct snd_soc_component *component,
 				alsa_stream->running = 1;
 				alsa_stream->draining = 1;
 			} else {
+				aoc_timer_stop(alsa_stream);
 				pr_err("ERR:%d fail to START stream\n", err);
 			}
 		}
@@ -739,10 +734,16 @@ static int snd_aoc_pcm_mmap(struct snd_soc_component *component,
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct aoc_alsa_stream *alsa_stream = runtime->private_data;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	size_t ring_size;
+	size_t ring_size = 0;
 	int err;
 	phys_addr_t aoc_ring_base;
 	aoc_direction dir;
+
+	if (!alsa_stream->dev)
+		return -ENODEV;
+
+	if (vma->vm_pgoff != 0)
+		return -EINVAL;
 
 	dir = ((alsa_stream->substream->stream == SNDRV_PCM_STREAM_PLAYBACK) ?
 		AOC_DOWN : AOC_UP);
@@ -755,6 +756,9 @@ static int snd_aoc_pcm_mmap(struct snd_soc_component *component,
 		aoc_ring_base =
 			aoc_service_ring_base_phys_addr(alsa_stream->dev, dir, &ring_size);
 	}
+
+	if (!ring_size || (vma->vm_end - vma->vm_start) > PAGE_ALIGN(ring_size))
+		return -EINVAL;
 
 	alsa_stream->vma = vma;
 
@@ -784,7 +788,7 @@ static int aoc_pcm_new(struct snd_soc_component *component, struct snd_soc_pcm_r
 	dma_set_mask_and_coherent(component->dev, DMA_BIT_MASK(64));
 
 	/* Allocate DMA memory */
-	if (rtd->dai_link->dpcm_playback) {
+	if (rtd->pcm->streams[SNDRV_PCM_STREAM_PLAYBACK].substream) {
 		substream = rtd->pcm->streams[SNDRV_PCM_STREAM_PLAYBACK].substream;
 		snd_pcm_lib_preallocate_pages(substream, SNDRV_DMA_TYPE_CONTINUOUS,
 					      component->dev,
@@ -792,7 +796,7 @@ static int aoc_pcm_new(struct snd_soc_component *component, struct snd_soc_pcm_r
 					      snd_aoc_playback_hw.buffer_bytes_max);
 	}
 
-	if (rtd->dai_link->dpcm_capture) {
+	if (rtd->pcm->streams[SNDRV_PCM_STREAM_CAPTURE].substream) {
 		substream = rtd->pcm->streams[SNDRV_PCM_STREAM_CAPTURE].substream;
 		snd_pcm_lib_preallocate_pages(substream, SNDRV_DMA_TYPE_CONTINUOUS,
 					      component->dev,
@@ -818,7 +822,7 @@ static const struct snd_soc_component_driver aoc_pcm_component = {
 	.trigger = snd_aoc_pcm_trigger,
 	.pointer = snd_aoc_pcm_pointer,
 	.mmap = snd_aoc_pcm_mmap,
-	.pcm_construct = aoc_pcm_new,
+	.pcm_new = aoc_pcm_new,
 };
 
 static int aoc_pcm_probe(struct platform_device *pdev)

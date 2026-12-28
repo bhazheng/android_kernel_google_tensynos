@@ -660,6 +660,7 @@ static ssize_t swap_wavetable_store(struct device *dev, struct device_attribute 
 		const char *buf, size_t count)
 {
 	struct cs40l26_private *cs40l26 = dev_get_drvdata(dev);
+	u32 wt_num;
 	int error;
 
 	/* Bypass PM runtime framework for DSP shutdown & wake */
@@ -668,10 +669,11 @@ static ssize_t swap_wavetable_store(struct device *dev, struct device_attribute 
 
 	mutex_lock(&cs40l26->lock);
 
-	error = kstrtou32(buf, 10, &cs40l26->wt_num);
+	error = kstrtou32(buf, 10, &wt_num);
 	if (error)
 		goto err_setup;
 
+	cs40l26->wt_num = wt_num;
 	error = cs40l26_wt_swap(cs40l26);
 	if (error)
 		goto err_setup;
@@ -842,6 +844,8 @@ static int cs40l26_owt_braking_time_get(struct cs40l26_private *cs40l26, u32 ind
 	owt_size_bytes = cs40l26_owt_size_get(cs40l26);
 	if (owt_size_bytes < 0)
 		return owt_size_bytes;
+	if (owt_size_bytes == 0 || owt_size_bytes > (64 * 1024))
+		return -EINVAL;
 
 	error = cl_dsp_get_reg(cs40l26->dsp, "OWT_BASE_XM", CL_DSP_XM_UNPACKED_TYPE,
 			CS40L26_VIBEGEN_ALGO_ID, &owt_base_reg);
@@ -981,9 +985,9 @@ static DEVICE_ATTR_WO(braking_time_index);
 static ssize_t braking_time_ms_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct cs40l26_private *cs40l26 = dev_get_drvdata(dev);
-	u32 index = cs40l26->braking_time_index;
 	unsigned int braking_time = 0;
-	int error;
+	int error, num;
+	u32 index;
 
 	error = cs40l26_pm_enter(cs40l26->dev);
 	if (error)
@@ -991,9 +995,12 @@ static ssize_t braking_time_ms_show(struct device *dev, struct device_attribute 
 
 	mutex_lock(&cs40l26->lock);
 
+	index = cs40l26->braking_time_index;
+
 	switch (cs40l26->braking_time_bank) {
 	case CS40L26_RAM_BANK_ID:
-		if (index > (cs40l26_num_ram_waves(cs40l26) - 1)) {
+		num = cs40l26_num_ram_waves(cs40l26);
+		if (num <= 0 || index >= (u32)num) {
 			dev_err(cs40l26->dev, "Index exceeds number of RAM effects\n");
 			error = -EINVAL;
 			goto err_mutex;
@@ -1002,7 +1009,8 @@ static ssize_t braking_time_ms_show(struct device *dev, struct device_attribute 
 		braking_time = cs40l26->dsp->wt_desc->owt.waves[index].braking_time;
 		break;
 	case CS40L26_OWT_BANK_ID:
-		if (index > (cs40l26_num_owt_waves(cs40l26) - 1)) {
+		num = cs40l26_num_owt_waves(cs40l26);
+		if (num <= 0 || index >= (u32)num) {
 			dev_err(cs40l26->dev, "Index exceeds number of OWT effects\n");
 			error = -EINVAL;
 			goto err_mutex;
@@ -1755,9 +1763,17 @@ static ssize_t f0_and_q_cal_time_ms_show(struct device *dev, struct device_attri
 			goto err_mutex;
 		}
 
-		f0_and_q_cal_time_ms = ((CS40L26_F0_CHIRP_DURATION_FACTOR *
-				(int) (freq_span >> CS40L26_F0_EST_FREQ_FRAC_BITS)) /
-				(int) (freq_centre >> CS40L26_F0_EST_FREQ_FRAC_BITS));
+		{
+			int denom = (int)(freq_centre >> CS40L26_F0_EST_FREQ_FRAC_BITS);
+
+			if (denom <= 0) {
+				error = -EINVAL;
+				goto err_mutex;
+			}
+			f0_and_q_cal_time_ms = ((CS40L26_F0_CHIRP_DURATION_FACTOR *
+					(int) (freq_span >> CS40L26_F0_EST_FREQ_FRAC_BITS)) /
+					denom);
+		}
 	} else if (tone_dur_ms < CS40L26_F0_AND_Q_CALIBRATION_MIN_MS) {
 		f0_and_q_cal_time_ms = CS40L26_F0_AND_Q_CALIBRATION_MIN_MS;
 	} else if (tone_dur_ms > CS40L26_F0_AND_Q_CALIBRATION_MAX_MS) {
@@ -1863,6 +1879,12 @@ static ssize_t dvl_peq_coefficients_store(struct device *dev,
 
 	coeffs_str_temp = coeffs_str;
 	while ((coeff_str = strsep(&coeffs_str_temp, " ")) != NULL) {
+		if (coeffs_found >= CS40L26_DVL_PEQ_COEFFICIENTS_NUM_REGS) {
+			dev_err(cs40l26->dev, "Num DVL PEQ coeffs exceeds %d\n",
+				CS40L26_DVL_PEQ_COEFFICIENTS_NUM_REGS);
+			error = -EINVAL;
+			goto err_free;
+		}
 		error = kstrtou32(coeff_str, 16, &dvl_peq_coefficients[coeffs_found++]);
 		if (error)
 			goto err_free;
@@ -2033,7 +2055,7 @@ static ssize_t ls_calibration_results_show(struct device *dev, struct device_att
 		if (error)
 			goto err_mutex;
 
-		count += snprintf(&buf[count], PAGE_SIZE, "0x%06X\n", val);
+		count += sysfs_emit_at(buf, count, "0x%06X\n", val);
 	}
 
 err_mutex:
@@ -2050,12 +2072,13 @@ static ssize_t ls_calibration_results_store(struct device *dev, struct device_at
 	struct cs40l26_private *cs40l26 = dev_get_drvdata(dev);
 	int error, i, results_found = 0;
 	u32 reg, results[CS40L26_LS_CAL_NUM_REGS];
-	char *str, *str_full;
+	char *str, *str_full, *str_orig;
 
-	str_full = kstrdup(buf, GFP_KERNEL);
-	if (!str_full)
+	str_orig = kstrdup(buf, GFP_KERNEL);
+	if (!str_orig)
 		return -ENOMEM;
 
+	str_full = str_orig;
 	while ((str = strsep(&str_full, "\n")) != NULL &&
 			results_found < CS40L26_LS_CAL_NUM_REGS) {
 		error = kstrtou32(str, 16, &results[results_found++]);
@@ -2108,7 +2131,7 @@ err_mutex:
 
 	cs40l26_pm_exit(cs40l26->dev);
 err_free:
-	kfree(str_full);
+	kfree(str_orig);
 
 	return error ? error : count;
 }
@@ -2144,8 +2167,8 @@ static ssize_t ls_calibration_results_name_show(struct device *dev, struct devic
 		if (error)
 			goto err_mutex;
 
-		count += snprintf(&buf[count], PAGE_SIZE, "%s: 0x%06X\n",
-				cs40l26_ls_cal_params[i].calib_name, val);
+		count += sysfs_emit_at(buf, count, "%s: 0x%06X\n",
+				       cs40l26_ls_cal_params[i].calib_name, val);
 	}
 
 err_mutex:
@@ -2337,24 +2360,24 @@ static ssize_t available_logger_srcs_show(struct device *dev, struct device_attr
 {
 	struct cs40l26_private *cs40l26 = dev_get_drvdata(dev);
 	char log_srcs[25] = "";
-	int i;
+	int i, len = 0;
 
 	for (i = 0; i < cs40l26->num_log_srcs; i++) {
 		switch (cs40l26->log_srcs[i].id) {
 		case CS40L26_LOGGER_SRC_ID_BEMF:
-			strncat(log_srcs, "BEMF\n", 5);
+			len += scnprintf(log_srcs + len, sizeof(log_srcs) - len, "BEMF\n");
 			break;
 		case CS40L26_LOGGER_SRC_ID_VBST:
-			strncat(log_srcs, "VBST\n", 5);
+			len += scnprintf(log_srcs + len, sizeof(log_srcs) - len, "VBST\n");
 			break;
 		case CS40L26_LOGGER_SRC_ID_VMON:
-			strncat(log_srcs, "VMON\n", 5);
+			len += scnprintf(log_srcs + len, sizeof(log_srcs) - len, "VMON\n");
 			break;
 		case CS40L26_LOGGER_SRC_ID_EP:
-			strncat(log_srcs, "EP\n", 3);
+			len += scnprintf(log_srcs + len, sizeof(log_srcs) - len, "EP\n");
 			break;
 		case CS40L26_LOGGER_SRC_ID_IMON:
-			strncat(log_srcs, "IMON\n", 5);
+			len += scnprintf(log_srcs + len, sizeof(log_srcs) - len, "IMON\n");
 			break;
 		default:
 			dev_err(cs40l26->dev, "Invalid source ID %d\n", cs40l26->log_srcs[i].id);
@@ -2534,17 +2557,22 @@ static ssize_t fw_ctrl_name_store(struct device *dev, struct device_attribute *a
 		const char *buf, size_t count)
 {
 	struct cs40l26_private *cs40l26 = dev_get_drvdata(dev);
+	ssize_t copied;
 
-	if (strlen(buf) > CS40L26_COEFF_NAME_MAX_LEN) {
+	if (count >= sizeof(cs40l26->sysfs_fw.ctrl_name) ||
+	    strlen(buf) >= CS40L26_COEFF_NAME_MAX_LEN) {
 		dev_err(cs40l26->dev, "Control name %s longer than 64 char limit\n", buf);
 		return -E2BIG;
 	}
 
 	mutex_lock(&cs40l26->lock);
 
-	memset(cs40l26->sysfs_fw.ctrl_name, 0, CS40L26_COEFF_NAME_MAX_LEN);
+	memset(cs40l26->sysfs_fw.ctrl_name, 0, sizeof(cs40l26->sysfs_fw.ctrl_name));
 
-	strscpy(cs40l26->sysfs_fw.ctrl_name, buf, count);
+	copied = strscpy(cs40l26->sysfs_fw.ctrl_name, buf,
+			 sizeof(cs40l26->sysfs_fw.ctrl_name));
+	if (copied > 0 && cs40l26->sysfs_fw.ctrl_name[copied - 1] == '\n')
+		cs40l26->sysfs_fw.ctrl_name[copied - 1] = '\0';
 
 	mutex_unlock(&cs40l26->lock);
 
@@ -2635,6 +2663,10 @@ static ssize_t fw_ctrl_val_show(struct device *dev, struct device_attribute *att
 		goto mutex_exit;
 
 	num_words = nbytes / CL_DSP_BYTES_PER_WORD;
+	if (!num_words) {
+		error = -EINVAL;
+		goto mutex_exit;
+	}
 
 	error = cs40l26_sysfs_fw_get_reg(cs40l26, &reg);
 	if (error)
@@ -2650,7 +2682,7 @@ static ssize_t fw_ctrl_val_show(struct device *dev, struct device_attribute *att
 	if (error)
 		goto mutex_exit;
 
-	final_str = kzalloc(CS40L26_FW_CTRL_VAL_STR_SIZE * num_words, GFP_KERNEL);
+	final_str = kcalloc(num_words, CS40L26_FW_CTRL_VAL_STR_SIZE, GFP_KERNEL);
 	if (!final_str) {
 		error = -ENOMEM;
 		goto mutex_exit;
@@ -2687,13 +2719,14 @@ static ssize_t fw_ctrl_val_store(struct device *dev, struct device_attribute *at
 	size_t nbytes, num_buf_words, num_ctl_words, wcount = 0;
 	struct cs40l26_private *cs40l26 = dev_get_drvdata(dev);
 	u32 reg, *val = NULL;
-	char *str, *str_full;
+	char *str, *str_full, *str_orig;
 	unsigned int flags;
 	int error;
 
-	str_full = kstrdup(buf, GFP_KERNEL);
-	if (!str_full)
+	str_orig = kstrdup(buf, GFP_KERNEL);
+	if (!str_orig)
 		return -ENOMEM;
+	str_full = str_orig;
 
 	error = cs40l26_pm_enter(cs40l26->dev);
 	if (error)
@@ -2760,7 +2793,7 @@ mutex_exit:
 
 free_exit:
 	kfree(val);
-	kfree(str_full);
+	kfree(str_orig);
 
 	return error ? error : count;
 }

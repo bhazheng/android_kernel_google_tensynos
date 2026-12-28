@@ -27,6 +27,7 @@
 #include <linux/interrupt.h>
 #include <linux/of_device.h>
 #include <linux/platform_device.h>
+#include <linux/sizes.h>
 #include <linux/uaccess.h>
 #include <linux/regulator/consumer.h>
 #include <linux/delay.h>
@@ -1180,6 +1181,9 @@ struct cs40l26_private {
 	u16 gain_tmp;
 	bool scaling_applied;
 	u32 event_map_base;
+	u32 timeout_ms_reg;
+	u32 source_invert_reg;
+	u32 source_atten_reg;
 	struct cs40l26_svc_le **svc_le_vals;
 	int num_svc_le_vals;
 	u32 delay_before_stop_playback_us;
