@@ -22,6 +22,7 @@
 #include "midi.h"
 #include "control.h"
 #include "input.h"
+#include "lcd.h"
 
 MODULE_AUTHOR("Daniel Mack <daniel@caiaq.de>");
 MODULE_DESCRIPTION("caiaq USB audio");
@@ -388,16 +389,22 @@ static int setup_card(struct snd_usb_caiaqdev *cdev)
 	}
 #endif
 
-	/* finally, register the card and all its sub-instances */
-	ret = snd_card_register(cdev->chip.card);
+	ret = snd_usb_caiaq_lcd_init(cdev);
 	if (ret < 0) {
-		dev_err(dev, "snd_card_register() returned %d\n", ret);
+		dev_err(dev, "Unable to set up LCD (ret=%d)\n", ret);
 		return ret;
 	}
 
 	ret = snd_usb_caiaq_control_init(cdev);
 	if (ret < 0) {
 		dev_err(dev, "Unable to set up control system (ret=%d)\n", ret);
+		return ret;
+	}
+
+	/* finally, register the card and all its sub-instances */
+	ret = snd_card_register(cdev->chip.card);
+	if (ret < 0) {
+		dev_err(dev, "snd_card_register() returned %d\n", ret);
 		return ret;
 	}
 
@@ -593,13 +600,18 @@ static void snd_disconnect(struct usb_interface *intf)
 
 	snd_card_disconnect(card);
 
+	/*
+	 * Kill the EP1 URB before disconnecting the input device: its
+	 * completion reports into cdev->input_dev, which input_disconnect()
+	 * frees without clearing the pointer.
+	 */
+	usb_kill_urb(cdev->ep1_in_urb);
+	usb_kill_urb(cdev->midi_out_urb);
+
 #ifdef CONFIG_SND_USB_CAIAQ_INPUT
 	snd_usb_caiaq_input_disconnect(cdev);
 #endif
 	snd_usb_caiaq_audio_disconnect(cdev);
-
-	usb_kill_urb(cdev->ep1_in_urb);
-	usb_kill_urb(cdev->midi_out_urb);
 
 	snd_card_free_when_closed(card);
 }

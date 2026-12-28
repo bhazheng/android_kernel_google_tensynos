@@ -30,11 +30,11 @@ bool hyp_pool_owned(struct hyp_pool *pool, void *addr);
 u64 hyp_pool_free_pages(struct hyp_pool *pool);
 
 /* Used pages cannot be freed */
-int hyp_pool_init(struct hyp_pool *pool, u64 pfn, unsigned int nr_pages,
-		  unsigned int reserved_pages);
+int hyp_pool_init(struct hyp_pool *pool, u64 pfn, unsigned long nr_pages,
+		  unsigned long reserved_pages);
 
 /* Init a pool without initial pages, they are attached at run time. */
-int hyp_pool_init_empty(struct hyp_pool *pool, unsigned int nr_pages);
+int hyp_pool_init_empty(struct hyp_pool *pool, unsigned long nr_pages);
 
 /*
  * Enable reclaim (and top up) of the pool range

@@ -120,7 +120,8 @@ impl kernel::InPlaceModule for BpfFdLoaderModule {
         pr_debug!("module loaded, device node /dev/{DEVICE_NAME} created\n");
 
         try_pin_init!(Self {
-            _miscdev <- MiscDeviceRegistration::register(options, Ok(BpfFdLoaderDevice)),
+            // SAFETY: _miscdev is owned by BpfFdLoaderModule and dropped on unload.
+            _miscdev <- unsafe { MiscDeviceRegistration::register(options, Ok(BpfFdLoaderDevice)) },
         })
     }
 }

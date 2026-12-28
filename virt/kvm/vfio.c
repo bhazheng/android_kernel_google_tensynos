@@ -49,7 +49,7 @@ struct kvm_pviommu {
 };
 #endif
 
-static void kvm_vfio_file_set_kvm(struct file *file, struct kvm *kvm)
+static void kvm_vfio_file_set_kvm(struct file *vfio_file, struct file *kvm)
 {
 	/*
 	 * These symbols can't be added to KMI, as it pulls a lot of internal kernel structs
@@ -57,15 +57,15 @@ static void kvm_vfio_file_set_kvm(struct file *file, struct kvm *kvm)
 	 * KVM are built-in and not modules, so they can directly call each other in that case.
 	 */
 #if IS_BUILTIN(CONFIG_VFIO)
-	vfio_file_set_kvm(file, kvm);
+	vfio_file_set_kvm(vfio_file, kvm);
 #else
-	void (*fn)(struct file *file, struct kvm *kvm);
+	void (*fn)(struct file *vfio_file, struct file *kvm);
 
 	fn = symbol_get(vfio_file_set_kvm);
 	if (!fn)
 		return;
 
-	fn(file, kvm);
+	fn(vfio_file, kvm);
 
 	symbol_put(vfio_file_set_kvm);
 #endif
@@ -237,6 +237,7 @@ static int kvm_vfio_file_add(struct kvm_device *dev, unsigned int fd)
 {
 	struct kvm_vfio *kv = dev->private;
 	struct kvm_vfio_file *kvf;
+	struct file *kvm_file __free(fput) = NULL;
 	struct file *filp __free(fput) = NULL;
 	int ret;
 
@@ -247,6 +248,10 @@ static int kvm_vfio_file_add(struct kvm_device *dev, unsigned int fd)
 	/* Ensure the FD is a vfio FD. */
 	if (!kvm_vfio_file_is_valid(filp))
 		return -EINVAL;
+
+	kvm_file = get_file_active(&dev->kvm->file);
+	if (!kvm_file)
+		return -ENOENT;
 
 	guard(mutex)(&kv->lock);
 
@@ -268,7 +273,7 @@ static int kvm_vfio_file_add(struct kvm_device *dev, unsigned int fd)
 	kvf->file = get_file(filp);
 	list_add_tail(&kvf->node, &kv->file_list);
 
-	kvm_vfio_file_set_kvm(kvf->file, dev->kvm);
+	kvm_vfio_file_set_kvm(kvf->file, kvm_file);
 	kvm_vfio_update_coherency(dev);
 
 	return 0;

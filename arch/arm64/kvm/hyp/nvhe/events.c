@@ -9,7 +9,6 @@
 #include <nvhe/trace/trace.h>
 
 #include <asm/kvm_hypevents.h>
-
 #include <nvhe/trace/define_events.h>
 
 #include <nvhe/spinlock.h>

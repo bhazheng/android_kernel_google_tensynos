@@ -22,6 +22,7 @@
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/sort.h>
+#include <linux/umh.h>
 
 #include <asm/kvm_hyp.h>
 #include <asm/kvm_mmu.h>
@@ -564,7 +565,6 @@ static int __pkvm_create_hyp_vcpu(struct kvm_vcpu *vcpu)
 			WRITE_ONCE(vcpu->arch.mp_state.mp_state, KVM_MP_STATE_UNINITIALIZED);
 		spin_unlock(&vcpu->arch.mp_state_lock);
 	}
-
 	vcpu_set_flag(vcpu, VCPU_PKVM_FINALIZED);
 
 	return 0;
@@ -1011,6 +1011,8 @@ static int __init finalize_pkvm(void)
 		pr_err("Failed to init kvm devices %d\n", ret);
 		pkvm_firmware_rmem_clear();
 	}
+
+	pkvm_selftests();
 
 	/*
 	 * Exclude HYP sections from kmemleak so that they don't get peeked

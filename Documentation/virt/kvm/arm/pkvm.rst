@@ -87,28 +87,7 @@ protected VMs`_.
 DMA isolation using an IOMMU
 ----------------------------
 
-Status: Supported for devices behind SMMUv3 supporting dual stages
-of translation.
-
-With ``CONFIG_ARM_SMMU_V3_PKVM``, the hypervisor will take over the SMMUs
-on the system and provide an architectural emulation to the kernel SMMUv3
-driver.
-
-If some devices are not behind an IOMMU or behind another IOMMU architecture,
-DMA isolation is not supported, as a driver must be provided for that.
-
-DMA isolation is enforced by dual stages of translation; similar to the CPU
-where a driver can register their ops through ``kvm_iommu_register_driver``
-and implement ``host_stage2_idmap`` to shadow the CPU page table.
-
-The page tables for the stage-2 SMMUv3 will be allocated from a pool created
-at boot with size configured from the command line "kvm-arm.iommu_pgt_mem"
-The size must cover the worst case scenario for leaf mappings of system memory.
-
-This implementation trusts the system firmware not to allow the untrusted
-host kernel to bypass the SMMUv3.
-For example, by resetting the power. In that case, it is the firmware's
-responsibility to save/restore the SMMUv3 state.
+Status: **Unimplemented.**
 
 Proxying of Trustzone services
 ------------------------------
@@ -155,9 +134,9 @@ A protected VM boots from a single primary vCPU. Before the first
 * Set the primary vCPU's boot state with ``KVM_SET_ONE_REG``: the kernel
   entry address in ``PC`` and the DTB pointer in ``x0``.
 
-``PC``, ``x0`` and the SVE vector lengths (``KVM_REG_ARM64_SVE_VLS``) are
-the only registers EL2 takes from the host. Other pre-run writes are
-accepted, but the guest starts from the state the hypervisor resets it to.
+``PC`` and ``x0`` are the only registers EL2 takes from the host. Other
+pre-run writes are accepted, but the guest starts from the state the
+hypervisor resets it to.
 
 Secondary vCPUs are started by the guest itself through PSCI ``CPU_ON``
 (see `Power state`_), which supplies their entry point and context ID.
@@ -262,9 +241,10 @@ Other interface differences
 Debug
 -----
 
-A protected guest can use self-hosted debug (breakpoints, watchpoints and
-single-step) as a non-protected guest can. ``KVM_SET_GUEST_DEBUG`` returns
-``-EPERM`` for a protected VM.
+Hardware-assisted debugging is not available to protected guests.
+``MDSCR_EL1``, ``OSLAR_EL1``, ``OSLSR_EL1``, ``OSDLR_EL1``, and breakpoint
+and watchpoint 0 are RAZ/WI; any other debug register access takes an
+undefined instruction exception.
 
 Resources
 =========

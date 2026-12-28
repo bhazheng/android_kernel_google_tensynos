@@ -1257,5 +1257,5 @@ int hyp_allocator_selftest(void)
 	return 0;
 }
 #else
-static inline int selftest_init(void) { return 0; }
+static int selftest_init(void) { return 0; }
 #endif

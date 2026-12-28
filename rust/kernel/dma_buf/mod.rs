@@ -3,5 +3,14 @@
 //! DMA-buf subsystem abstractions.
 
 pub mod buf;
+pub mod dma_fence;
 
+pub use self::dma_fence::{
+    DriverFence,
+    Fence,
+    FenceCallback,
+    FenceCallbackRegistration,
+    FenceContext,
+    FenceContextOps, //
+};
 pub use buf::{CpuAccess, DmaBuf, DmaBufAttachment, DmaBufMapping, DmaBufVmap};
