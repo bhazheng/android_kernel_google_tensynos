@@ -9,6 +9,7 @@
 #include <linux/ktime.h>
 #include <linux/hrtimer.h>
 #include <linux/export.h>
+#include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
 #include <linux/pm_wakeirq.h>
 #include <linux/rculist.h>
@@ -587,7 +588,7 @@ static int rpm_idle(struct device *dev, int rpmflags)
 static int rpm_suspend(struct device *dev, int rpmflags)
 	__releases(&dev->power.lock) __acquires(&dev->power.lock)
 {
-	int (*callback)(struct device *);
+	int (*callback)(struct device *) = NULL;
 	struct device *parent = NULL;
 	int retval;
 
@@ -719,6 +720,9 @@ static int rpm_suspend(struct device *dev, int rpmflags)
 		goto out;
 	}
 
+	if (callback && dev->pm_domain)
+		pm_genpd_runtime_suspend_finish(dev);
+
 	if (dev->power.irq_safe)
 		goto out;
 
@@ -790,7 +794,7 @@ static int rpm_suspend(struct device *dev, int rpmflags)
 static int rpm_resume(struct device *dev, int rpmflags)
 	__releases(&dev->power.lock) __acquires(&dev->power.lock)
 {
-	int (*callback)(struct device *);
+	int (*callback)(struct device *) = NULL;
 	struct device *parent = NULL;
 	int retval = 0;
 
@@ -951,6 +955,8 @@ static int rpm_resume(struct device *dev, int rpmflags)
 		__update_runtime_status(dev, RPM_SUSPENDED);
 		pm_runtime_cancel_pending(dev);
 		dev_pm_enable_wake_irq_check(dev, false);
+		if (callback && dev->pm_domain)
+			pm_genpd_runtime_suspend_finish(dev);
 	} else {
  no_callback:
 		__update_runtime_status(dev, RPM_ACTIVE);

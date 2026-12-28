@@ -1065,7 +1065,7 @@ static void genpd_power_off(struct generic_pm_domain *genpd, bool one_dev_on,
 		return;
 	}
 
-	genpd->status = GENPD_STATE_OFF;
+	WRITE_ONCE(genpd->status, GENPD_STATE_OFF);
 	genpd_update_accounting(genpd);
 	genpd->states[genpd->state_idx].usage++;
 
@@ -1184,7 +1184,7 @@ static int genpd_power_on(struct generic_pm_domain *genpd, struct device *dev,
 	if (ret)
 		goto err;
 
-	genpd->status = GENPD_STATE_ON;
+	WRITE_ONCE(genpd->status, GENPD_STATE_ON);
 	genpd_update_accounting(genpd);
 
 	return 0;
@@ -1389,6 +1389,38 @@ static int genpd_runtime_suspend(struct device *dev)
 }
 
 /**
+ * pm_genpd_runtime_suspend_finish - Queue power off after RPM_SUSPENDED.
+ * @dev: Device that transitioned to RPM_SUSPENDED.
+ *
+ * When multiple devices in the same genpd runtime-suspend concurrently, each
+ * genpd_runtime_suspend() call sees the other devices still in RPM_SUSPENDING
+ * and skips powering off the domain. Queue power_off_work once @dev is marked
+ * RPM_SUSPENDED so the domain can power off after all concurrent suspends end.
+ *
+ * Must be called under dev->power.lock with interrupts disabled.
+ */
+void pm_genpd_runtime_suspend_finish(struct device *dev)
+{
+	struct generic_pm_domain *genpd;
+
+	genpd = dev_to_genpd_safe(dev);
+	if (!genpd)
+		return;
+
+	if (pm_runtime_is_irq_safe(dev) && !genpd_is_irq_safe(genpd))
+		return;
+
+	if (READ_ONCE(genpd->status) == GENPD_STATE_OFF ||
+	    genpd_is_cpu_domain(genpd) || genpd_is_always_on(genpd) ||
+	    genpd_is_rpm_always_on(genpd) || READ_ONCE(genpd->stay_on) ||
+	    READ_ONCE(genpd->prepared_count) > 0 ||
+	    atomic_read(&genpd->sd_count) > 0)
+		return;
+
+	genpd_queue_power_off_work(genpd);
+}
+
+/**
  * genpd_runtime_resume - Resume a device belonging to I/O PM domain.
  * @dev: Device to resume.
  *
@@ -1556,7 +1588,7 @@ static void genpd_sync_power_off(struct generic_pm_domain *genpd, bool use_lock,
 			genpd->states[genpd->state_idx].usage_s2idle++;
 	}
 
-	genpd->status = GENPD_STATE_OFF;
+	WRITE_ONCE(genpd->status, GENPD_STATE_OFF);
 
 	list_for_each_entry(link, &genpd->child_links, child_node) {
 		genpd_sd_counter_dec(link->parent);
@@ -1602,7 +1634,7 @@ static void genpd_sync_power_on(struct generic_pm_domain *genpd, bool use_lock,
 	}
 
 	_genpd_power_on(genpd, false);
-	genpd->status = GENPD_STATE_ON;
+	WRITE_ONCE(genpd->status, GENPD_STATE_ON);
 }
 
 /**
@@ -1626,14 +1658,14 @@ static int genpd_prepare(struct device *dev)
 		return -EINVAL;
 
 	genpd_lock(genpd);
-	genpd->prepared_count++;
+	WRITE_ONCE(genpd->prepared_count, genpd->prepared_count + 1);
 	genpd_unlock(genpd);
 
 	ret = pm_generic_prepare(dev);
 	if (ret < 0) {
 		genpd_lock(genpd);
 
-		genpd->prepared_count--;
+		WRITE_ONCE(genpd->prepared_count, genpd->prepared_count - 1);
 
 		genpd_unlock(genpd);
 	}
@@ -1841,7 +1873,7 @@ static void genpd_complete(struct device *dev)
 
 	genpd_lock(genpd);
 
-	genpd->prepared_count--;
+	WRITE_ONCE(genpd->prepared_count, genpd->prepared_count - 1);
 	if (!genpd->prepared_count)
 		genpd_queue_power_off_work(genpd);
 
@@ -2497,14 +2529,14 @@ static void genpd_lock_init(struct generic_pm_domain *genpd)
 static void genpd_set_stay_on(struct generic_pm_domain *genpd, bool is_off)
 {
 	if (genpd_is_power_unknown(genpd))
-		genpd->stay_on = is_off;
+		WRITE_ONCE(genpd->stay_on, is_off);
 	else
-		genpd->stay_on = !genpd_is_no_stay_on(genpd) && !is_off;
+		WRITE_ONCE(genpd->stay_on, !genpd_is_no_stay_on(genpd) && !is_off);
 }
 #else
 static void genpd_set_stay_on(struct generic_pm_domain *genpd, bool is_off)
 {
-	genpd->stay_on = false;
+	WRITE_ONCE(genpd->stay_on, false);
 }
 #endif
 
@@ -2532,7 +2564,7 @@ int pm_genpd_init(struct generic_pm_domain *genpd,
 	genpd->gov = gov;
 	INIT_WORK(&genpd->power_off_work, genpd_power_off_work_fn);
 	atomic_set(&genpd->sd_count, 0);
-	genpd->status = is_off ? GENPD_STATE_OFF : GENPD_STATE_ON;
+	WRITE_ONCE(genpd->status, is_off ? GENPD_STATE_OFF : GENPD_STATE_ON);
 	genpd_set_stay_on(genpd, is_off);
 	genpd->sync_state = GENPD_SYNC_STATE_OFF;
 	genpd->device_count = 0;
@@ -3819,7 +3851,7 @@ void of_genpd_sync_state(struct device_node *np)
 	list_for_each_entry(genpd, &gpd_list, gpd_list_node) {
 		if (genpd->provider == of_fwnode_handle(np)) {
 			genpd_lock(genpd);
-			genpd->stay_on = false;
+			WRITE_ONCE(genpd->stay_on, false);
 			genpd_power_off(genpd, false, 0);
 			genpd_unlock(genpd);
 		}
@@ -3847,7 +3879,7 @@ static void genpd_provider_sync_state(struct device *dev)
 
 	case GENPD_SYNC_STATE_SIMPLE:
 		genpd_lock(genpd);
-		genpd->stay_on = false;
+		WRITE_ONCE(genpd->stay_on, false);
 		genpd_power_off(genpd, false, 0);
 		genpd_unlock(genpd);
 		break;
