@@ -86,7 +86,7 @@ static irqreturn_t exynos_smfc_irq_handler(int irq, void *priv)
 
 	suspending = !!(smfc->flags & SMFC_DEV_SUSPENDING);
 	if (!!(smfc->flags & SMFC_DEV_OTF_EMUMODE))
-		del_timer(&smfc->timer);
+		timer_delete(&smfc->timer);
 	smfc->flags &= ~(SMFC_DEV_RUNNING | SMFC_DEV_OTF_EMUMODE);
 
 	spin_unlock(&smfc->flag_lock);
@@ -149,7 +149,7 @@ static irqreturn_t exynos_smfc_irq_handler(int irq, void *priv)
 
 static void smfc_timedout_handler(struct timer_list *arg)
 {
-	struct smfc_dev *smfc = from_timer(smfc, arg, timer);
+	struct smfc_dev *smfc = timer_container_of(smfc, arg, timer);
 	struct smfc_ctx *ctx;
 	unsigned long flags;
 	bool suspending;
@@ -436,8 +436,6 @@ static struct vb2_ops smfc_vb2_ops = {
 	.buf_finish	= smfc_vb2_buf_finish,
 	.buf_cleanup	= smfc_vb2_buf_cleanup,
 	.buf_queue	= smfc_vb2_buf_queue,
-	.wait_finish	= vb2_ops_wait_finish,
-	.wait_prepare	= vb2_ops_wait_prepare,
 	.stop_streaming	= smfc_vb2_stop_streaming,
 };
 
@@ -501,9 +499,7 @@ static int exynos_smfc_open(struct file *filp)
 		goto err_m2m_ctx_init;
 	}
 
-	v4l2_fh_add(&ctx->fh);
-
-	filp->private_data = &ctx->fh;
+	v4l2_fh_add(&ctx->fh, filp);
 
 	if (!IS_ERR(smfc->clk_gate)) {
 		ret = clk_prepare(smfc->clk_gate);
@@ -543,7 +539,7 @@ err_clk:
 err_m2m_ctx_init:
 	v4l2_ctrl_handler_free(&ctx->v4l2_ctrlhdlr);
 err_control:
-	v4l2_fh_del(&ctx->fh);
+	v4l2_fh_del(&ctx->fh, filp);
 	v4l2_fh_exit(&ctx->fh);
 	kfree(ctx);
 	return ret;
@@ -555,7 +551,7 @@ static int exynos_smfc_release(struct file *filp)
 
 	v4l2_m2m_ctx_release(ctx->fh.m2m_ctx);
 	v4l2_ctrl_handler_free(&ctx->v4l2_ctrlhdlr);
-	v4l2_fh_del(&ctx->fh);
+	v4l2_fh_del(&ctx->fh, filp);
 	v4l2_fh_exit(&ctx->fh);
 
 	if (!IS_ERR(ctx->smfc->clk_gate)) {
@@ -614,7 +610,7 @@ static void smfc_m2m_device_run(void *priv)
 	unsigned char thumb_quality_factor = ctx->thumb_quality_factor;
 	unsigned char enable_hwfc = ctx->enable_hwfc;
 
-	ret = in_irq() ? pm_runtime_get(ctx->smfc->dev) : pm_runtime_get_sync(ctx->smfc->dev);
+	ret = in_hardirq() ? pm_runtime_get(ctx->smfc->dev) : pm_runtime_get_sync(ctx->smfc->dev);
 	if (ret < 0) {
 		pr_err("Failed to enable power\n");
 		goto err_pm;
@@ -714,8 +710,8 @@ static int smfc_init_v4l2(struct device *dev, struct smfc_dev *smfc)
 	int ret;
 	size_t str_len;
 
-	strncpy(smfc->v4l2_dev.name, "exynos-hwjpeg",
-		sizeof(smfc->v4l2_dev.name) - 1);
+	strscpy_pad(smfc->v4l2_dev.name, "exynos-hwjpeg",
+		sizeof(smfc->v4l2_dev.name));
 	smfc->v4l2_dev.name[sizeof(smfc->v4l2_dev.name) - 1] = '\0';
 
 	ret = v4l2_device_register(dev, &smfc->v4l2_dev);
@@ -733,7 +729,7 @@ static int smfc_init_v4l2(struct device *dev, struct smfc_dev *smfc)
 
 	str_len = sizeof(smfc->videodev->name);
 	if (smfc->device_id < 0) {
-		strncpy(smfc->videodev->name, MODULE_NAME, str_len);
+		strscpy_pad(smfc->videodev->name, MODULE_NAME, str_len);
 		smfc->videodev->name[str_len - 1] = '\0';
 	} else {
 		scnprintf(smfc->videodev->name, str_len,
@@ -1152,5 +1148,5 @@ MODULE_SOFTDEP("pre: exynos_devfreq");
 
 MODULE_AUTHOR("Cho KyongHo <pullip.cho@samsung.com>");
 MODULE_DESCRIPTION("Exynos Still MFC(JPEG) V4L2 Driver");
-MODULE_IMPORT_NS(DMA_BUF);
+MODULE_IMPORT_NS("DMA_BUF");
 MODULE_LICENSE("GPL");

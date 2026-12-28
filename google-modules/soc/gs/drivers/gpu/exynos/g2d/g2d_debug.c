@@ -6,6 +6,8 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/debugfs.h>
+#include <linux/dma-fence.h>
+#include <linux/rcupdate.h>
 #include <linux/sched/task.h>
 
 #if IS_ENABLED(CONFIG_VIDEO_EXYNOS_TSMUX)
@@ -552,8 +554,13 @@ void g2d_stamp_task(struct g2d_task *task, u32 stampid, u64 val)
 	if (g2d_stamp_types[stampid].type == G2D_STAMPTYPE_FENCE) {
 		struct dma_fence *fence = (struct dma_fence *)val;
 
-		strscpy(stamp->fence.name, fence->ops->get_driver_name(fence),
+		const char __rcu *drv;
+
+		rcu_read_lock();
+		drv = dma_fence_driver_name(fence);
+		strscpy(stamp->fence.name, rcu_dereference(drv),
 			sizeof(stamp->fence.name));
+		rcu_read_unlock();
 		stamp->fence.seqno = fence->seqno;
 	} else {
 		stamp->val[0] = (u32)val;

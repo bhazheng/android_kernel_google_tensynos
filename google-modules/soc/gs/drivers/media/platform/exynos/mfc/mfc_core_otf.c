@@ -873,7 +873,7 @@ int mfc_hwfc_encode(int buf_index, int job_id,
 
 	mfc_core_otf_ctx_ready_set_bit(core_ctx, &core->work_bits);
 	if (mfc_core_is_work_to_do(core))
-		queue_work(core->butler_wq, &core->butler_work);
+		mfc_queue_work(&core->butler_wq, &core->butler_work);
 
 	mfc_dev_debug_leave();
 

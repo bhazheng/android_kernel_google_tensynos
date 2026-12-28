@@ -221,6 +221,7 @@ static int __mfc_init_dec_ctx(struct mfc_ctx *ctx)
 	ctx->vq_src.ops = &mfc_dec_qops;
 	ctx->vq_src.mem_ops = mfc_mem_ops();
 	ctx->vq_src.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+	ctx->vq_src.lock = &ctx->dev->mfc_mutex;
 	ret = vb2_queue_init(&ctx->vq_src);
 	if (ret) {
 		mfc_ctx_err("Failed to initialize videobuf2 queue(output)\n");
@@ -234,6 +235,7 @@ static int __mfc_init_dec_ctx(struct mfc_ctx *ctx)
 	ctx->vq_dst.ops = &mfc_dec_qops;
 	ctx->vq_dst.mem_ops = mfc_mem_ops();
 	ctx->vq_dst.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+	ctx->vq_dst.lock = &ctx->dev->mfc_mutex;
 	ret = vb2_queue_init(&ctx->vq_dst);
 	if (ret) {
 		mfc_ctx_err("Failed to initialize videobuf2 queue(capture)\n");
@@ -329,6 +331,7 @@ static int __mfc_init_enc_ctx(struct mfc_ctx *ctx)
 	ctx->vq_src.ops = &mfc_enc_qops;
 	ctx->vq_src.mem_ops = mfc_mem_ops();
 	ctx->vq_src.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+	ctx->vq_src.lock = &ctx->dev->mfc_mutex;
 	ret = vb2_queue_init(&ctx->vq_src);
 	if (ret) {
 		mfc_ctx_err("Failed to initialize videobuf2 queue(output)\n");
@@ -343,6 +346,7 @@ static int __mfc_init_enc_ctx(struct mfc_ctx *ctx)
 	ctx->vq_dst.ops = &mfc_enc_qops;
 	ctx->vq_dst.mem_ops = mfc_mem_ops();
 	ctx->vq_dst.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+	ctx->vq_dst.lock = &ctx->dev->mfc_mutex;
 	ret = vb2_queue_init(&ctx->vq_dst);
 	if (ret) {
 		mfc_ctx_err("Failed to initialize videobuf2 queue(capture)\n");
@@ -353,7 +357,7 @@ static int __mfc_init_enc_ctx(struct mfc_ctx *ctx)
 
 fail_enc_init:
 	__mfc_deinit_enc_ctx(ctx);
-	return 0;
+	return ret;
 }
 
 /* Open an MFC node */
@@ -416,12 +420,13 @@ static int mfc_open(struct file *file)
 		break;
 	}
 
-	if (!vdev)
+	if (!vdev) {
+		ret = -ENODEV;
 		goto err_vdev;
+	}
 
 	v4l2_fh_init(&ctx->fh, vdev);
-	file->private_data = &ctx->fh;
-	v4l2_fh_add(&ctx->fh);
+	v4l2_fh_add(&ctx->fh, file);
 
 	ctx->dev = dev;
 
@@ -519,7 +524,7 @@ static int mfc_open(struct file *file)
 	MFC_TRACE_CTX_LT("[INFO] %s %s opened (ctx:%d, total:%d)\n", ctx->is_drm ? "DRM" : "Normal",
 			mfc_is_decoder_node(node) ? "DEC" : "ENC", ctx->num, dev->num_inst);
 
-	queue_work(dev->butler_wq, &dev->butler_work);
+	mfc_queue_work(&dev->butler_wq, &dev->butler_work);
 
 	mutex_unlock(&dev->mfc_mutex);
 	return ret;
@@ -533,13 +538,16 @@ err_drm_start:
 	call_cop(ctx, cleanup_ctx_ctrls, ctx);
 
 err_ctx_ctrls:
-	vfree(dev->regression_val);
+	if (dev->num_inst == 1 && dev->regression_val) {
+		vfree(dev->regression_val);
+		dev->regression_val = NULL;
+	}
 
 err_ctx_init:
 	dev->ctx[ctx->num] = 0;
 
 err_ctx_num:
-	v4l2_fh_del(&ctx->fh);
+	v4l2_fh_del(&ctx->fh, file);
 	v4l2_fh_exit(&ctx->fh);
 
 err_vdev:
@@ -576,7 +584,7 @@ static int mfc_release(struct file *file)
 	MFC_TRACE_CTX_LT("[INFO] release is called (ctx:%d, total:%d)\n", ctx->num, dev->num_inst);
 
 	/* Free resources */
-	v4l2_fh_del(&ctx->fh);
+	v4l2_fh_del(&ctx->fh, file);
 	v4l2_fh_exit(&ctx->fh);
 
 	/*
@@ -610,9 +618,10 @@ static int mfc_release(struct file *file)
 	if (ctx->type == MFCINST_ENCODER)
 		mfc_meminfo_cleanup_outbuf_q(ctx);
 
-	if (dev->num_inst == 0)
-		if (dev->regression_val)
-			vfree(dev->regression_val);
+	if (dev->num_inst == 0 && dev->regression_val) {
+		vfree(dev->regression_val);
+		dev->regression_val = NULL;
+	}
 
 	if (ctx->type == MFCINST_DECODER)
 		__mfc_deinit_dec_ctx(ctx);
@@ -644,7 +653,7 @@ static int mfc_release(struct file *file)
 
 	mfc_dev_info("mfc driver release finished [%d:%d]\n", dev->num_drm_inst, dev->num_inst);
 
-	queue_work(dev->butler_wq, &dev->butler_work);
+	mfc_queue_work(&dev->butler_wq, &dev->butler_work);
 
 end_release:
 	mutex_unlock(&dev->mfc_migrate_mutex);
@@ -982,7 +991,7 @@ static struct video_device *__mfc_video_device_register(struct mfc_dev *dev,
 		v4l2_err(&dev->v4l2_dev, "Failed to allocate video device\n");
 		return NULL;
 	}
-	strncpy(vfd->name, name, sizeof(vfd->name) - 1);
+	strscpy_pad(vfd->name, name, sizeof(vfd->name));
 	vfd->fops = &mfc_fops;
 	vfd->minor = -1;
 	vfd->release = video_device_release;
@@ -1020,6 +1029,7 @@ static struct video_device *__mfc_video_device_register(struct mfc_dev *dev,
 /* MFC probe function */
 static int mfc_probe(struct platform_device *pdev)
 {
+	struct workqueue_struct *wq;
 	struct device *device = &pdev->dev;
 	struct device_node *np = device->of_node;
 	struct mfc_dev *dev;
@@ -1119,22 +1129,26 @@ static int mfc_probe(struct platform_device *pdev)
 	/* end of node setting*/
 
 	/* instance migration worker */
-	dev->migration_wq = alloc_workqueue("mfc/inst_migration", WQ_UNBOUND
+	wq = alloc_workqueue("mfc/inst_migration", WQ_UNBOUND
 					| WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
-	if (dev->migration_wq == NULL) {
+	if (wq == NULL) {
 		dev_err(&pdev->dev, "failed to create workqueue for migration wq\n");
+		ret = -ENOMEM;
 		goto err_migration_work;
 	}
 	INIT_WORK(&dev->migration_work, mfc_rm_migration_worker);
+	smp_store_release(&dev->migration_wq, wq);
 
 	/* main butler worker */
-	dev->butler_wq = alloc_workqueue("mfc/butler", WQ_UNBOUND
+	wq = alloc_workqueue("mfc/butler", WQ_UNBOUND
 					| WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
-	if (dev->butler_wq == NULL) {
+	if (wq == NULL) {
 		dev_err(&pdev->dev, "failed to create workqueue for butler\n");
+		ret = -ENOMEM;
 		goto err_butler_wq;
 	}
 	INIT_WORK(&dev->butler_work, mfc_butler_worker);
+	smp_store_release(&dev->butler_wq, wq);
 
 	/* dump information call-back function */
 	dev->dump_ops = &mfc_dump_ops;
@@ -1142,7 +1156,7 @@ static int mfc_probe(struct platform_device *pdev)
 	g_mfc_dev = dev;
 
 	mfc_init_debugfs(dev);
-	__platform_driver_register(&mfc_core_driver, THIS_MODULE);
+	platform_driver_register(&mfc_core_driver);
 	of_platform_populate(np, NULL, NULL, device);
 
 	dev_info(&pdev->dev, "%s is completed\n", __func__);
@@ -1151,7 +1165,9 @@ static int mfc_probe(struct platform_device *pdev)
 
 /* Deinit MFC if probe had failed */
 err_butler_wq:
-	destroy_workqueue(dev->migration_wq);
+	wq = xchg(&dev->migration_wq, NULL);
+	synchronize_rcu();
+	destroy_workqueue(wq);
 err_migration_work:
 	video_unregister_device(dev->vfd_enc_otf_drm);
 alloc_vdev_enc_otf_drm:
@@ -1177,14 +1193,17 @@ err_res_mem:
 /* Remove the driver */
 static void mfc_remove(struct platform_device *pdev)
 {
+	struct workqueue_struct *butler_wq, *migration_wq;
 	struct mfc_dev *dev = platform_get_drvdata(pdev);
 
 	dev_dbg(&pdev->dev, "%s++\n", __func__);
 	v4l2_info(&dev->v4l2_dev, "Removing %s\n", pdev->name);
-	flush_workqueue(dev->butler_wq);
-	destroy_workqueue(dev->butler_wq);
-	flush_workqueue(dev->migration_wq);
-	destroy_workqueue(dev->migration_wq);
+	butler_wq = xchg(&dev->butler_wq, NULL);
+	migration_wq = xchg(&dev->migration_wq, NULL);
+	synchronize_rcu();
+	destroy_workqueue(butler_wq);
+	destroy_workqueue(migration_wq);
+
 	mfc_deinit_debugfs(dev);
 	video_unregister_device(dev->vfd_enc);
 	video_unregister_device(dev->vfd_dec);
@@ -1364,6 +1383,7 @@ static struct platform_driver mfc_driver = {
 module_platform_driver(mfc_driver);
 MODULE_SOFTDEP("pre: samsung_dma_heap");
 
+MODULE_DESCRIPTION("Exynos multi-format video codec");
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Kamil Debski <k.debski@samsung.com>");
-MODULE_IMPORT_NS(DMA_BUF);
+MODULE_IMPORT_NS("DMA_BUF");

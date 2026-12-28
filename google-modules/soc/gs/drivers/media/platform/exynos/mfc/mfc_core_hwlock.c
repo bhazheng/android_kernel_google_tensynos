@@ -483,7 +483,7 @@ static inline void __mfc_yield_hwlock(struct mfc_core *core,
 
 	/* Trigger again if other instance's work is waiting */
 	if (mfc_core_is_work_to_do(core))
-		queue_work(core->butler_wq, &core->butler_work);
+		mfc_queue_work(&core->butler_wq, &core->butler_work);
 }
 
 /*
@@ -711,7 +711,7 @@ static int __mfc_nal_q_just_run(struct mfc_core *core, struct mfc_core_ctx *core
 			mfc_core_release_hwlock_ctx(core_ctx);
 
 			if (mfc_core_is_work_to_do(core))
-				queue_work(core->butler_wq, &core->butler_work);
+				mfc_queue_work(&core->butler_wq, &core->butler_work);
 
 			ret = 0;
 		}
@@ -741,7 +741,7 @@ static int __mfc_nal_q_just_run(struct mfc_core *core, struct mfc_core_ctx *core
 				mfc_core_release_hwlock_ctx(core_ctx);
 
 				if (mfc_core_is_work_to_do(core))
-					queue_work(core->butler_wq, &core->butler_work);
+					mfc_queue_work(&core->butler_wq, &core->butler_work);
 				ret = 0;
 			} else {
 				ret = 1;
@@ -763,7 +763,7 @@ static int __mfc_nal_q_just_run(struct mfc_core *core, struct mfc_core_ctx *core
 			mfc_core_release_hwlock_ctx(core_ctx);
 
 			if (mfc_core_is_work_to_do(core))
-				queue_work(core->butler_wq, &core->butler_work);
+				mfc_queue_work(&core->butler_wq, &core->butler_work);
 			ret = 0;
 		}
 		break;
@@ -1058,7 +1058,7 @@ void mfc_core_hwlock_handler_irq(struct mfc_core *core, struct mfc_ctx *ctx,
 
 			mfc_wake_up_core_ctx(core_ctx, reason, err);
 			mfc_core_release_hwlock_ctx(core_ctx);
-			queue_work(core->butler_wq, &core->butler_work);
+			mfc_queue_work(&core->butler_wq, &core->butler_work);
 		} else {
 			mfc_debug(2, "No preempt_ctx and no waiting module\n");
 			new_ctx_index = mfc_core_get_new_ctx(core);
@@ -1072,7 +1072,7 @@ void mfc_core_hwlock_handler_irq(struct mfc_core *core, struct mfc_ctx *ctx,
 
 				mfc_wake_up_core_ctx(core_ctx, reason, err);
 				mfc_core_release_hwlock_ctx(core_ctx);
-				queue_work(core->butler_wq, &core->butler_work);
+				mfc_queue_work(&core->butler_wq, &core->butler_work);
 			} else {
 				mfc_debug(2, "There is a ctx to run\n");
 				core->continue_clock_on = true;
@@ -1089,7 +1089,7 @@ void mfc_core_hwlock_handler_irq(struct mfc_core *core, struct mfc_ctx *ctx,
 					spin_unlock_irqrestore(&core->hwlock.lock, flags);
 
 					mfc_core_release_hwlock_ctx(core_ctx);
-					queue_work(core->butler_wq, &core->butler_work);
+					mfc_queue_work(&core->butler_wq, &core->butler_work);
 				} else {
 					mfc_debug(2, "Work to do successively (next ctx: %d)\n", new_ctx_index);
 					__mfc_transfer_hwlock_ctx_protected(core, new_ctx_index);
@@ -1109,13 +1109,13 @@ void mfc_core_hwlock_handler_irq(struct mfc_core *core, struct mfc_ctx *ctx,
 		core->continue_clock_on = false;
 		mfc_core_pm_clock_off(core);
 		mfc_wake_up_core_ctx(core_ctx, reason, err);
-		queue_work(core->butler_wq, &core->butler_work);
+		mfc_queue_work(&core->butler_wq, &core->butler_work);
 
 		spin_unlock_irqrestore(&core->hwlock.lock, flags);
 	}
 
 	if (need_butler)
-		queue_work(core->dev->butler_wq, &core->dev->butler_work);
+		mfc_queue_work(&core->dev->butler_wq, &core->dev->butler_work);
 
 	__mfc_print_hwlock(core);
 }

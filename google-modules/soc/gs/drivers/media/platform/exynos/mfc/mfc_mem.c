@@ -132,7 +132,7 @@ static int mfc_mem_dma_heap_alloc(struct mfc_dev *dev,
 	}
 
 	special_buf->daddr = sg_dma_address(special_buf->sgt->sgl);
-	if (IS_ERR_VALUE(special_buf->daddr)) {
+	if (dma_mapping_error(dev->device, special_buf->daddr)) {
 		mfc_dev_err("Failed to get iova (err 0x%p)\n",
 				&special_buf->daddr);
 		goto err_daddr;
@@ -283,31 +283,31 @@ int mfc_bufcon_get_daddr(struct mfc_ctx *ctx, struct mfc_buf *mfc_buf,
 		}
 
 		mfc_buf->dmabufs[j][plane] = dmabuf_container_get_buffer(bufcon_dmabuf, i);
-		if (IS_ERR(mfc_buf->dmabufs[i][plane])) {
+		if (IS_ERR(mfc_buf->dmabufs[j][plane])) {
 			snprintf(dev->dev_crash_info, MFC_CRASH_INFO_LEN,
 				"[BUFCON] Failed to get dma_buf (err %ld)",
-				PTR_ERR(mfc_buf->dmabufs[i][plane]));
+				PTR_ERR(mfc_buf->dmabufs[j][plane]));
 			mfc_ctx_err("%s", dev->dev_crash_info);
 			call_dop(dev, dump_and_stop_debug_mode, dev);
 			goto err_get_daddr;
 		}
 
-		mfc_buf->attachments[j][plane] = dma_buf_attach(mfc_buf->dmabufs[i][plane], dev->device);
-		if (IS_ERR(mfc_buf->attachments[i][plane])) {
+		mfc_buf->attachments[j][plane] = dma_buf_attach(mfc_buf->dmabufs[j][plane], dev->device);
+		if (IS_ERR(mfc_buf->attachments[j][plane])) {
 			snprintf(dev->dev_crash_info, MFC_CRASH_INFO_LEN,
 				"[BUFCON] Failed to get dma_buf_attach (err %ld)",
-				PTR_ERR(mfc_buf->attachments[i][plane]));
+				PTR_ERR(mfc_buf->attachments[j][plane]));
 			mfc_ctx_err("%s", dev->dev_crash_info);
 			call_dop(dev, dump_and_stop_debug_mode, dev);
 			goto err_get_daddr;
 		}
 
-		mfc_buf->addr[j][plane] = ion_iovmm_map(mfc_buf->attachments[i][plane], 0,
+		mfc_buf->addr[j][plane] = ion_iovmm_map(mfc_buf->attachments[j][plane], 0,
 				raw->plane_size[plane], DMA_BIDIRECTIONAL, 0);
-		if (IS_ERR_VALUE(mfc_buf->addr[i][plane])) {
+		if (IS_ERR_VALUE(mfc_buf->addr[j][plane])) {
 			snprintf(dev->dev_crash_info, MFC_CRASH_INFO_LEN,
 				"[BUFCON] Failed to allocate iova (err %pa)",
-				&mfc_buf->addr[i][plane]);
+				&mfc_buf->addr[j][plane]);
 			mfc_ctx_err("%s", dev->dev_crash_info);
 			call_dop(dev, dump_and_stop_debug_mode, dev);
 			goto err_get_daddr;
@@ -360,6 +360,7 @@ void mfc_put_iovmm(struct mfc_ctx *ctx, struct dpb_table *dpb, int num_planes, i
 		dpb[index].addr[i] = 0;
 		dpb[index].attach[i] = NULL;
 		dpb[index].dmabufs[i] = NULL;
+		dpb[index].sgt[i] = NULL;
 	}
 
 	dpb[index].new_fd = -1;
@@ -532,6 +533,7 @@ int mfc_iommu_map_firmware(struct mfc_core *core, struct mfc_special_buf *fw_buf
 	struct device_node *node = core->device->of_node;
 	dma_addr_t reserved_base;
 	const __be32 *prop;
+	ssize_t mapped;
 
 	prop = of_get_property(node, "samsung,iommu-reserved-map", NULL);
 	if (!prop) {
@@ -541,16 +543,17 @@ int mfc_iommu_map_firmware(struct mfc_core *core, struct mfc_special_buf *fw_buf
 
 	reserved_base = of_read_number(prop, of_n_addr_cells(node));
 
-	fw_buf->map_size = iommu_map_sg(core->domain, reserved_base,
+	mapped = iommu_map_sg(core->domain, reserved_base,
 			fw_buf->sgt->sgl,
 			fw_buf->sgt->orig_nents,
 			IOMMU_READ|IOMMU_WRITE,
 			GFP_KERNEL);
-	if (!fw_buf->map_size) {
+	if (mapped <= 0) {
 		mfc_core_err("Failed to map iova (err VA: %pad, PA: %pap)\n",
 				&reserved_base, &fw_buf->paddr);
-		return -ENOMEM;
+		return mapped ? (int)mapped : -ENOMEM;
 	}
+	fw_buf->map_size = mapped;
 
 	fw_buf->daddr = reserved_base;
 

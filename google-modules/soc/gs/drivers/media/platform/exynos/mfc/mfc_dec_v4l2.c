@@ -65,7 +65,7 @@ static struct mfc_fmt *__mfc_dec_find_format(struct mfc_ctx *ctx,
 	return fmt;
 }
 
-static struct v4l2_queryctrl *__mfc_dec_get_ctrl(int id)
+static struct v4l2_query_ext_ctrl *__mfc_dec_get_ctrl(int id)
 {
 	unsigned long i;
 
@@ -79,7 +79,7 @@ static struct v4l2_queryctrl *__mfc_dec_get_ctrl(int id)
 /* Check whether a ctrl value if correct */
 static int __mfc_dec_check_ctrl_val(struct mfc_ctx *ctx, struct v4l2_control *ctrl)
 {
-	struct v4l2_queryctrl *c;
+	struct v4l2_query_ext_ctrl *c;
 
 	c = __mfc_dec_get_ctrl(ctrl->id);
 	if (!c) {
@@ -100,8 +100,8 @@ static int __mfc_dec_check_ctrl_val(struct mfc_ctx *ctx, struct v4l2_control *ct
 static int mfc_dec_querycap(struct file *file, void *priv,
 			   struct v4l2_capability *cap)
 {
-	strncpy(cap->driver, "MFC", sizeof(cap->driver) - 1);
-	strncpy(cap->card, "decoder", sizeof(cap->card) - 1);
+	strscpy_pad(cap->driver, "MFC", sizeof(cap->driver));
+	strscpy_pad(cap->card, "decoder", sizeof(cap->card));
 
 	return 0;
 }
@@ -1154,11 +1154,11 @@ static int mfc_dec_streamoff(struct file *file, void *priv,
 }
 
 /* Query a ctrl */
-static int mfc_dec_queryctrl(struct file *file, void *priv,
-			    struct v4l2_queryctrl *qc)
+static int mfc_dec_query_ext_ctrl(struct file *file, void *priv,
+				  struct v4l2_query_ext_ctrl *qc)
 {
 	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
-	struct v4l2_queryctrl *c;
+	struct v4l2_query_ext_ctrl *c;
 
 	c = __mfc_dec_get_ctrl(qc->id);
 	if (!c) {
@@ -1167,6 +1167,18 @@ static int mfc_dec_queryctrl(struct file *file, void *priv,
 	}
 
 	*qc = *c;
+	qc->elems = 1;
+	switch (qc->type) {
+	case V4L2_CTRL_TYPE_INTEGER64:
+		qc->elem_size = sizeof(s64);
+		break;
+	case V4L2_CTRL_TYPE_STRING:
+		qc->elem_size = qc->maximum + 1;
+		break;
+	default:
+		qc->elem_size = sizeof(s32);
+		break;
+	}
 	return 0;
 }
 
@@ -1351,35 +1363,11 @@ static int __mfc_dec_get_ctrl_val(struct mfc_ctx *ctx, struct v4l2_control *ctrl
 	return 0;
 }
 
-/* Get a ctrl */
-static int mfc_dec_g_ctrl(struct file *file, void *priv,
-			struct v4l2_control *ctrl)
+static int __mfc_dec_set_param(struct mfc_ctx *ctx, struct v4l2_control *ctrl)
 {
-	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
-	int ret = 0;
-
-	mfc_debug_enter();
-	ret = __mfc_dec_get_ctrl_val(ctx, ctrl);
-	mfc_debug_leave();
-
-	return ret;
-}
-
-/* Set a ctrl */
-static int mfc_dec_s_ctrl(struct file *file, void *priv,
-			 struct v4l2_control *ctrl)
-{
-	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
 	struct mfc_dec *dec = ctx->dec_priv;
 	struct mfc_ctx_ctrl *ctx_ctrl;
-	int ret = 0;
 	int found = 0;
-
-	mfc_debug_enter();
-
-	ret = __mfc_dec_check_ctrl_val(ctx, ctrl);
-	if (ret)
-		return ret;
 
 	mfc_debug(5, "[CTRLS] set id: %#x, value: %d (%#x)\n",
 			ctrl->id, ctrl->value, ctrl->value);
@@ -1506,8 +1494,6 @@ static int mfc_dec_s_ctrl(struct file *file, void *priv,
 		break;
 	}
 
-	mfc_debug_leave();
-
 	return 0;
 }
 
@@ -1583,7 +1569,9 @@ static int mfc_dec_g_ext_ctrls(struct file *file, void *priv,
 	int i;
 	int ret = 0;
 
-	if (f->which != V4L2_CTRL_CLASS_CODEC)
+	if (f->which != V4L2_CTRL_CLASS_CODEC &&
+	    f->which != V4L2_CTRL_CLASS_USER &&
+	    f->which != V4L2_CTRL_WHICH_CUR_VAL)
 		return -EINVAL;
 
 	for (i = 0; i < f->count; i++) {
@@ -1606,6 +1594,49 @@ static int mfc_dec_g_ext_ctrls(struct file *file, void *priv,
 	return ret;
 }
 
+static int mfc_dec_s_ext_ctrls(struct file *file, void *priv,
+				struct v4l2_ext_controls *f)
+{
+	struct mfc_ctx *ctx = fh_to_mfc_ctx(file->private_data);
+	struct v4l2_ext_control *ext_ctrl;
+	struct v4l2_control ctrl;
+	int i;
+	int ret = 0;
+
+	mfc_debug_enter();
+
+	if (f->which != V4L2_CTRL_CLASS_CODEC &&
+	    f->which != V4L2_CTRL_CLASS_USER &&
+	    f->which != V4L2_CTRL_WHICH_CUR_VAL)
+		return -EINVAL;
+
+	for (i = 0; i < f->count; i++) {
+		ext_ctrl = (f->controls + i);
+
+		ctrl.id = ext_ctrl->id;
+		ctrl.value = ext_ctrl->value;
+
+		ret = __mfc_dec_check_ctrl_val(ctx, &ctrl);
+		if (ret != 0) {
+			f->error_idx = i;
+			break;
+		}
+
+		ret = __mfc_dec_set_param(ctx, &ctrl);
+		if (ret != 0) {
+			f->error_idx = i;
+			break;
+		}
+
+		mfc_debug(5, "[CTRLS][%d] id: %#x, value: %d\n",
+				i, ext_ctrl->id, ext_ctrl->value);
+	}
+
+	mfc_debug_leave();
+
+	return ret;
+}
+
 /* v4l2_ioctl_ops */
 static const struct v4l2_ioctl_ops mfc_dec_ioctl_ops = {
 	.vidioc_querycap		= mfc_dec_querycap,
@@ -1623,11 +1654,10 @@ static const struct v4l2_ioctl_ops mfc_dec_ioctl_ops = {
 	.vidioc_dqbuf			= mfc_dec_dqbuf,
 	.vidioc_streamon		= mfc_dec_streamon,
 	.vidioc_streamoff		= mfc_dec_streamoff,
-	.vidioc_queryctrl		= mfc_dec_queryctrl,
-	.vidioc_g_ctrl			= mfc_dec_g_ctrl,
-	.vidioc_s_ctrl			= mfc_dec_s_ctrl,
+	.vidioc_query_ext_ctrl		= mfc_dec_query_ext_ctrl,
 	.vidioc_g_selection		= mfc_dec_g_selection,
 	.vidioc_g_ext_ctrls		= mfc_dec_g_ext_ctrls,
+	.vidioc_s_ext_ctrls		= mfc_dec_s_ext_ctrls,
 };
 
 const struct v4l2_ioctl_ops *mfc_get_dec_v4l2_ioctl_ops(void)

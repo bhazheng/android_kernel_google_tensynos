@@ -216,7 +216,7 @@ int mfc_core_pm_power_on(struct mfc_core *core)
 	int ret;
 
 	MFC_TRACE_CORE("++ Power on\n");
-	ret = pm_runtime_get_sync(core->pm.device);
+	ret = pm_runtime_resume_and_get(core->pm.device);
 	if (ret < 0) {
 		snprintf(core->crash_info, MFC_CRASH_INFO_LEN,
 			"Failed to get power: ret(%d)\n", ret);
@@ -243,6 +243,7 @@ int mfc_core_pm_power_on(struct mfc_core *core)
 		if (ret) {
 			mfc_core_err("clk_prepare() failed: ret(%d)\n", ret);
 			clk_put(core->pm.clock);
+			core->pm.clock = ERR_PTR(ret);
 		}
 	}
 

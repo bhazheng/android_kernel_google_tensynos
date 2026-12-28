@@ -33,6 +33,8 @@
 #ifdef CONFIG_MFC_USE_BTS
 #include <soc/google/bts.h>
 #endif
+#include <linux/rcupdate.h>
+#include <linux/workqueue.h>
 #include <linux/videodev2.h>
 #if IS_ENABLED(CONFIG_EXYNOS_ITMON)
 #include <soc/google/exynos-itmon.h>
@@ -1187,6 +1189,18 @@ struct mfc_core_memlog {
 #endif
 	unsigned int sfr_enable;
 };
+
+/* Removal waits for readers after it clears the queue pointers. */
+static inline void mfc_queue_work(struct workqueue_struct **slot, struct work_struct *work)
+{
+	struct workqueue_struct *wq;
+
+	rcu_read_lock();
+	wq = smp_load_acquire(slot);
+	if (wq)
+		queue_work(wq, work);
+	rcu_read_unlock();
+}
 
 /**
  * struct mfc_dev - The struct containing driver internal parameters.
