@@ -8,6 +8,7 @@
 
 #include <linux/module.h>
 #include <linux/seq_file.h>
+#include "meminfo.h"
 #include "../../../../dma-buf/heaps/samsung/samsung-dma-heap.h"
 
 /*****************************************************************************/

@@ -144,7 +144,7 @@ int exynos_cpuhp_register(char *name, struct cpumask mask)
 
 	/* init new user's information */
 	cpumask_copy(&user->online_cpus, &mask);
-	strcpy(user->name, name);
+	strscpy(user->name, name, sizeof(user->name));
 
 	/* register user list */
 	list_add(&user->list, &cpuhp.users);
@@ -166,7 +166,12 @@ EXPORT_SYMBOL_GPL(exynos_cpuhp_register);
  */
 int exynos_cpuhp_request(char *name, struct cpumask mask)
 {
-	if (cpuhp_update_user(name, mask))
+	int ret;
+
+	mutex_lock(&cpuhp.lock);
+	ret = cpuhp_update_user(name, mask);
+	mutex_unlock(&cpuhp.lock);
+	if (ret)
 		return 0;
 
 	return cpuhp_do(name);
@@ -391,7 +396,7 @@ static ssize_t set_online_cpu_store(struct device *dev,
 		return -EINVAL;
 
 	ret = sscanf(buf, "%s", str);
-	if (!ret)
+	if (ret != 1)
 		return -EINVAL;
 
 	if (str[0] == '0' && str[1] == 'x')
@@ -441,11 +446,13 @@ static ssize_t users_show(struct device *dev,
 	unsigned int online_cpus;
 	ssize_t ret = 0;
 
+	mutex_lock(&cpuhp.lock);
 	list_for_each_entry(user, &cpuhp.users, list) {
 		online_cpus = *(unsigned int *)cpumask_bits(&user->online_cpus);
 		ret += scnprintf(&buf[ret], PAGE_SIZE - ret, "%s: (0x%x)\n",
 				user->name, online_cpus);
 	}
+	mutex_unlock(&cpuhp.lock);
 
 	return ret;
 }

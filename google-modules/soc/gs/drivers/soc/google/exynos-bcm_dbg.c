@@ -3324,7 +3324,7 @@ static void exynos_bcm_dbg_remove(struct platform_device *pdev)
 	struct exynos_bcm_dbg_data *data =
 					platform_get_drvdata(pdev);
 
-	debugfs_remove_recursive(debugfs_lookup("bcm_attr", NULL));
+	debugfs_lookup_and_remove("bcm_attr", NULL);
 	kfree(bcm_dbg_file_fops);
 	platform_set_drvdata(pdev, NULL);
 	if (exynos_bcm_dbg_pd_sync_exit(data)) {

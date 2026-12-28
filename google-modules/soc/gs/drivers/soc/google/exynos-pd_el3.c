@@ -64,4 +64,5 @@ int rmw_priv_reg(phys_addr_t reg, u32 mask, u32 val)
 EXPORT_SYMBOL(rmw_priv_reg);
 
 MODULE_SOFTDEP("pre: exynos-el2");
+MODULE_DESCRIPTION("Exynos EL3 power domain interface");
 MODULE_LICENSE("GPL");

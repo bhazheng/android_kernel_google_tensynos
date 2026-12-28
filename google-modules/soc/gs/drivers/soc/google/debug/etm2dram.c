@@ -19,6 +19,7 @@
 #include <linux/string.h>
 #include <linux/suspend.h>
 #include <linux/types.h>
+#include <soc/google/etm2dram.h>
 
 #include <soc/google/exynos-adv-tracer.h>
 

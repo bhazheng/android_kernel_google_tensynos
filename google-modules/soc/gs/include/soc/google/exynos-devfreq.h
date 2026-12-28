@@ -188,7 +188,7 @@ struct exynos_devfreq_data {
 
 	u32					ess_flag;
 
-	s32					target_delay;
+	u64					target_delay;
 
 #if IS_ENABLED(CONFIG_EXYNOS_DVFS_MANAGER)
 	u32		dm_type;

@@ -23,4 +23,5 @@ static int pixel_stat_init(void)
 	return 0;
 }
 fs_initcall(pixel_stat_init);
+MODULE_DESCRIPTION("Pixel statistics sysfs interface");
 MODULE_LICENSE("GPL v2");

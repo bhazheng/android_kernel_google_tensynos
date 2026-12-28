@@ -23,6 +23,7 @@
 #include <linux/suspend.h>
 #include <linux/sched/task.h>
 #include <trace/hooks/cpuidle.h>
+#include <trace/hooks/traps.h>
 #include <trace/events/power.h>
 
 #include <asm/debug-monitors.h>
@@ -233,7 +234,7 @@ static unsigned long hardlockup_debug_get_locked_cpu_mask(void)
 	return mask;
 }
 
-static int hardlockup_debug_bug_handler(struct pt_regs *regs, unsigned long esr)
+static void hardlockup_debug_bug_handler(void *unused, struct pt_regs *regs)
 {
 	static atomic_t print_schedstat_once = ATOMIC_INIT(1);
 	int cpu = raw_smp_processor_id();
@@ -263,7 +264,7 @@ static int hardlockup_debug_bug_handler(struct pt_regs *regs, unsigned long esr)
 				 * this call back function.
 				 */
 				mdelay(min(200 * num_online_cpus(), MAX_PRINT_DELAY_MS));
-				return DBG_HOOK_ERROR;
+				return;
 			}
 		}
 	}
@@ -347,13 +348,7 @@ static int hardlockup_debug_bug_handler(struct pt_regs *regs, unsigned long esr)
 	}
 
 	pr_emerg("%s: Unintended fiq handling\n", __func__);
-	return DBG_HOOK_ERROR;
 }
-
-static struct break_hook hardlockup_debug_break_hook = {
-	.fn = hardlockup_debug_bug_handler,
-	.imm = BUG_BRK_IMM_HARDLOCKUP,
-};
 
 static int hardlockup_debug_panic_handler(struct notifier_block *nb,
 					  unsigned long l, void *buf)
@@ -505,7 +500,8 @@ static int hardlockup_debugger_probe(struct platform_device *pdev)
 	atomic_notifier_chain_register(&panic_notifier_list,
 				       &hardlockup_debug_panic_nb);
 
-	register_kernel_break_hook(&hardlockup_debug_break_hook);
+	WARN_ON(register_trace_android_rvh_gs201_hardlockup(
+			hardlockup_debug_bug_handler, NULL));
 
 	register_pm_notifier(&hardlockup_debugger_pm_nb);
 
@@ -542,4 +538,4 @@ module_platform_driver(hardlockup_debug_driver);
 
 MODULE_DESCRIPTION("Module for Debugging Hardlockups via FIQ");
 MODULE_LICENSE("GPL v2");
-MODULE_IMPORT_NS(MINIDUMP);
+MODULE_IMPORT_NS("MINIDUMP");

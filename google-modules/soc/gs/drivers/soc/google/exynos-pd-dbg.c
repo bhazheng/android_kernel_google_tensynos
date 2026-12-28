@@ -10,6 +10,7 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/kernel.h>
+#include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/of_address.h>
 #include <linux/of_platform.h>
@@ -42,13 +43,13 @@ static int exynos_pd_dbg_long_test(struct device *dev)
 			dev_err(dev, "%d get failed\n", i);
 			return ret;
 		}
-		mdelay(50);
+		msleep(50);
 		ret = pm_runtime_put_sync(dev);
 		if (ret) {
 			dev_err(dev, "%d put failed\n", i);
 			return ret;
 		}
-		mdelay(50);
+		msleep(50);
 	}
 
 	dev_info(dev, "Test done\n");
@@ -91,11 +92,14 @@ DEFINE_SIMPLE_ATTRIBUTE(state_fops, debug_state_get, debug_state_set, "%llu\n");
 static int exynos_pd_dbg_probe(struct platform_device *pdev)
 {
 #ifdef CONFIG_DEBUG_FS
+	struct dentry *dentry;
+
 	if (!exynos_pd_dbg_root)
 		exynos_pd_dbg_root = debugfs_create_dir("exynos-pd", NULL);
 
-	debugfs_create_file(dev_name(&pdev->dev), 0644, exynos_pd_dbg_root,
-			    &pdev->dev, &state_fops);
+	dentry = debugfs_create_file(dev_name(&pdev->dev), 0644, exynos_pd_dbg_root,
+				     &pdev->dev, &state_fops);
+	platform_set_drvdata(pdev, dentry);
 #endif
 
 	pm_runtime_enable(&pdev->dev);
@@ -110,11 +114,12 @@ static int exynos_pd_dbg_probe(struct platform_device *pdev)
 
 static void exynos_pd_dbg_remove(struct platform_device *pdev)
 {
-	pm_runtime_disable(&pdev->dev);
 #ifdef CONFIG_DEBUG_FS
-	debugfs_remove_recursive(exynos_pd_dbg_root);
-	exynos_pd_dbg_root = NULL;
+	struct dentry *dentry = platform_get_drvdata(pdev);
+
+	debugfs_remove(dentry);
 #endif
+	pm_runtime_disable(&pdev->dev);
 }
 
 #ifdef CONFIG_OF
