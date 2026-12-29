@@ -957,6 +957,9 @@ extern bool dhdpcie_is_chip_supported(uint32 chipid, int *idx);
 
 extern int dhd_get_pcie_linkspeed(dhd_pub_t *dhd);
 extern void dhdpcie_bar1_window_switch_enab(dhd_bus_t *bus);
+#ifdef PWRSTATS_SYSFS
+extern uint64 dhdpcie_get_last_suspend_time(dhd_pub_t *dhdp);
+#endif /* PWRSTATS_SYSFS */
 
 #ifdef PCIE_INB_DW
 extern void dhdpcie_set_dongle_deepsleep(dhd_bus_t *bus, bool val);

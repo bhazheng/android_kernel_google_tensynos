@@ -40,8 +40,11 @@
 
 #include <bcmstdlib_s.h>
 
-#ifdef SHOW_LOGTRACE
+#if defined(SHOW_LOGTRACE) || defined(PWRSTATS_SYSFS)
 extern dhd_pub_t* g_dhd_pub;
+#endif /* SHOW_LOGTRACE || PWRSTATS_SYSFS */
+
+#ifdef SHOW_LOGTRACE
 static int dhd_ring_proc_open(struct inode *inode, struct file *file);
 ssize_t dhd_ring_proc_read(struct file *file, char *buffer, size_t tt, loff_t *loff);
 
@@ -496,14 +499,14 @@ typedef struct wl_pwrstats_sysfs {
 	uint64	l2_dur_us;
 } wl_pwrstats_sysfs_t;
 
-uint64 last_delta = 0;
-wl_pwrstats_sysfs_t accumstats = {0, };
-wl_pwrstats_sysfs_t laststats = {0, };
+static uint64 last_delta = 0;
+static wl_pwrstats_sysfs_t accumstats = {0, };
+static wl_pwrstats_sysfs_t laststats = {0, };
 static const char pwrstr_cnt[] = "count:";
 static const char pwrstr_dur[] = "duration_usec:";
 static const char pwrstr_ts[] = "last_entry_timestamp_usec:";
 
-ssize_t print_pwrstats_cum(char *buf)
+static ssize_t print_pwrstats_cum(char *buf)
 {
 	ssize_t ret = 0;
 
@@ -553,7 +556,7 @@ ssize_t print_pwrstats_cum(char *buf)
 	return ret;
 }
 
-void update_pwrstats_cum(uint64 *accum, uint64 *last, uint64 *now, bool force)
+static void update_pwrstats_cum(uint64 *accum, uint64 *last, uint64 *now, bool force)
 {
 	if (accum) { /* accumulation case, ex; counts, duration */
 		if (*now < *last) {
@@ -575,12 +578,12 @@ static const uint16 pwrstats_req_type[] = {
 	WL_PWRSTATS_TYPE_PCIE,
 	WL_PWRSTATS_TYPE_PM_ACCUMUL
 };
-#define PWRSTATS_REQ_TYPE_NUM	sizeof(pwrstats_req_type) / sizeof(uint16)
-#define PWRSTATS_IOV_BUF_LEN	OFFSETOF(wl_pwrstats_t, data) \
+#define PWRSTATS_REQ_TYPE_NUM	(sizeof(pwrstats_req_type) / sizeof(uint16))
+#define PWRSTATS_IOV_BUF_LEN	(OFFSETOF(wl_pwrstats_t, data) \
 	+ sizeof(uint32) * PWRSTATS_REQ_TYPE_NUM \
 	+ sizeof(wl_pwr_pcie_stats_t) \
 	+ sizeof(wl_pwr_pm_accum_stats_v1_t) \
-	+ (uint)strlen("pwrstats") + 1
+	+ (uint)strlen("pwrstats") + 1)
 
 extern uint64 dhdpcie_get_last_suspend_time(dhd_pub_t *dhdp);
 
@@ -596,7 +599,7 @@ show_pwrstats_path(struct dhd_info *dev, char *buf)
 	wl_pwrstats_query_t *p_query = NULL;
 	wl_pwrstats_sysfs_t pwrstats_sysfs = {0, };
 	wl_pwrstats_t *pwrstats;
-	uint len, taglen, i;
+	uint len, query_len = 0, taglen, i;
 	uint16 type;
 	uint64 ts_sec, ts_usec, time_delta;
 
@@ -605,7 +608,7 @@ show_pwrstats_path(struct dhd_info *dev, char *buf)
 	/* Even if dongle is in D3 state,
 	 * ASLEEP duration should be updated with estimated value.
 	 */
-	if (!dhd_os_check_if_up(&dhd->pub)) {
+	if (!ndev || !dhd_os_check_if_up(&dhd->pub)) {
 		if (dhd->pub.busstate == DHD_BUS_SUSPEND) {
 			static uint64 last_suspend_end_time = 0;
 			uint64 curr_time = 0, estimated_pm_dur = 0;
@@ -638,9 +641,9 @@ show_pwrstats_path(struct dhd_info *dev, char *buf)
 	}
 
 	/* Alloc req buffer */
-	len = OFFSETOF(wl_pwrstats_query_t, type) +
+	query_len = OFFSETOF(wl_pwrstats_query_t, type) +
 		PWRSTATS_REQ_TYPE_NUM * sizeof(uint16);
-	p_query = (wl_pwrstats_query_t *)MALLOCZ(g_dhd_pub->osh, len);
+	p_query = (wl_pwrstats_query_t *)MALLOCZ(g_dhd_pub->osh, query_len);
 	if (p_query == NULL) {
 		DHD_ERROR(("%s Fail to malloc buffer\n", __FUNCTION__));
 		goto done;
@@ -653,7 +656,7 @@ show_pwrstats_path(struct dhd_info *dev, char *buf)
 	}
 
 	/* Query with desired type list */
-	err = wldev_iovar_getbuf(ndev, "pwrstats", p_query, len,
+	err = wldev_iovar_getbuf(ndev, "pwrstats", p_query, query_len,
 		iovar_buf, PWRSTATS_IOV_BUF_LEN, NULL);
 	if (err != BCME_OK) {
 		DHD_ERROR(("error (%d) - size = %zu\n", err, sizeof(wl_pwrstats_t)));
@@ -804,7 +807,7 @@ show_pwrstats_path(struct dhd_info *dev, char *buf)
 	ret = print_pwrstats_cum(buf);
 done:
 	if (p_query) {
-		MFREE(g_dhd_pub->osh, p_query, len);
+		MFREE(g_dhd_pub->osh, p_query, query_len);
 	}
 	if (iovar_buf) {
 		MFREE(g_dhd_pub->osh, iovar_buf, PWRSTATS_IOV_BUF_LEN);

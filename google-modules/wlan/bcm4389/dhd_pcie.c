@@ -9279,6 +9279,9 @@ dhdpcie_bus_clear_intstatus(struct dhd_bus *bus)
 uint64
 dhdpcie_get_last_suspend_time(dhd_pub_t *dhdp)
 {
+	if (!dhdp || !dhdp->bus) {
+		return 0;
+	}
 	return dhdp->bus->last_suspend_end_time;
 }
 #endif /* PWRSTATS_SYSFS */

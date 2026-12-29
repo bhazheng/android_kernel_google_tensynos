@@ -123,6 +123,9 @@ DHDCFLAGS += -DDHD_EXPORT_CNTL_FILE
 # Enable wakelock for legacy scan
 DHDCFLAGS += -DDHD_USE_SCAN_WAKELOCK
 
+# Support of power stats in sysfs
+DHDCFLAGS += -DPWRSTATS_SYSFS
+
 # Enable SBN feature
 DHDCFLAGS += -DDHD_SBN
 
