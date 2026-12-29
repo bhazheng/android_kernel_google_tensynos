@@ -180,6 +180,8 @@ static struct dma_heap *samsung_dma_heap_create_helper(const char *name,
 	heap = dma_heap_add(&exp_info);
 	if (IS_ERR(heap))
 		kfree(samsung_dma_heap);
+	else
+		samsung_dma_heap->dma_heap = heap;
 
 	return heap;
 }
